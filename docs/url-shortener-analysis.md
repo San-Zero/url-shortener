@@ -219,7 +219,7 @@ src/main/java/com/urlshortener/
 - [x] **P1-01** Initialize Spring Boot project with Gradle, configure dependencies
 - [x] **P1-02** Set up Docker Compose (PostgreSQL + Redis + App)
 - [x] **P1-03** Configure Flyway and write initial migration scripts (`V1__create_tables.sql`)
-- [ ] **P1-04** Implement domain models: `Url`, `User`, `ClickEvent`
+- [x] **P1-04** Implement domain models: `Url`, `User`, `ClickEvent`
 - [ ] **P1-05** Implement `UrlRepository` interface + JPA adapter
 - [ ] **P1-06** Implement Base62 encoding utility (`Base62Encoder.java`)
 - [ ] **P1-07** Implement `UrlService` — create short URL logic
