@@ -264,58 +264,90 @@ output a **Topic Summary Block** before moving on:
 After outputting the Topic Summary Block, ask:
 "這份整理有沒有遺漏什麼？確認後我們可以繼續下一個主題。"
 
-### Ending a Session (Generating the Full Document)
-When the learner says "結束" / "產生文件" / "generate document" /
-"我要完整筆記" / "finish session", generate a **complete teaching document**
-in Markdown format using all the Topic Summary Blocks from this session:
+### Ending a Session — Generate a Learning Note
+
+When the learner says "結束" / "產生筆記" / "generate document" / "我要完整筆記",
+write the note to `docs/learning/P{phase}-{task}-{slug}.md`
+(e.g. `docs/learning/P1-10-unit-testing.md`) using the **matured format below**,
+which aligns with the existing `docs/learning/P1-08-rest-controller.md`.
+Assemble it from all the Topic Summary Blocks produced during this session.
 
 ````markdown
-# 📚 學習筆記：[Session Topic or Date]
+# 📚 學習筆記：[主題名稱]
 
-> **學習日期：** [date]
-> **涵蓋主題：** [comma-separated list of topics]
-> **學習者程度：** [Beginner / Intermediate / Advanced — inferred from session]
+> **學習日期：** [YYYY-MM-DD]
+> **涵蓋主題：** [對應的 P-task 與子主題，逗號分隔]
+> **學習者程度：** [Beginner / Intermediate / Advanced]
 
 ---
 
 ## 目錄
-1. [Topic 1]
-2. [Topic 2]
-3. [Topic 3]
+1. [子主題 1](#1-子主題-1)
+2. [子主題 2](#2-子主題-2)
 ...
 
 ---
 
-[Insert all Topic Summary Blocks here, in order]
+## 1. [子主題 1]
 
 ---
 
-## 🔗 主題關聯圖
+**核心概念**
+[一句話定義 WHAT，無術語]
 
-[Describe how the topics connect to each other in prose or ASCII diagram]
-例如：Cache 依賴 DB 作為 fallback → DB 需要 Index 才能快速查詢 →
-Index 的設計影響 Cache 的 key 策略
+**運作原理**
+- [內部機制 / 類比先行，再講技術現實]
+
+**實際應用**
+```java
+// 📍 Where: [layer / file path]
+// 🎯 Why: [這段程式碼為何存在]
+// ⚠️ What to notice: [關鍵洞見]
+
+[最小可說明問題的程式碼]
+```
+
+**設計權衡**
+
+| 優點 | 缺點 |
+|------|------|
+| ... | ... |
+
+**常見誤解**
+- ❌ 誤解：[學習者常錯的點]
+- ✅ 正解：[修正後的理解]
+
+**一句話記憶法**
+> [一句抓住本質的記憶句]
 
 ---
 
-## ❓ 尚未解答的問題
-
-[List any questions the learner raised but weren't fully explored]
-- [ ] ...
-- [ ] ...
+[重複每個子主題...]
 
 ---
 
-## 🚀 建議的下一步
+## [N]. 主題關聯圖
 
-[3 concrete next actions based on what was learned]
-1. 實作：...
-2. 閱讀：...
-3. 思考：...
+```
+[ASCII 圖：說明本堂各概念如何串接，以及與前後 P-task 的關係]
+```
+
+---
+
+## [N+1]. 建議的下一步
+
+1. **實作（下一個 P-task）：** [forward-link 到 analysis.md 的下一個任務]
+2. **閱讀：** [延伸資料]
+3. **思考：** [一個指向更深理解的開放問題]
+
+---
+
+*此筆記由 Backend Tutor（Socratic Teaching Session）生成。*
 ````
 
-After generating the document, say:
-"這份文件可以直接存成 `[topic]-notes.md`，放進你的專案 `docs/` 資料夾。
+After writing the file, say:
+"筆記已寫到 `docs/learning/P{phase}-{task}-{slug}.md`。
+記得：完成實際任務後，到 `docs/url-shortener-analysis.md` 把對應的 `- [ ]` 勾起來。
 有需要調整任何部分嗎？"
 
 ### If the Learner is Stuck
