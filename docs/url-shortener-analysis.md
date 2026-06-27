@@ -232,7 +232,7 @@ src/main/java/com/urlshortener/
 
 - [x] **P2-01** Implement `UserService` — register & login
 - [x] **P2-02** Implement `AuthController` — `POST /auth/register`, `POST /auth/login`
-- [ ] **P2-03** Configure Spring Security — public vs protected routes
+- [x] **P2-03** Configure Spring Security — public vs protected routes
 - [ ] **P2-04** Implement `JwtTokenProvider` — issue & validate tokens
 - [ ] **P2-05** Link URL creation to authenticated user (`user_id`)
 - [ ] **P2-06** Implement `RedisCacheService` — write-on-read caching for redirects
