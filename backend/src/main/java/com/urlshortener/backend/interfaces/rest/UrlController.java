@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.net.URI;
+import java.security.Principal;
 
 @RestController
 @RequestMapping("/api/urls")
@@ -24,9 +25,10 @@ public class UrlController {
 
     @PostMapping
     public ResponseEntity<CreateUrlResponse> createShortUrl(
-            @Valid @RequestBody CreateUrlRequest request) {
+            @Valid @RequestBody CreateUrlRequest request, Principal principal) {
 
-        CreateUrlResponse response = urlService.generateShortUrl(request);
+        String email = principal.getName();
+        CreateUrlResponse response = urlService.generateShortUrl(request, email);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 

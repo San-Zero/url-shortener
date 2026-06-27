@@ -4,8 +4,11 @@ import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.model.Url;
+import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
+import com.urlshortener.backend.domain.port.UserRepository;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.Optional;
 
@@ -18,7 +21,8 @@ public class UrlServiceTest {
     @Test
     void generateShortUrl_shouldReturnShortCode() {
         UrlRepository mockRepo = mock(UrlRepository.class);
-        UrlService service = new UrlService(mockRepo);
+        UserRepository mockUserRepository = mock(UserRepository.class);
+        UrlService service = new UrlService(mockRepo, mockUserRepository);
 
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null);
 
@@ -35,22 +39,31 @@ public class UrlServiceTest {
                 .customAlias(request.getCustomAlias())
                 .build();
 
+        User fakeUser = User.builder().id(99L).email("test@test.com").build();
+
+        when(mockUserRepository.findByEmail("test@test.com")).thenReturn(Optional.of(fakeUser));
         when(mockRepo.save(any(Url.class)))
                 .thenReturn(savedWithId)
                 .thenReturn(savedWithCode);
 
-        CreateUrlResponse response = service.generateShortUrl(request);
+        CreateUrlResponse response = service.generateShortUrl(request, "test@test.com");
 
         assertThat(response.getShortCode()).isEqualTo("b");
         assertThat(response.getOriginalUrl()).isEqualTo("https://example.com");
 
-        verify(mockRepo, times(2)).save(any(Url.class));
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockRepo, times(2)).save(captor.capture());
+
+        Url firstSave = captor.getAllValues().getFirst();
+        assertThat(firstSave.getUserId()).isEqualTo(99L);
+        assertThat(firstSave.getOriginalUrl()).isEqualTo("https://example.com");
     }
 
     @Test
     void findByShortCode_shouldReturnUrl_whenExists() {
         UrlRepository mockRepo = mock(UrlRepository.class);
-        UrlService service = new UrlService(mockRepo);
+        UserRepository mockUserRepository = mock(UserRepository.class);
+        UrlService service = new UrlService(mockRepo, mockUserRepository);
 
         Url url = Url.builder().id(1L).originalUrl("https://example.com").customAlias("b").build();
         when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(url));
@@ -64,7 +77,8 @@ public class UrlServiceTest {
     @Test
     void findByShortCode_shouldReturnEmpty_whenNotFound() {
         UrlRepository mockRepo = mock(UrlRepository.class);
-        UrlService service = new UrlService(mockRepo);
+        UserRepository mockUserRepository = mock(UserRepository.class);
+        UrlService service = new UrlService(mockRepo, mockUserRepository);
 
         when(mockRepo.findByShortCode("xx")).thenReturn(Optional.empty());
 

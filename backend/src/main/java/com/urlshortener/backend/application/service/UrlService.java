@@ -3,7 +3,9 @@ package com.urlshortener.backend.application.service;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.domain.model.Url;
+import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
+import com.urlshortener.backend.domain.port.UserRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,20 +17,27 @@ import java.util.Optional;
 public class UrlService {
 
     private final UrlRepository urlRepository;
+    private final UserRepository userRepository;
 
-    public UrlService(UrlRepository urlRepository) {
+    public UrlService(UrlRepository urlRepository, UserRepository userRepository) {
         this.urlRepository = urlRepository;
+        this.userRepository = userRepository;
     }
 
 
     @Transactional
-    public CreateUrlResponse generateShortUrl(CreateUrlRequest request) {
+    public CreateUrlResponse generateShortUrl(CreateUrlRequest request, String email) {
+        Long userId = userRepository.findByEmail(email)
+                .map(User::getId)
+                .orElse(null);
+
         String alias = (request.getCustomAlias() == null || request.getCustomAlias().isBlank())
                 ? null : request.getCustomAlias();
 
         Url url = Url.builder()
                 .originalUrl(request.getOriginalUrl())
                 .customAlias(alias)
+                .userId(userId)
                 .createdAt(ZonedDateTime.now())
                 .build();
 

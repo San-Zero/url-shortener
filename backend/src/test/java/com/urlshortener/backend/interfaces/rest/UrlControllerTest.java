@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -33,7 +34,7 @@ public class UrlControllerTest {
     // ─────────────────────────────────────────
     @Test
     void createShortUrl_shouldReturn201WithShortCode() throws Exception {
-        when(urlService.generateShortUrl(any())).thenReturn(CreateUrlResponse.builder()
+        when(urlService.generateShortUrl(any(), anyString())).thenReturn(CreateUrlResponse.builder()
                 .shortCode("b")
                 .originalUrl("https://example.com")
                 .build());
