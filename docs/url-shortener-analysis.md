@@ -231,7 +231,7 @@ src/main/java/com/urlshortener/
 ### 🟧 Phase 2 — Auth, Cache & Rate Limiting (Week 3–4)
 
 - [x] **P2-01** Implement `UserService` — register & login
-- [ ] **P2-02** Implement `AuthController` — `POST /auth/register`, `POST /auth/login`
+- [x] **P2-02** Implement `AuthController` — `POST /auth/register`, `POST /auth/login`
 - [ ] **P2-03** Configure Spring Security — public vs protected routes
 - [ ] **P2-04** Implement `JwtTokenProvider` — issue & validate tokens
 - [ ] **P2-05** Link URL creation to authenticated user (`user_id`)

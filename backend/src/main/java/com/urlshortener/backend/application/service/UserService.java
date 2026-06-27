@@ -2,6 +2,8 @@ package com.urlshortener.backend.application.service;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
+import com.urlshortener.backend.domain.exception.DuplicateEmailException;
+import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -23,7 +25,7 @@ public class UserService {
     @Transactional
     public User register(RegisterRequest request) {
         if (userRepository.existsByEmail(request.getEmail())) {
-            throw new IllegalArgumentException("Email already in use" + request.getEmail());
+            throw new DuplicateEmailException("Email already in use" + request.getEmail());
         }
 
         User user = User.builder()
@@ -37,10 +39,10 @@ public class UserService {
 
     public User login(LoginRequest request) {
         User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> new IllegalArgumentException("Invalid email or password"));
+                .orElseThrow(() -> new InvalidCredentialsException("Invalid email or password"));
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            throw new IllegalArgumentException("Invalid email or password");
+            throw new InvalidCredentialsException("Invalid email or password");
         }
 
         return user;
