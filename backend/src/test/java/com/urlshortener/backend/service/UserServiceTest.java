@@ -3,6 +3,8 @@ package com.urlshortener.backend.service;
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UserService;
+import com.urlshortener.backend.domain.exception.DuplicateEmailException;
+import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,9 +66,7 @@ public class UserServiceTest {
         RegisterRequest req = new RegisterRequest("test@test.com", "password123");
         when(userRepository.existsByEmail("test@test.com")).thenReturn(true);
 
-        assertThrows(IllegalArgumentException.class, () -> {
-            userService.register(req);
-        });
+        assertThrows(DuplicateEmailException.class, () -> userService.register(req));
     }
 
     @Test
@@ -83,8 +83,6 @@ public class UserServiceTest {
         when(userRepository.findByEmail("test@test.com")).thenReturn(Optional.of(stored));
         when(passwordEncoder.matches("wrong_password", "hashed_pw")).thenReturn(false);
 
-        assertThrows(IllegalArgumentException.class, () -> {
-            userService.login(req);
-        });
+        assertThrows(InvalidCredentialsException.class, () -> userService.login(req));
     }
 }
