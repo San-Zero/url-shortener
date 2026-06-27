@@ -6,6 +6,7 @@ import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.dto.RegisterResponse;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.model.User;
+import com.urlshortener.backend.infrastructure.security.JwtTokenProvider;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,9 +19,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/auth")
 public class AuthController {
     private final UserService userService;
+    private final JwtTokenProvider jwtTokenProvider;
 
-    public AuthController(UserService userService) {
+    public AuthController(UserService userService, JwtTokenProvider jwtTokenProvider) {
         this.userService = userService;
+        this.jwtTokenProvider = jwtTokenProvider;
     }
 
     @PostMapping("/register")
@@ -34,8 +37,10 @@ public class AuthController {
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         User user = userService.login(request);
 
-        // TODO: 尚未實現JWT功能，先回傳空字串
+        String token = jwtTokenProvider.generateToken(user.getEmail());
+
+        // TODO: refresh token先保留，這是進階主題
         return ResponseEntity.status(HttpStatus.OK)
-                .body(new LoginResponse("", ""));
+                .body(new LoginResponse(token, ""));
     }
 }

@@ -33,3 +33,7 @@ spring:
 
 server:
   port: 8080
+
+jwt:
+  secret: ${JWT_SECRET:my-super-secret-key-for-dev-only-1234}
+  expiration: 900000 # 15 minutes in milliseconds
