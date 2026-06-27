@@ -1,8 +1,8 @@
 # 🏗️ URL Shortener Service — Architecture Analysis Report & TODO
 
-> **Tech Stack:** Java 21 + Spring Boot 3.x  
-> **Role:** Backend Architect / Engineer  
-> **Document Version:** v1.0  
+> **Tech Stack:** Java 21 + Spring Boot 3.x
+> **Role:** Backend Architect / Engineer
+> **Document Version:** v1.0
 > **Status:** Planning Phase
 
 ---
@@ -220,13 +220,13 @@ src/main/java/com/urlshortener/
 - [x] **P1-02** Set up Docker Compose (PostgreSQL + Redis + App)
 - [x] **P1-03** Configure Flyway and write initial migration scripts (`V1__create_tables.sql`)
 - [x] **P1-04** Implement domain models: `Url`, `User`, `ClickEvent`
-- [ ] **P1-05** Implement `UrlRepository` interface + JPA adapter
-- [ ] **P1-06** Implement Base62 encoding utility (`Base62Encoder.java`)
-- [ ] **P1-07** Implement `UrlService` — create short URL logic
-- [ ] **P1-08** Implement `UrlController` — `POST /api/urls`
-- [ ] **P1-09** Implement `UrlController` — `GET /{shortCode}` (redirect, no cache yet)
-- [ ] **P1-10** Write unit tests for Base62 encoder and UrlService
-- [ ] **P1-11** Test full create + redirect flow manually via Postman
+- [x] **P1-05** Implement `UrlRepository` interface + JPA adapter
+- [x] **P1-06** Implement Base62 encoding utility (`Base62Encoder.java`)
+- [x] **P1-07** Implement `UrlService` — create short URL logic
+- [x] **P1-08** Implement `UrlController` — `POST /api/urls`
+- [x] **P1-09** Implement `UrlController` — `GET /{shortCode}` (redirect, no cache yet)
+- [x] **P1-10** Write unit tests for Base62 encoder and UrlService
+- [x] **P1-11** Test full create + redirect flow manually via Postman
 
 ### 🟧 Phase 2 — Auth, Cache & Rate Limiting (Week 3–4)
 

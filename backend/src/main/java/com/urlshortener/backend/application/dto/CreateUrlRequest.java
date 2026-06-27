@@ -1,0 +1,21 @@
+package com.urlshortener.backend.application.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.validator.constraints.URL;
+
+@Getter
+@NoArgsConstructor
+@AllArgsConstructor
+public class CreateUrlRequest {
+
+    @NotBlank(message = "originalUrl must not be blank")
+    @URL(message = "originalUrl must be a valid URL")
+    private String originalUrl;
+
+    @Size(max = 50, message = "customAlias must not exceed 50 characters")
+    private String customAlias;
+}
