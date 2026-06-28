@@ -235,7 +235,7 @@ src/main/java/com/urlshortener/
 - [x] **P2-03** Configure Spring Security — public vs protected routes
 - [x] **P2-04** Implement `JwtTokenProvider` — issue & validate tokens
 - [x] **P2-05** Link URL creation to authenticated user (`user_id`)
-- [ ] **P2-06** Implement `RedisCacheService` — write-on-read caching for redirects
+- [x] **P2-06** Implement `RedisCacheService` — write-on-read caching for redirects
 - [ ] **P2-07** Integrate Bucket4j rate limiter on `POST /api/urls`
 - [ ] **P2-08** Implement URL expiration check in redirect flow
 - [ ] **P2-09** Implement custom alias support in URL creation

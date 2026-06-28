@@ -7,6 +7,7 @@ import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.port.UserRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
+import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,10 +19,12 @@ public class UrlService {
 
     private final UrlRepository urlRepository;
     private final UserRepository userRepository;
+    private final RedisCacheService cacheService;
 
-    public UrlService(UrlRepository urlRepository, UserRepository userRepository) {
+    public UrlService(UrlRepository urlRepository, UserRepository userRepository, RedisCacheService cacheService) {
         this.urlRepository = urlRepository;
         this.userRepository = userRepository;
+        this.cacheService = cacheService;
     }
 
 
@@ -60,6 +63,17 @@ public class UrlService {
     }
 
     public Optional<Url> findByShortCode(String shortCode) {
-        return urlRepository.findByShortCode(shortCode);
+        return cacheService.get(shortCode)
+                .map(originalUrl -> Url.builder()
+                        .shortCode(shortCode)
+                        .originalUrl(originalUrl)
+                        .build())
+                .or(() -> findAndCache(shortCode));
+    }
+
+    private Optional<Url> findAndCache(String shortCode) {
+        Optional<Url> storedUrlOptional = urlRepository.findByShortCode(shortCode);
+        storedUrlOptional.ifPresent(url -> cacheService.set(shortCode, url.getOriginalUrl()));
+        return storedUrlOptional;
     }
 }

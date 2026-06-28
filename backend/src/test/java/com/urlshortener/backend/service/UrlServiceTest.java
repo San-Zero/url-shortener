@@ -7,6 +7,7 @@ import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.port.UserRepository;
+import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -22,7 +23,8 @@ public class UrlServiceTest {
     void generateShortUrl_shouldReturnShortCode() {
         UrlRepository mockRepo = mock(UrlRepository.class);
         UserRepository mockUserRepository = mock(UserRepository.class);
-        UrlService service = new UrlService(mockRepo, mockUserRepository);
+        RedisCacheService mockRedisCacheService = mock(RedisCacheService.class);
+        UrlService service = new UrlService(mockRepo, mockUserRepository, mockRedisCacheService);
 
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null);
 
@@ -63,7 +65,8 @@ public class UrlServiceTest {
     void findByShortCode_shouldReturnUrl_whenExists() {
         UrlRepository mockRepo = mock(UrlRepository.class);
         UserRepository mockUserRepository = mock(UserRepository.class);
-        UrlService service = new UrlService(mockRepo, mockUserRepository);
+        RedisCacheService mockRedisCacheService = mock(RedisCacheService.class);
+        UrlService service = new UrlService(mockRepo, mockUserRepository, mockRedisCacheService);
 
         Url url = Url.builder().id(1L).originalUrl("https://example.com").customAlias("b").build();
         when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(url));
@@ -78,7 +81,8 @@ public class UrlServiceTest {
     void findByShortCode_shouldReturnEmpty_whenNotFound() {
         UrlRepository mockRepo = mock(UrlRepository.class);
         UserRepository mockUserRepository = mock(UserRepository.class);
-        UrlService service = new UrlService(mockRepo, mockUserRepository);
+        RedisCacheService mockRedisCacheService = mock(RedisCacheService.class);
+        UrlService service = new UrlService(mockRepo, mockUserRepository, mockRedisCacheService);
 
         when(mockRepo.findByShortCode("xx")).thenReturn(Optional.empty());
 

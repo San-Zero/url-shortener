@@ -20,6 +20,11 @@ spring:
       hibernate:
         format_sql: true
 
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -37,3 +42,6 @@ server:
 jwt:
   secret: ${JWT_SECRET:my-super-secret-key-for-dev-only-1234}
   expiration: 900000 # 15 minutes in milliseconds
+
+cache:
+  ttl-hours: 12
