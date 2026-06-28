@@ -45,3 +45,8 @@ jwt:
 
 cache:
   ttl-hours: 12
+
+rate-limit:
+  capacity: 10
+  refill-token: 1
+  refill-rate: 6000 # 6 seconds in milliseconds
