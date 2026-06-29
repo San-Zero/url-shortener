@@ -3,7 +3,10 @@ package com.urlshortener.backend.interfaces.rest;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
+import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -12,9 +15,6 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-
-import java.util.Map;
-import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -86,6 +86,17 @@ public class GlobalExceptionHandler {
                 .build();
 
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(body);
+    }
+
+    @ExceptionHandler(UrlExpiredException.class)
+    public ResponseEntity<ErrorResponse> handleUrlExpired(UrlExpiredException ex) {
+        ErrorResponse body = ErrorResponse.builder()
+                .status(HttpStatus.GONE.value())
+                .error("URL_EXPIRED")
+                .message(ex.getMessage())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.GONE).body(body);
     }
 
     @ExceptionHandler(Exception.class)

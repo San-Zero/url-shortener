@@ -2,6 +2,7 @@ package com.urlshortener.backend.application.service;
 
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
+import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
@@ -41,6 +42,7 @@ public class UrlService {
                 .customAlias(alias)
                 .userId(userId)
                 .createdAt(ZonedDateTime.now())
+                .expiresAt(request.getExpiresAt())
                 .build();
 
         Url savedUrl = urlRepository.save(url);
@@ -51,6 +53,7 @@ public class UrlService {
                 .originalUrl(request.getOriginalUrl())
                 .customAlias(alias)
                 .createdAt(savedUrl.getCreatedAt())
+                .expiresAt(savedUrl.getExpiresAt())
                 .build();
         Url result = urlRepository.save(finalUrl);
 
@@ -58,6 +61,7 @@ public class UrlService {
                 .shortCode(result.getShortCode())
                 .originalUrl(result.getOriginalUrl())
                 .customAlias(result.getCustomAlias())
+                .expiresAt(result.getExpiresAt())
                 .build();
     }
 
@@ -72,7 +76,12 @@ public class UrlService {
 
     private Optional<Url> findAndCache(String shortCode) {
         Optional<Url> storedUrlOptional = urlRepository.findByShortCode(shortCode);
-        storedUrlOptional.ifPresent(url -> cacheService.set(shortCode, url.getOriginalUrl()));
+        storedUrlOptional.ifPresent(url -> {
+            if (url.isExpired()) {
+                throw new UrlExpiredException("This url has expired.");
+            }
+            cacheService.set(shortCode, url.getOriginalUrl(), url.getExpiresAt());
+        });
         return storedUrlOptional;
     }
 }

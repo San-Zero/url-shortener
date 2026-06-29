@@ -1,5 +1,12 @@
 package com.urlshortener.backend.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
@@ -8,14 +15,9 @@ import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.port.UserRepository;
 import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-
-import java.util.Optional;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
 
 public class UrlServiceTest {
 
@@ -26,7 +28,7 @@ public class UrlServiceTest {
         RedisCacheService mockRedisCacheService = mock(RedisCacheService.class);
         UrlService service = new UrlService(mockRepo, mockUserRepository, mockRedisCacheService);
 
-        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null);
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
 
         Url savedWithId = Url.builder()
                 .id(1L)

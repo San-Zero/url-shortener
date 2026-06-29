@@ -1,11 +1,14 @@
 package com.urlshortener.backend.application.dto;
 
+import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.time.ZonedDateTime;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.validator.constraints.URL;
+import org.springframework.format.annotation.DateTimeFormat;
 
 @Getter
 @NoArgsConstructor
@@ -18,4 +21,8 @@ public class CreateUrlRequest {
 
     @Size(max = 50, message = "customAlias must not exceed 50 characters")
     private String customAlias;
+
+    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+    @Future(message = "expiresAt must be a future date and time")
+    private ZonedDateTime expiresAt;
 }
