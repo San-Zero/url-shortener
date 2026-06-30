@@ -238,7 +238,7 @@ src/main/java/com/urlshortener/
 - [x] **P2-06** Implement `RedisCacheService` — write-on-read caching for redirects
 - [x] **P2-07** Integrate Bucket4j rate limiter on `POST /api/urls`
 - [x] **P2-08** Implement URL expiration check in redirect flow
-- [ ] **P2-09** Implement custom alias support in URL creation
+- [X] **P2-09** Implement custom alias support in URL creation
 - [ ] **P2-10** Write integration tests using Testcontainers (PostgreSQL + Redis)
 
 ### 🟨 Phase 3 — Analytics & Observability (Week 5)

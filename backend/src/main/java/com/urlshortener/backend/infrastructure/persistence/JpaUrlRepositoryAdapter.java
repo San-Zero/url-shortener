@@ -2,11 +2,10 @@ package com.urlshortener.backend.infrastructure.persistence;
 
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.port.UrlRepository;
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Repository;
-
 import java.util.List;
 import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Repository;
 
 @Repository
 @RequiredArgsConstructor
@@ -28,6 +27,11 @@ public class JpaUrlRepositoryAdapter implements UrlRepository {
     }
 
     @Override
+    public Optional<Url> findByCustomAlias(String customAlias) {
+        return springDataUrlRepository.findByCustomAlias(customAlias).map(this::toDomain);
+    }
+
+    @Override
     public List<Url> findAllByUserId(Long userId) {
         return springDataUrlRepository.findAllByUserId(userId).stream().map(this::toDomain).toList();
     }
@@ -35,6 +39,11 @@ public class JpaUrlRepositoryAdapter implements UrlRepository {
     @Override
     public boolean existsByShortCode(String shortCode) {
         return springDataUrlRepository.existsByShortCode(shortCode);
+    }
+
+    @Override
+    public boolean existsByCustomAlias(String customAlias) {
+        return springDataUrlRepository.existsByCustomAlias(customAlias);
     }
 
     private UrlEntity toEntity(Url url) {

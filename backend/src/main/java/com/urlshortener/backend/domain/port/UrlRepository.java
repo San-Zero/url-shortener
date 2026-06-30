@@ -11,7 +11,11 @@ public interface UrlRepository {
 
     Optional<Url> findByShortCode(String shortCode);
 
+    Optional<Url> findByCustomAlias(String customAlias);
+
     List<Url> findAllByUserId(Long userId);
 
     boolean existsByShortCode(String shortCode);
+
+    boolean existsByCustomAlias(String customAlias);
 }
