@@ -43,28 +43,21 @@ public class UrlService {
             throw new DuplicateAliasException("Alias " + alias + " is already taken");
         }
 
+        long id = urlRepository.nextId();
+        String shortCode = Base62Encoder.encode(id);
         Url url = Url.builder()
+                .id(id)
                 .originalUrl(request.getOriginalUrl())
                 .customAlias(alias)
                 .userId(userId)
                 .createdAt(ZonedDateTime.now())
                 .expiresAt(request.getExpiresAt())
+                .shortCode(shortCode)
                 .build();
 
         Url result;
         try {
-            Url savedUrl = urlRepository.save(url);
-            String shortCode = Base62Encoder.encode(savedUrl.getId());
-            Url finalUrl = Url.builder()
-                    .id(savedUrl.getId())
-                    .shortCode(shortCode)
-                    .originalUrl(request.getOriginalUrl())
-                    .customAlias(alias)
-                    .userId(userId)
-                    .createdAt(savedUrl.getCreatedAt())
-                    .expiresAt(savedUrl.getExpiresAt())
-                    .build();
-            result = urlRepository.save(finalUrl);
+            result = urlRepository.save(url);
         } catch (DataIntegrityViolationException e) {
             if (alias != null) {
                 throw new DuplicateAliasException("Alias " + alias + " is already taken");

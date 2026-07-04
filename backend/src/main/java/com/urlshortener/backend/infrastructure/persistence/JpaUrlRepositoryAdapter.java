@@ -14,9 +14,14 @@ public class JpaUrlRepositoryAdapter implements UrlRepository {
     private final SpringDataUrlRepository springDataUrlRepository;
 
     @Override
+    public long nextId() {
+        return springDataUrlRepository.nextId();
+    }
+
+    @Override
     public Url save(Url url) {
         UrlEntity entity = toEntity(url);
-        UrlEntity saved = springDataUrlRepository.save(entity);
+        UrlEntity saved = springDataUrlRepository.saveAndFlush(entity);
 
         return toDomain(saved);
     }

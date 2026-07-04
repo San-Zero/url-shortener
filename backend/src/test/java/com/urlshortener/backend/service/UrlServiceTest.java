@@ -30,13 +30,7 @@ public class UrlServiceTest {
 
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
 
-        Url savedWithId = Url.builder()
-                .id(1L)
-                .originalUrl(request.getOriginalUrl())
-                .customAlias(request.getCustomAlias())
-                .build();
-
-        Url savedWithCode = Url.builder()
+        Url saved = Url.builder()
                 .id(1L)
                 .shortCode("b")
                 .originalUrl(request.getOriginalUrl())
@@ -45,10 +39,11 @@ public class UrlServiceTest {
 
         User fakeUser = User.builder().id(99L).email("test@test.com").build();
 
+        when(mockRepo.nextId()).thenReturn(1L);
+
         when(mockUserRepository.findByEmail("test@test.com")).thenReturn(Optional.of(fakeUser));
         when(mockRepo.save(any(Url.class)))
-                .thenReturn(savedWithId)
-                .thenReturn(savedWithCode);
+                .thenReturn(saved);
 
         CreateUrlResponse response = service.generateShortUrl(request, "test@test.com");
 
@@ -56,7 +51,7 @@ public class UrlServiceTest {
         assertThat(response.getOriginalUrl()).isEqualTo("https://example.com");
 
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
-        verify(mockRepo, times(2)).save(captor.capture());
+        verify(mockRepo, times(1)).save(captor.capture());
 
         Url firstSave = captor.getAllValues().getFirst();
         assertThat(firstSave.getUserId()).isEqualTo(99L);

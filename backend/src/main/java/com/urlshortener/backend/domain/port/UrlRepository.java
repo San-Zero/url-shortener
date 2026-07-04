@@ -4,8 +4,12 @@ import com.urlshortener.backend.domain.model.Url;
 
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.Query;
 
 public interface UrlRepository {
+
+
+    long nextId();
 
     Url save(Url url);
 

@@ -15,7 +15,6 @@ import java.time.ZonedDateTime;
 public class UrlEntity {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     @Column(name = "short_code", nullable = false, unique = true, length = 10)
