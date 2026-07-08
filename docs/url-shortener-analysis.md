@@ -2,8 +2,8 @@
 
 > **Tech Stack:** Java 21 + Spring Boot 3.x
 > **Role:** Backend Architect / Engineer
-> **Document Version:** v1.0
-> **Status:** Planning Phase
+> **Document Version:** v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
+> **Status:** Phase 1–2 complete; hardening before Phase 3
 
 ---
 
@@ -241,6 +241,19 @@ src/main/java/com/urlshortener/
 - [X] **P2-09** Implement custom alias support in URL creation
 - [x] **P2-10** Write integration tests using Testcontainers (PostgreSQL + Redis)
 
+### 🟦 Phase 2.5 — Hardening Sprint (2026-07-08 Code Review Follow-up)
+
+> Findings, teaching angles, and acceptance criteria: `docs/code-review-2026-07-08.md` (§F1–F7).
+> Do these BEFORE Phase 3 — P2.5-01 removes a security hole that P3-03's stats endpoint would expose.
+
+- [ ] **P2.5-01** Move redirect to root path (`GET /{shortCode}`); restrict `/api/urls/**` to authenticated — review §F1
+- [ ] **P2.5-02** Fix `application.yaml`: `logging` nested under `spring:` is silently ignored; switch off `show-sql`, log SQL via logger — review §F2
+- [ ] **P2.5-03** Harden `RateLimitFilter`: `getRemoteAddr()`, exact path match, resolve double filter registration — review §F3
+- [ ] **P2.5-04** URL scheme allowlist (http/https only) + validation-boundary lesson + quick-fix batch — review §F4
+- [ ] **P2.5-05** Flyway `V2`: drop redundant `idx_urls_short_code` (UNIQUE already creates an index; migrations are append-only) — review §F5
+- [ ] **P2.5-06** Repo hygiene: line-ending normalization (`.gitattributes` + renormalize), untrack `bash.exe.stackdump`, wire docker-compose to `.env` — review §F6
+- [ ] **P2.5-07** CI: GitHub Actions running `./gradlew test` on push/PR (Testcontainers works natively on GHA) — review §F7
+
 ### 🟨 Phase 3 — Analytics & Observability (Week 5)
 
 - [ ] **P3-01** Implement `ClickEvent` recording on each redirect (async with `@Async`)
@@ -258,6 +271,15 @@ src/main/java/com/urlshortener/
 - [ ] **P4-04** Implement soft-delete for URLs (`is_active = false`)
 - [ ] **P4-05** Write README: architecture overview, setup guide, API reference
 - [ ] **P4-06** Deploy to a cloud VM (AWS EC2 or GCP Compute Engine) — stretch goal
+
+### 🗄️ Backlog — post-Phase-4 electives (from 2026-07-08 review)
+
+- [ ] **B-01** Refresh token flow (access 15 min + refresh 7 d) — `LoginResponse.refreshToken` is currently a stub
+- [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map)
+- [ ] **B-03** Scheduled purge job for expired URLs (`@Scheduled`)
+- [ ] **B-04** Dashboard pagination (`GET /api/urls` + `Pageable`)
+- [ ] **B-05** Load-test the p99 < 50 ms redirect NFR with k6/wrk; read results via Actuator metrics
+- [ ] **B-06** Non-enumerable short codes (Feistel permutation over the ID before Base62)
 
 ---
 
