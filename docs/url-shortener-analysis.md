@@ -2,7 +2,7 @@
 
 > **Tech Stack:** Java 21 + Spring Boot 3.x
 > **Role:** Backend Architect / Engineer
-> **Document Version:** v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
+> **Document Version:** v1.2 — added B-07 OAuth 2.0 social-login elective, learner-requested (2026-07-12). v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
 > **Status:** Phase 1–2 complete; hardening before Phase 3
 
 ---
@@ -246,7 +246,7 @@ src/main/java/com/urlshortener/
 > Findings, teaching angles, and acceptance criteria: `docs/code-review-2026-07-08.md` (§F1–F7).
 > Do these BEFORE Phase 3 — P2.5-01 removes a security hole that P3-03's stats endpoint would expose.
 
-- [ ] **P2.5-01** Move redirect to root path (`GET /{shortCode}`); restrict `/api/urls/**` to authenticated — review §F1
+- [x] **P2.5-01** Move redirect to root path (`GET /{shortCode}`); restrict `/api/urls/**` to authenticated — review §F1
 - [ ] **P2.5-02** Fix `application.yaml`: `logging` nested under `spring:` is silently ignored; switch off `show-sql`, log SQL via logger — review §F2
 - [ ] **P2.5-03** Harden `RateLimitFilter`: `getRemoteAddr()`, exact path match, resolve double filter registration — review §F3
 - [ ] **P2.5-04** URL scheme allowlist (http/https only) + validation-boundary lesson + quick-fix batch — review §F4
@@ -267,12 +267,12 @@ src/main/java/com/urlshortener/
 
 - [ ] **P4-01** Write `Dockerfile` (multi-stage build, JRE 21 slim base)
 - [ ] **P4-02** Finalize `docker-compose.yml` with health checks and env config
-- [ ] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format
+- [ ] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format — also unify the **filter-layer** error path (`AuthenticationEntryPoint` / `AccessDeniedHandler`), which `@RestControllerAdvice` cannot reach; move `ErrorResponse` out of `interfaces.rest` so `infrastructure.security` can share it without an inverted dependency (found 2026-08-12 during P2.5-01)
 - [ ] **P4-04** Implement soft-delete for URLs (`is_active = false`)
 - [ ] **P4-05** Write README: architecture overview, setup guide, API reference
 - [ ] **P4-06** Deploy to a cloud VM (AWS EC2 or GCP Compute Engine) — stretch goal
 
-### 🗄️ Backlog — post-Phase-4 electives (from 2026-07-08 review)
+### 🗄️ Backlog — post-Phase-4 electives (B-01…B-06 from the 2026-07-08 review)
 
 - [ ] **B-01** Refresh token flow (access 15 min + refresh 7 d) — `LoginResponse.refreshToken` is currently a stub
 - [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map)
@@ -280,6 +280,7 @@ src/main/java/com/urlshortener/
 - [ ] **B-04** Dashboard pagination (`GET /api/urls` + `Pageable`)
 - [ ] **B-05** Load-test the p99 < 50 ms redirect NFR with k6/wrk; read results via Actuator metrics
 - [ ] **B-06** Non-enumerable short codes (Feistel permutation over the ID before Base62)
+- [ ] **B-07** OAuth 2.0 social login (Google/GitHub) via Spring Security OAuth2 Client — provider callback → link/create local `User` → issue our own JWT (keeps existing stateless auth); teaching map in tutor `ROADMAP.md` — learner elective, added 2026-07-12
 
 ---
 
