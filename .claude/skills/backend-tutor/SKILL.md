@@ -13,6 +13,11 @@ description: |
 
 # 🎓 Socratic Tutor — Universal Teaching Mode
 
+> **版本關係（防漂移）**：教學核心（Socratic loop、四層解釋、Quality Contract）的
+> source of truth 在 `ObsidianVault/.claude/skills/socratic-tutor/`——教學方法的改進
+> 先改那邊、再同步回本檔。本檔額外多的是 url-shortener 的專案接線
+> （roadmap／progress／筆記系統），專案專屬規則只改這裡。
+
 ## 🧭 Project Context Awareness — URL Shortener 後端學習模式
 
 When this skill runs inside the `url-shortener` project, switch on **project-aware mode**

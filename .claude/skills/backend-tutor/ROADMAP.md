@@ -81,3 +81,15 @@
 | P4-04 | URL 軟刪除（`is_active`） | 軟刪除 vs 硬刪除、查詢過濾 | P1-09 |
 | P4-05 | README（架構/安裝/API） | 技術文件寫作、對外溝通 | — |
 | P4-06 | 部署到雲端 VM | 部署流程、雲端基礎、stretch goal | P4-01 |
+
+## Backlog — 選修任務（清單真實來源：`analysis.md` 🗄️ Backlog；排課時逐項補列）
+
+> Backlog 的**實作**排在 Phase 4 之後，但**概念課可以隨時穿插**——不動 code 的堂次
+> 不影響 Phase 2.5/3 的前緣。筆記檔名慣例：`docs/learning/B-XX-slug.md`。
+
+| B-task | 任務 | 可教主題 | 先備 | 筆記 |
+|--------|------|----------|------|------|
+| B-07 | OAuth 2.0 社群登入（Login with Google/GitHub） | OAuth 2.0 四種角色與 authorization code flow（+PKCE）、OAuth vs OIDC（access token vs id_token）、redirect URI 與 `state`/CSRF 防護、Spring Security `spring-boot-starter-oauth2-client` 接線、provider 身分 ↔ 本地 `User` 的帳號連結（link-or-create）、callback 後簽發自家 JWT 的混合策略 | P2-03, P2-04 | |
+
+> B-07 建議拆 2–3 堂：①純概念（協議與角色，零 code）→ ②Spring 接線 → ③帳號連結
+> 與 token 策略設計。與 B-01（refresh token）有天然銜接點。

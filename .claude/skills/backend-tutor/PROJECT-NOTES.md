@@ -10,6 +10,8 @@
 - 語言：繁體中文溝通；code、class 名、技術詞彙用英文
 - 工作習慣：在 `dev` branch 開發、conventional commits（`feat(scope):` / `fix:` / `docs:` / `test:`）、
   學習節奏是「上課 → 自己實作 → 勾 checkbox」
+- 回憶暖身資料源：`docs/learning/weak-spots.md` 存在時，暖身題優先從其「待複習」清單抽
+  （該檔由 quiz-me skill 維護）
 - **鐵律：學習者自己寫 code。** 導師絕不編輯 `backend/src/**`（見 SKILL.md Teaching Quality Contract）
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
@@ -38,6 +40,10 @@
   P4-04 soft delete 還會需要 cache invalidation → **§F8**
 - 過期 row 永遠留在 DB（備忘：`@Scheduled` 清理 job = Backlog B-03）
 - `LoginResponse.refreshToken` 目前回空字串（假欄位）；refresh token 流程 = Backlog B-01
+- **Filter 層與 controller 層是兩套獨立的錯誤處理系統**：`@RestControllerAdvice` 接不到 filter 內產生的回應。
+  未認證的回應由 `AuthenticationEntryPoint` 決定，Spring 的預設是 `Http403ForbiddenEntryPoint`（→ 403）；
+  純 JWT 專案沒有 `httpBasic()`/`formLogin()` 去覆蓋它，所以 P2.5-01 前「沒帶 token」回的是 403 而非 401。
+  已於 P2.5-01 覆寫為 401 + `WWW-Authenticate: Bearer`；錯誤 JSON 格式的統一延到 **P4-03** 一起做（避免做兩次）
 
 ## 環境注意（WSL2 + Windows 磁碟）
 
@@ -52,9 +58,21 @@
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - 下一個前緣：**Phase 2.5 Hardening Sprint（P2.5-01 起）**，之後才進 Phase 3
+- 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
+  `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
+  post-Phase-4 選修，前緣仍是 P2.5-01
 
 ## 交接紀錄
 
 - **2026-07-08** — Claude Fable 5 完成 Phase 2 後全面 review（`docs/code-review-2026-07-08.md`），
   新增 Phase 2.5 與 Backlog、建立本檔案與 Teaching Quality Contract；此後導師模型改為 Opus 4.8。
   同日移除 `.agents/skills/` 重複副本，`.claude/skills/backend-tutor/` 為唯一正本。
+  同日建立 `CLAUDE.md` 與 `.claude/settings.json` 護欄（backend/src 的 Edit/Write 一律 ask），
+  並留下工具鏈計畫 `docs/claude-code-tooling-plan.md`——`phase-review`（Phase 2.5 結束時建）與
+  `quiz-me`（Phase 3 前建）兩個 skill 的規格在裡面，時間到了照規格建。
+- **2026-07-10** — Fable 5 離場前 leave-behind：**提前建置 `phase-review` 與 `quiz-me`**
+  （照工具鏈計畫 §2.1／§2.3 規格；phase-review 附 `references/phase-checklists.md`，
+  把各 phase 的審查獵點固化成清單，工具鏈計畫狀態已同步更新）。自此所有角色
+  （導師／reviewer／出題者）皆由較低階模型執行——品質依靠檔案裡的契約與 checklist，
+  不依靠模型記憶。學習者職涯總圖在 vault：`30_Resources/Backend/roadmap-backend-engineer.md`
+  （本專案＝其 Stage 0，出貨定義＝P2.5→P3→P4＋B-01、B-05）。
