@@ -50,3 +50,7 @@ rate-limit:
   capacity: 10
   refill-token: 1
   refill-rate: 6000 # 6 seconds in milliseconds
+
+app:
+  short-code:
+    pattern: "[a-zA-Z0-9_-]+"
