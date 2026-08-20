@@ -247,7 +247,7 @@ src/main/java/com/urlshortener/
 > Do these BEFORE Phase 3 — P2.5-01 removes a security hole that P3-03's stats endpoint would expose.
 
 - [x] **P2.5-01** Move redirect to root path (`GET /{shortCode}`); restrict `/api/urls/**` to authenticated — review §F1
-- [ ] **P2.5-02** Fix `application.yaml`: `logging` nested under `spring:` is silently ignored; switch off `show-sql`, log SQL via logger — review §F2
+- [x] **P2.5-02** Fix `application.yaml`: `logging` nested under `spring:` is silently ignored; switch off `show-sql`, log SQL via logger — review §F2
 - [ ] **P2.5-03** Harden `RateLimitFilter`: `getRemoteAddr()`, exact path match, resolve double filter registration — review §F3
 - [ ] **P2.5-04** URL scheme allowlist (http/https only) + validation-boundary lesson + quick-fix batch — review §F4
 - [ ] **P2.5-05** Flyway `V2`: drop redundant `idx_urls_short_code` (UNIQUE already creates an index; migrations are append-only) — review §F5
