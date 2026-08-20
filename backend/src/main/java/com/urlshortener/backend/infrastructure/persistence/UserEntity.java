@@ -1,12 +1,11 @@
 package com.urlshortener.backend.infrastructure.persistence;
 
 import jakarta.persistence.*;
+import java.time.ZonedDateTime;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-
-import java.time.ZonedDateTime;
 
 @Entity
 @Table(name = "users")

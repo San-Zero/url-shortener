@@ -23,23 +23,23 @@ public class AliasUniquenessIntegrationTest extends IntegrationTestBase {
     @Test
     void dbRejectsDuplicateCustomAlias() {
         repo.save(UrlEntity.builder()
-                          .id(1L)
-                          .shortCode("b")
-                          .originalUrl("https://a.com")
-                          .customAlias("promo")
-                          .createdAt(ZonedDateTime.now())
-                          .isActive(true)
-                          .build());
+                .id(1L)
+                .shortCode("b")
+                .originalUrl("https://a.com")
+                .customAlias("promo")
+                .createdAt(ZonedDateTime.now())
+                .isActive(true)
+                .build());
 
         assertThrows(DataIntegrityViolationException.class, () -> {
             repo.save(UrlEntity.builder()
-                              .id(2L)
-                              .shortCode("c")
-                              .originalUrl("https://b.com")
-                              .customAlias("promo")
-                              .createdAt(ZonedDateTime.now())
-                              .isActive(true)
-                              .build());
+                    .id(2L)
+                    .shortCode("c")
+                    .originalUrl("https://b.com")
+                    .customAlias("promo")
+                    .createdAt(ZonedDateTime.now())
+                    .isActive(true)
+                    .build());
         });
     }
 }

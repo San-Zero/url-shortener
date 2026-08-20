@@ -58,7 +58,8 @@ public class UrlServiceTest {
         when(mockUserRepository.findByEmail("test@test.com")).thenReturn(Optional.of(fakeUser));
         // stub：save() 必須回傳非 null，否則 service 取 result.getShortCode() 會 NPE
         //       這是「道具」，不是斷言對象
-        when(mockRepo.save(any(Url.class))).thenReturn(Url.builder().id(1L).shortCode("b").build());
+        when(mockRepo.save(any(Url.class)))
+                .thenReturn(Url.builder().id(1L).shortCode("b").build());
 
         // ── Act ──────────────────────────────────
         service.generateShortUrl(request, "test@test.com");
@@ -67,11 +68,11 @@ public class UrlServiceTest {
         // captor 攔截「service 親手建出來、往外送的那個物件」
         // → 這是被測程式的產出，不是我們餵進去的值
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
-        verify(mockRepo).save(captor.capture());   // verify(mock) 等同 times(1)，不用兩者都寫
+        verify(mockRepo).save(captor.capture()); // verify(mock) 等同 times(1)，不用兩者都寫
 
         Url built = captor.getValue();
-        assertThat(built.getShortCode()).isEqualTo("b");            // Base62 編碼結果
-        assertThat(built.getUserId()).isEqualTo(99L);               // P2-05：URL 歸屬到登入者
+        assertThat(built.getShortCode()).isEqualTo("b"); // Base62 編碼結果
+        assertThat(built.getUserId()).isEqualTo(99L); // P2-05：URL 歸屬到登入者
         assertThat(built.getOriginalUrl()).isEqualTo("https://example.com");
     }
 
@@ -95,7 +96,8 @@ public class UrlServiceTest {
 
         when(mockRepo.nextId()).thenReturn(1L);
         when(mockUserRepository.findByEmail("test@test.com"))
-                .thenReturn(Optional.of(User.builder().id(99L).email("test@test.com").build()));
+                .thenReturn(Optional.of(
+                        User.builder().id(99L).email("test@test.com").build()));
         when(mockRepo.save(any(Url.class))).thenReturn(saved);
 
         // ── Act ──────────────────────────────────
@@ -135,7 +137,7 @@ public class UrlServiceTest {
         // encode(63223153) = "error"（保留字）→ 觸發 while
         // encode(63223154) = "erros"（安全）
         when(mockRepo.nextId()).thenReturn(63223153L, 63223154L);
-        when(mockRepo.save(any(Url.class))).thenReturn(new Url());   // 道具，不是斷言對象
+        when(mockRepo.save(any(Url.class))).thenReturn(new Url()); // 道具，不是斷言對象
 
         // ── Act ──────────────────────────────────
         service.generateShortUrl(request, "test@test.com");
@@ -143,8 +145,8 @@ public class UrlServiceTest {
         // ── Assert ───────────────────────────────
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
         verify(mockRepo).save(captor.capture());
-        assertThat(captor.getValue().getShortCode()).isEqualTo("erros");  // 用的是第二個 id
+        assertThat(captor.getValue().getShortCode()).isEqualTo("erros"); // 用的是第二個 id
 
-        verify(mockRepo, times(2)).nextId();   // ⚠️ 靈魂：證明它真的重新取了一次
+        verify(mockRepo, times(2)).nextId(); // ⚠️ 靈魂：證明它真的重新取了一次
     }
 }

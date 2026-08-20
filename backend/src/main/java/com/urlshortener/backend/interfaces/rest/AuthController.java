@@ -29,8 +29,7 @@ public class AuthController {
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request) {
         User user = userService.register(request);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new RegisterResponse(user.getId(), user.getEmail()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(new RegisterResponse(user.getId(), user.getEmail()));
     }
 
     @PostMapping("/login")
@@ -40,7 +39,6 @@ public class AuthController {
         String token = jwtTokenProvider.generateToken(user.getEmail());
 
         // TODO: refresh token先保留，這是進階主題
-        return ResponseEntity.status(HttpStatus.OK)
-                .body(new LoginResponse(token, ""));
+        return ResponseEntity.status(HttpStatus.OK).body(new LoginResponse(token, ""));
     }
 }

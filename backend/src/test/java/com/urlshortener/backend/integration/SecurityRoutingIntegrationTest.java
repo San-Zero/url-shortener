@@ -24,35 +24,42 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
     // IntegrationTestBase 提供 @SpringBootTest + Testcontainers（Postgres / Redis）
 
     @SuppressWarnings("SpringJavaInjectionPointsAutowiringInspection")
-    @Autowired MockMvc mockMvc;
-    @Autowired SpringDataUrlRepository urlRepo;
-    @Autowired SpringDataUserRepository userRepo;
+    @Autowired
+    MockMvc mockMvc;
+
+    @Autowired
+    SpringDataUrlRepository urlRepo;
+
+    @Autowired
+    SpringDataUserRepository userRepo;
 
     private static final String EMAIL = "test@example.com";
-    private static final String PASSWORD = "password";   // RegisterRequest 要求 8–72 字元
+    private static final String PASSWORD = "password"; // RegisterRequest 要求 8–72 字元
 
     private String token;
 
     @BeforeEach
     void setUp() throws Exception {
         // 容器是 singleton、跨測試共用 → 每個測試前主動清空，否則 UNIQUE 約束會誤傷
-        urlRepo.deleteAll();   // ⚠️ 順序：urls 有 user_id 外鍵，必須先刪
+        urlRepo.deleteAll(); // ⚠️ 順序：urls 有 user_id 外鍵，必須先刪
         userRepo.deleteAll();
 
         // 走真實的註冊流程（而不是直接塞資料庫）→ 順便驗證這條路徑沒壞
         mockMvc.perform(post("/api/auth/register")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isCreated());
 
         // 走真實的登入流程取得 JWT
         // ⚠️ 失敗歸因：因為這裡依賴登入，登入本身必須另有測試，
         //    否則登入壞掉時這裡的紅燈會誤導你去查 redirect
         String body = mockMvc.perform(post("/api/auth/login")
-                                              .contentType(MediaType.APPLICATION_JSON)
-                                              .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
 
         token = JsonPath.read(body, "$.accessToken");
     }
@@ -78,8 +85,7 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
      */
     @Test
     void getApiUrls_shouldReturn401_whenTokenIsGarbage() throws Exception {
-        mockMvc.perform(get("/api/urls/anything")
-                                .header("Authorization", "Bearer not-a-real-token"))
+        mockMvc.perform(get("/api/urls/anything").header("Authorization", "Bearer not-a-real-token"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -92,8 +98,8 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
         String body = createUrl("{\"originalUrl\": \"https://example.com\"}");
         String shortCode = JsonPath.read(body, "$.shortCode");
 
-        mockMvc.perform(get("/" + shortCode))          // 故意不帶 Authorization
-                .andExpect(status().isFound())          // 302（不是 301：保留未來統計點擊的可能）
+        mockMvc.perform(get("/" + shortCode)) // 故意不帶 Authorization
+                .andExpect(status().isFound()) // 302（不是 301：保留未來統計點擊的可能）
                 .andExpect(header().string("Location", "https://example.com"));
     }
 
@@ -102,7 +108,7 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
      * 這條跨越三個檔案：application.yaml（pattern）、SecurityConfig（permitAll matcher）、
      * RedirectController（@GetMapping）。任何一邊被改窄，含 - 或 _ 的 alias 就會回 401。
      */
-    @ParameterizedTest   // ⚠️ 不能同時掛 @Test
+    @ParameterizedTest // ⚠️ 不能同時掛 @Test
     @ValueSource(strings = {"my-blog", "my_blog", "plainAlias"})
     void redirect_shouldReturn302_forAllAllowedAliasCharacters(String alias) throws Exception {
         createUrl("{\"originalUrl\": \"https://example.com\", \"customAlias\": \"" + alias + "\"}");
@@ -117,10 +123,12 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
     /** 建立短網址並回傳 response body（帶 JWT，共用） */
     private String createUrl(String json) throws Exception {
         return mockMvc.perform(post("/api/urls")
-                                       .header("Authorization", "Bearer " + token)
-                                       .contentType(MediaType.APPLICATION_JSON)
-                                       .content(json))
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
                 .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
     }
 }

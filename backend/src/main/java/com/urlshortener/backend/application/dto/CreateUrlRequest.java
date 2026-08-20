@@ -21,7 +21,9 @@ public class CreateUrlRequest {
     private String originalUrl;
 
     @Size(max = 50, message = "customAlias must not exceed 50 characters")
-    @Pattern(regexp = "^[a-zA-Z0-9_-]+$", message = "customAlias can only contain alphanumeric characters, hyphens, and underscores")
+    @Pattern(
+            regexp = "^[a-zA-Z0-9_-]+$",
+            message = "customAlias can only contain alphanumeric characters, hyphens, and underscores")
     private String customAlias;
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)

@@ -35,18 +35,18 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/{shortCode:" + shortCodePattern + "}").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/auth/**").permitAll()
-                        .anyRequest()
-                        .authenticated())
-                .exceptionHandling(ex -> ex.authenticationEntryPoint(
-                        (req, rsp, e) -> {
-                            rsp.setHeader("WWW-Authenticate", "Bearer");
-                            rsp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                        }))
-                .sessionManagement(session -> session
-                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(
+                        auth -> auth.requestMatchers(HttpMethod.GET, "/{shortCode:" + shortCodePattern + "}")
+                                .permitAll()
+                                .requestMatchers(HttpMethod.POST, "/api/auth/**")
+                                .permitAll()
+                                .anyRequest()
+                                .authenticated())
+                .exceptionHandling(ex -> ex.authenticationEntryPoint((req, rsp, e) -> {
+                    rsp.setHeader("WWW-Authenticate", "Bearer");
+                    rsp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                }))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

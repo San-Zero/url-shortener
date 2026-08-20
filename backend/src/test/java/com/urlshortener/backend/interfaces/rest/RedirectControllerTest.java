@@ -32,7 +32,11 @@ public class RedirectControllerTest {
     // ─────────────────────────────────────────
     @Test
     void redirectToOriginalUrl_shouldReturn302WithLocationHeader() throws Exception {
-        Url url = Url.builder().id(1L).shortCode("b").originalUrl("https://example.com").build();
+        Url url = Url.builder()
+                .id(1L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .build();
 
         when(urlService.findByShortCode("b")).thenReturn(Optional.of(url));
 

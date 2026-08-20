@@ -1,9 +1,8 @@
 package com.urlshortener.backend.infrastructure.persistence;
 
 import jakarta.persistence.*;
-import lombok.*;
-
 import java.time.ZonedDateTime;
+import lombok.*;
 
 @Entity
 @Table(name = "urls")

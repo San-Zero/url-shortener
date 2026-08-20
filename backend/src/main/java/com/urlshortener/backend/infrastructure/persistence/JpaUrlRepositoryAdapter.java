@@ -38,7 +38,9 @@ public class JpaUrlRepositoryAdapter implements UrlRepository {
 
     @Override
     public List<Url> findAllByUserId(Long userId) {
-        return springDataUrlRepository.findAllByUserId(userId).stream().map(this::toDomain).toList();
+        return springDataUrlRepository.findAllByUserId(userId).stream()
+                .map(this::toDomain)
+                .toList();
     }
 
     @Override

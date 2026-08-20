@@ -23,11 +23,11 @@ public class RedirectController {
 
     @GetMapping("/{shortCode:" + "${app.short-code.pattern}" + "}")
     public ResponseEntity<Void> redirectToOriginal(@PathVariable String shortCode) {
-        Url url = urlService.findByShortCode(shortCode)
+        Url url = urlService
+                .findByShortCode(shortCode)
                 .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + shortCode));
 
-        return ResponseEntity
-                .status(HttpStatus.FOUND)
+        return ResponseEntity.status(HttpStatus.FOUND)
                 .location(URI.create(url.getOriginalUrl()))
                 .build();
     }

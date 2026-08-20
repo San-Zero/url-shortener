@@ -1,7 +1,6 @@
 package com.urlshortener.backend.domain.port;
 
 import com.urlshortener.backend.domain.model.User;
-
 import java.util.Optional;
 
 public interface UserRepository {

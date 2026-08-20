@@ -4,8 +4,7 @@ public class Base62Encoder {
     private static final String ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static final int BASE = ALPHABET.length();
 
-    private Base62Encoder() {
-    }
+    private Base62Encoder() {}
 
     /**
      * Encodes a positive database ID into a Base62 short code.
@@ -15,8 +14,7 @@ public class Base62Encoder {
      * @throws IllegalArgumentException if id is zero or negative
      */
     public static String encode(long id) {
-        if (id <= 0)
-            throw new IllegalArgumentException("id must be positive");
+        if (id <= 0) throw new IllegalArgumentException("id must be positive");
 
         StringBuilder sb = new StringBuilder();
         while (id > 0) {

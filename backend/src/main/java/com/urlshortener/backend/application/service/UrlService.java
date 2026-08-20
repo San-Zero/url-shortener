@@ -29,9 +29,16 @@ public class UrlService {
             "actuator",
             "swagger-ui",
             "v3",
-            "api", "admin", "login", "logout", "register",
-            "health", "metrics", "static", "assets", "docs"
-    );
+            "api",
+            "admin",
+            "login",
+            "logout",
+            "register",
+            "health",
+            "metrics",
+            "static",
+            "assets",
+            "docs");
 
     public UrlService(UrlRepository urlRepository, UserRepository userRepository, RedisCacheService cacheService) {
         this.urlRepository = urlRepository;
@@ -39,15 +46,14 @@ public class UrlService {
         this.cacheService = cacheService;
     }
 
-
     @Transactional
     public CreateUrlResponse generateShortUrl(CreateUrlRequest request, String email) {
-        Long userId = userRepository.findByEmail(email)
-                .map(User::getId)
-                .orElse(null);
+        Long userId = userRepository.findByEmail(email).map(User::getId).orElse(null);
 
-        String alias = (request.getCustomAlias() == null || request.getCustomAlias().isBlank())
-                ? null : request.getCustomAlias();
+        String alias =
+                (request.getCustomAlias() == null || request.getCustomAlias().isBlank())
+                        ? null
+                        : request.getCustomAlias();
 
         if (alias != null && RESERVED.contains(alias)) {
             throw new InvalidAliasException("Alias " + alias + " is reserved and cannot be used");
@@ -94,7 +100,8 @@ public class UrlService {
     }
 
     public Optional<Url> findByShortCode(String shortCode) {
-        return cacheService.get(shortCode)
+        return cacheService
+                .get(shortCode)
                 .map(originalUrl -> Url.builder()
                         .shortCode(shortCode)
                         .originalUrl(originalUrl)
@@ -103,8 +110,8 @@ public class UrlService {
     }
 
     private Optional<Url> findAndCache(String shortCode) {
-        Optional<Url> storedUrlOptional = urlRepository.findByShortCode(shortCode)
-                .or(() -> urlRepository.findByCustomAlias(shortCode));
+        Optional<Url> storedUrlOptional =
+                urlRepository.findByShortCode(shortCode).or(() -> urlRepository.findByCustomAlias(shortCode));
 
         storedUrlOptional.ifPresent(url -> {
             if (url.isExpired()) {

@@ -32,15 +32,16 @@ public class UrlControllerTest {
     // ─────────────────────────────────────────
     @Test
     void createShortUrl_shouldReturn201WithShortCode() throws Exception {
-        when(urlService.generateShortUrl(any(), anyString())).thenReturn(CreateUrlResponse.builder()
-                                                                                 .shortCode("b")
-                                                                                 .originalUrl("https://example.com")
-                                                                                 .build());
+        when(urlService.generateShortUrl(any(), anyString()))
+                .thenReturn(CreateUrlResponse.builder()
+                        .shortCode("b")
+                        .originalUrl("https://example.com")
+                        .build());
 
         mockMvc.perform(post("/api/urls")
-                                .principal(() -> "test@example.com")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"originalUrl\": \"https://example.com\"}"))
+                        .principal(() -> "test@example.com")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"originalUrl\": \"https://example.com\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.shortCode").value("b"))
                 .andExpect(jsonPath("$.originalUrl").value("https://example.com"));
@@ -51,8 +52,9 @@ public class UrlControllerTest {
     // ─────────────────────────────────────────
     @Test
     void createShortUrl_shouldReturn400_whenUrlIsInvalid() throws Exception {
-        mockMvc.perform(post("/api/urls").contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"originalUrl\": \"not-a-url\"}"))
+        mockMvc.perform(post("/api/urls")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"originalUrl\": \"not-a-url\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.fields.originalUrl").exists());

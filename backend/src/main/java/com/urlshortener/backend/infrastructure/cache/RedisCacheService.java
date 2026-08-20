@@ -14,6 +14,7 @@ public class RedisCacheService {
 
     @Value("${cache.ttl-hours:24}")
     private Long defaultExpiration;
+
     private final StringRedisTemplate stringRedisTemplate;
 
     public RedisCacheService(StringRedisTemplate stringRedisTemplate) {
@@ -21,7 +22,8 @@ public class RedisCacheService {
     }
 
     public void set(String shortCode, String originalUrl) {
-        stringRedisTemplate.opsForValue()
+        stringRedisTemplate
+                .opsForValue()
                 .set(URL_CACHE_PREFIX + shortCode, originalUrl, Duration.ofHours(defaultExpiration));
     }
 
@@ -33,9 +35,11 @@ public class RedisCacheService {
             // If the expiration time is in the past, do not cache the URL
             stringRedisTemplate.delete(URL_CACHE_PREFIX + shortCode);
         } else {
-            // Calculate the remaining time until expiration and set the cache with the minimum of the remaining time and the default expiration time
+            // Calculate the remaining time until expiration and set the cache with the minimum of the remaining time
+            // and the default expiration time
             long defaultSeconds = Duration.ofHours(defaultExpiration).toSeconds();
-            long remainingSeconds = Duration.between(ZonedDateTime.now(), expiresAt).toSeconds();
+            long remainingSeconds =
+                    Duration.between(ZonedDateTime.now(), expiresAt).toSeconds();
             long ttl = Math.min(remainingSeconds, defaultSeconds);
             stringRedisTemplate.opsForValue().set(URL_CACHE_PREFIX + shortCode, originalUrl, Duration.ofSeconds(ttl));
         }

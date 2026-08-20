@@ -34,7 +34,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String clientIp = request.getRemoteHost();
 
-        ConsumptionProbe cp = cache.computeIfAbsent(clientIp, ip -> buildNewBucket()).tryConsumeAndReturnRemaining(1);
+        ConsumptionProbe cp =
+                cache.computeIfAbsent(clientIp, ip -> buildNewBucket()).tryConsumeAndReturnRemaining(1);
 
         if (cp.isConsumed()) {
             filterChain.doFilter(request, response);

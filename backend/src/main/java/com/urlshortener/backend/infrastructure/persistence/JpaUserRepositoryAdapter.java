@@ -2,9 +2,8 @@ package com.urlshortener.backend.infrastructure.persistence;
 
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
-import org.springframework.stereotype.Repository;
-
 import java.util.Optional;
+import org.springframework.stereotype.Repository;
 
 @Repository
 public class JpaUserRepositoryAdapter implements UserRepository {
