@@ -1,8 +1,7 @@
 {
   "permissions": {
     "ask": [
-      "Edit(backend/src/**)",
-      "Write(backend/src/**)"
+      "Edit(backend/src/**)"
     ]
   }
 }
