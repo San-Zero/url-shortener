@@ -35,3 +35,23 @@ The sequence approach wins on **code length** and **simplicity** at this scale: 
 
 ### Custom aliases
 User-provided aliases share a single lookup namespace with generated codes: creation checks both columns (`existsByCustomAlias || existsByShortCode`) so an alias can never shadow a generated code, and redirects resolve `short_code` first, then `custom_alias`.
+
+## Local development
+
+### Git blame
+
+`.git-blame-ignore-revs` lists bulk-reformatting commits (the Spotless baseline) that would otherwise dominate `git blame` and hide the commit that actually wrote each line.
+
+Git does **not** read this file automatically. It is local config, so it does not travel with a clone — run this once per clone:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
+GitHub's blame view picks the file up on its own, so this step is only needed locally.
+
+Note that some IDE plugins implement their own blame and ignore this setting (GitToolBox's inline blame is one). If a reformatting commit still shows up on a line, compare against the CLI to see whether it is git or the IDE:
+
+```bash
+git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dto/CreateUrlRequest.java
+```
