@@ -1,0 +1,37 @@
+#!/bin/sh
+#
+# Spotless pre-commit hook。
+# 安裝：./gradlew compileJava（觸發 installGitHooks），
+#      或手動 git config core.hooksPath .githooks
+#
+# 已知限制：若用 `git add -p` 只暫存檔案的一部分，spotless 格式化後重新
+# add 會把該檔案「整份」工作區內容納入 commit。要根治需在前後包一層
+# git stash push --keep-index。
+
+set -e
+
+# 只看這次 staged 的 .java。--diff-filter=d 排除已刪除的路徑，否則後面
+# git add 會因為 pathspec 找不到檔案而「整批」失敗（一個壞路徑會讓
+# git add 全部中止，格式化結果就靜默漏掉了）。
+STAGED_JAVA=$(git diff --cached --name-only --diff-filter=d -- '*.java')
+
+# 沒有 staged 的 Java 檔就直接放行，不必付 Gradle 啟動成本
+# （這個 repo 大量 commit 是 docs/ 與設定檔）。
+if [ -z "$STAGED_JAVA" ]; then
+    exit 0
+fi
+
+echo "Running Spotless code formatting..."
+
+# hook 的工作目錄固定是 repo 根目錄，所以用 ./backend/gradlew。
+# --daemon 是 CLI 預設值，不需要特別指定。
+if ! ./backend/gradlew --project-dir backend spotlessApply -q; then
+    echo "Spotless formatting failed. Please fix the errors before committing!"
+    exit 1
+fi
+
+# 只重新 add 原本就 staged 的檔案，避免把工作區其他未暫存的變更一起提交。
+# 用 -z / -0 才能安全處理含空白的檔名。
+printf '%s\n' "$STAGED_JAVA" | tr '\n' '\0' | xargs -0 -r git add --
+
+echo "Formatting complete. Proceeding with commit."
