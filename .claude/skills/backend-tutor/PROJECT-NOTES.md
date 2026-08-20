@@ -30,7 +30,13 @@
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`）
 
 - `GET /api/urls/**` permitAll 與 P3 stats / P4 dashboard 相撞；redirect 該搬根路徑 → **P2.5-01（§F1）**
-- `application.yaml` 的 `logging:` 巢狀在 `spring:` 底下 → 整段靜默失效 → **P2.5-02（§F2）**
+- ~~`application.yaml` 的 `logging:` 巢狀在 `spring:` 底下 → 整段靜默失效~~ → **P2.5-02 已修（2026-08-20）**。
+  課中發現這是**兩層**靜默失效疊在一起：命名空間錯了之外，`org.hibernate.type.descriptor.sql.BasicBinder`
+  是 **Hibernate 5** 的 logger 名，Boot 3.x（Hibernate 6）已改名為 **`org.hibernate.orm.jdbc.bind`**
+  （結果取值則是 `org.hibernate.orm.jdbc.extract`）。修好外層後內層仍是死的，而且不會有任何徵兆。
+  **驗證設定生效的手法（可重複使用）：看輸出的「形狀」——沒有時間戳前綴的行不是 logger 印的**
+- **`org.hibernate.orm.jdbc.bind: TRACE` 會印出查詢參數實際值（含 email 等 PII）**，目前留在主
+  `application.yaml` 並以 `# TODO:` 標記；**P4-02 拆 profile 時必須移出主設定檔**
 - `RateLimitFilter`：`getRemoteHost()`、子字串路徑比對、`@Component` Filter 雙重註冊 → **P2.5-03（§F3）**
 - `@URL` 擋不住 `file:`/`ftp:`；`@Future` 只在 controller 邊界生效（service 直呼不驗）→ **P2.5-04（§F4）**
 - `short_code` 的 UNIQUE constraint 已隱含 index，`idx_urls_short_code` 是重複索引；
@@ -38,6 +44,11 @@
 - **cache hit 回傳只有兩個欄位的殘缺 `Url` 物件**（`UrlService.findByShortCode`）→
   P3-01 開工的第一個設計決策：cache value 是否升級為 JSON（要含 id、isActive）；
   P4-04 soft delete 還會需要 cache invalidation → **§F8**
+- ⚠️ **新發現（2026-08-20，P2.5-02 課中，尚未登記為任務）：**
+  `jwt.secret: ${JWT_SECRET:my-super-secret-key-for-dev-only-1234}` 的 fallback 是**已 commit 進 repo 的字串**。
+  正式環境若忘記設 `JWT_SECRET`，服務會**安靜地**用這個公開的密鑰啟動 → 任何看得到 repo 的人都能偽造 token。
+  這是本堂「靜默失效」模式的同類，但後果嚴重得多。**建議做法：正式環境不給 fallback，讓它啟動失敗**
+  （fail fast 勝過 fail silent）。待學習者決定是否登記為 P-task 或 Backlog
 - 過期 row 永遠留在 DB（備忘：`@Scheduled` 清理 job = Backlog B-03）
 - `LoginResponse.refreshToken` 目前回空字串（假欄位）；refresh token 流程 = Backlog B-01
 - **Filter 層與 controller 層是兩套獨立的錯誤處理系統**：`@RestControllerAdvice` 接不到 filter 內產生的回應。
@@ -54,10 +65,13 @@
   app 本身尚未進 compose（P4-02）
 - 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern，需要本機 Docker）
 
-## 進度快照（2026-07-08；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-08-20；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
-- 下一個前緣：**Phase 2.5 Hardening Sprint（P2.5-01 起）**，之後才進 Phase 3
+- **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
+  §8.1 於 2026-08-20 補上 `AuthenticationEntryPoint` 插槽模型深入解析）
+- **P2.5-02 已完成**（2026-08-20，筆記 `P2.5-02-configuration-namespace-and-logging.md`）
+- 下一個前緣：**P2.5-03（RateLimitFilter 硬化，§F3）**，之後才進 Phase 3
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
