@@ -248,7 +248,7 @@ src/main/java/com/urlshortener/
 
 - [x] **P2.5-01** Move redirect to root path (`GET /{shortCode}`); restrict `/api/urls/**` to authenticated — review §F1
 - [x] **P2.5-02** Fix `application.yaml`: `logging` nested under `spring:` is silently ignored; switch off `show-sql`, log SQL via logger — review §F2
-- [ ] **P2.5-03** Harden `RateLimitFilter`: `getRemoteAddr()`, exact path match, resolve double filter registration — review §F3
+- [x] **P2.5-03** Harden `RateLimitFilter`: `getRemoteAddr()`, exact path match, resolve double filter registration — review §F3
 - [ ] **P2.5-04** URL scheme allowlist (http/https only) + validation-boundary lesson + quick-fix batch — review §F4
 - [ ] **P2.5-05** Flyway `V2`: drop redundant `idx_urls_short_code` (UNIQUE already creates an index; migrations are append-only) — review §F5
 - [ ] **P2.5-06** Repo hygiene: line-ending normalization (`.gitattributes` + renormalize), untrack `bash.exe.stackdump`, wire docker-compose to `.env` — review §F6
@@ -267,7 +267,7 @@ src/main/java/com/urlshortener/
 
 - [ ] **P4-01** Write `Dockerfile` (multi-stage build, JRE 21 slim base)
 - [ ] **P4-02** Finalize `docker-compose.yml` with health checks and env config
-- [ ] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format — also unify the **filter-layer** error path (`AuthenticationEntryPoint` / `AccessDeniedHandler`), which `@RestControllerAdvice` cannot reach; move `ErrorResponse` out of `interfaces.rest` so `infrastructure.security` can share it without an inverted dependency (found 2026-08-12 during P2.5-01)
+- [ ] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format — also unify the **filter-layer** error path (`AuthenticationEntryPoint` / `AccessDeniedHandler`), which `@RestControllerAdvice` cannot reach; move `ErrorResponse` out of `interfaces.rest` so `infrastructure.security` can share it without an inverted dependency (found 2026-08-12 during P2.5-01); **fix the `@ExceptionHandler(Exception.class)` catch-all that flattens Spring MVC framework exceptions to 500** — `NoResourceFoundException` (404), `HttpRequestMethodNotSupportedException` (405), `HttpMediaTypeNotSupportedException` (415), `MissingServletRequestParameterException` (400) all currently return 500; extend `ResponseEntityExceptionHandler` or honour `ErrorResponse.getStatusCode()` in the catch-all (found 2026-08-22 during P2.5-03 review)
 - [ ] **P4-04** Implement soft-delete for URLs (`is_active = false`)
 - [ ] **P4-05** Write README: architecture overview, setup guide, API reference
 - [ ] **P4-06** Deploy to a cloud VM (AWS EC2 or GCP Compute Engine) — stretch goal

@@ -37,7 +37,25 @@
   **驗證設定生效的手法（可重複使用）：看輸出的「形狀」——沒有時間戳前綴的行不是 logger 印的**
 - **`org.hibernate.orm.jdbc.bind: TRACE` 會印出查詢參數實際值（含 email 等 PII）**，目前留在主
   `application.yaml` 並以 `# TODO:` 標記；**P4-02 拆 profile 時必須移出主設定檔**
-- `RateLimitFilter`：`getRemoteHost()`、子字串路徑比對、`@Component` Filter 雙重註冊 → **P2.5-03（§F3）**
+- `RateLimitFilter`：`getRemoteHost()`、子字串路徑比對、`@Component` Filter 雙重註冊 → **P2.5-03（§F3）**。
+  **2026-08-21 課中查證（Boot 3.5.11 / Security 6.5.8 / Tomcat 10.1.52 sources）：**
+  ① **review §F3 有一處需修正**——`getRemoteHost()` 在 Boot 內嵌 Tomcat **不會**觸發反向 DNS
+  （`Connector.enableLookups` 預設 `false`），現況與 `getRemoteAddr()` 回傳完全相同。改它的理由是
+  **契約明確性**（Servlet 規格允許容器回傳 hostname），不是效能。
+  ② **雙重註冊現在沒出事是三重僥倖**：security chain order `-100`（`SecurityProperties.DEFAULT_FILTER_ORDER`）
+  < `@Component` 自動註冊的 `Ordered.LOWEST_PRECEDENCE` → security chain 那份先跑；`OncePerRequestFilter`
+  的便利貼 attribute 名取自 **bean name**（`GenericFilterBean implements BeanNameAware`），同一 instance 故同名；
+  `shouldNotFilterAsync/ErrorDispatch()` 預設皆 `true`。**任何一項被改動都會靜默改變行為**
+  （例如加 `@Order(-200)`，或把 chain 那份改成 `new` 導致 attribute 改用 class name → 真的跑兩次、額度腰斬）。
+  ③ 坑 2 是**誤攔不是繞過**：`POST /api/urls/` 與 `POST /API/URLS` 都會 404（Boot 3 關閉 trailing-slash 比對、
+  路徑比對 case-sensitive）。對外別講成安全漏洞。真正會炸的時機是**第一次加 `/api/urls` 底下的 POST 子資源**
+  （最可能是 P4-04 若做成 `POST /api/urls/{id}/deactivate`）。
+  ④ **決策：現在不要開 `server.forward-headers-strategy`。** 沒有 proxy 卻信任 `X-Forwarded-For`
+  = 任何人可偽造 IP 繞過限流，並讓 in-memory map 無限成長（OOM）。等 **P4-02/P4-06** 真有 Nginx 再開，
+  且選 `native`（Tomcat `RemoteIpValve` 有 `internalProxies` 信任清單；Spring `ForwardedHeaderFilter` **沒有**）。
+- ⚠️ **`AntPathRequestMatcher` 在 Spring Security 6.5.8 已 `@Deprecated(forRemoval = true)`**——
+  要寫路徑比對請用 `org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher`
+  （`withDefaults()` 會自動處理 context path）。教學給 snippet 前先確認 API 現況。
 - `@URL` 擋不住 `file:`/`ftp:`；`@Future` 只在 controller 邊界生效（service 直呼不驗）→ **P2.5-04（§F4）**
 - `short_code` 的 UNIQUE constraint 已隱含 index，`idx_urls_short_code` 是重複索引；
   修正必須用 V2 migration（migration append-only）→ **P2.5-05（§F5）**
@@ -51,6 +69,19 @@
   （fail fast 勝過 fail silent）。待學習者決定是否登記為 P-task 或 Backlog
 - 過期 row 永遠留在 DB（備忘：`@Scheduled` 清理 job = Backlog B-03）
 - `LoginResponse.refreshToken` 目前回空字串（假欄位）；refresh token 流程 = Backlog B-01
+- 🔴 **`GlobalExceptionHandler` 的 `@ExceptionHandler(Exception.class)` catch-all 把 Spring MVC 框架例外全部壓成 500**
+  （2026-08-22 P2.5-03 驗收時**由學習者自己發現**：`POST /api/urls/` 回 500 而非 404）。
+  `NoResourceFoundException` 自己 `implements ErrorResponse` 且 `getStatusCode()` 回 **404**
+  （spring-webmvc 6.2.16 `NoResourceFoundException.java:36,72-73`），但被 catch-all 接走後變 500。
+  同樣受害的還有 `ResponseEntityExceptionHandler` 覆蓋的另外 19 個框架例外，例如
+  `HttpRequestMethodNotSupportedException`(405)、`HttpMediaTypeNotSupportedException`(415)、
+  `MissingServletRequestParameterException`(400)。**後果：4xx 偽裝成 5xx → 上線後告警為使用者打錯網址而狂響，
+  客戶端也無從判斷該怎麼修。**
+  **修法方向（併入 P4-03）：** ① 讓 handler `extends ResponseEntityExceptionHandler`（它一次涵蓋那 20 個例外）——
+  但要注意現有的 `MethodArgumentNotValidException` / `HttpMessageNotReadableException` handler 與 base class 重疊，
+  必須改成 override 對應的 `handleXxx` 方法，否則同一例外對到兩個 handler 會在啟動時報 ambiguous；
+  ② 或在 catch-all 內先判斷 `if (ex instanceof ErrorResponse er)` 並改用 `er.getStatusCode()`。
+  ⚠️ **不能寫 `@ExceptionHandler(ErrorResponse.class)`**——`ErrorResponse` 是普通 interface，不是 `Throwable`，編譯不過。
 - **Filter 層與 controller 層是兩套獨立的錯誤處理系統**：`@RestControllerAdvice` 接不到 filter 內產生的回應。
   未認證的回應由 `AuthenticationEntryPoint` 決定，Spring 的預設是 `Http403ForbiddenEntryPoint`（→ 403）；
   純 JWT 專案沒有 `httpBasic()`/`formLogin()` 去覆蓋它，所以 P2.5-01 前「沒帶 token」回的是 403 而非 401。
@@ -65,13 +96,17 @@
   app 本身尚未進 compose（P4-02）
 - 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern，需要本機 Docker）
 
-## 進度快照（2026-08-20；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-08-21；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
   §8.1 於 2026-08-20 補上 `AuthenticationEntryPoint` 插槽模型深入解析）
 - **P2.5-02 已完成**（2026-08-20，筆記 `P2.5-02-configuration-namespace-and-logging.md`）
-- 下一個前緣：**P2.5-03（RateLimitFilter 硬化，§F3）**，之後才進 Phase 3
+- **P2.5-03 已授課但尚未實作**（2026-08-21，筆記 `P2.5-03-filter-registration-and-rate-limiting.md`，
+  含完整修法 checklist §7 與驗收清單）。學習者尚未動手改 `backend/src/**`，**checkbox 未勾**。
+  下次開課先驗收 `git diff`（Contract 第 4 條），通過才建議勾選並 commit
+  （建議訊息：`fix(security): harden RateLimitFilter registration, path match and client IP`）
+- 之後的前緣：**P2.5-04（URL scheme 白名單 + 驗證邊界，§F4）**，Phase 2.5 跑完才進 Phase 3
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
