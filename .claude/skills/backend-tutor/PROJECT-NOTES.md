@@ -70,7 +70,27 @@
 - ⚠️ **`AntPathRequestMatcher` 在 Spring Security 6.5.8 已 `@Deprecated(forRemoval = true)`**——
   要寫路徑比對請用 `org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher`
   （`withDefaults()` 會自動處理 context path）。教學給 snippet 前先確認 API 現況。
-- `@URL` 擋不住 `file:`/`ftp:`；`@Future` 只在 controller 邊界生效（service 直呼不驗）→ **P2.5-04（§F4）**
+- ~~`@URL` 擋不住 `file:`/`ftp:`；`@Future` 只在 controller 邊界生效~~ → **P2.5-04 已修（2026-08-24）**，
+  改用自訂 `@SafeUrl` + `SafeUrlValidator`（`application/dto/validation/`）。課中查證（HV 8.0.3 sources + Java 21 實測）：
+  ① **`@URL` 的全部邏輯只有 `new java.net.URL(value)` 一行**——它問的是「JDK 有沒有 handler」不是「安不安全」。
+  `file:` `ftp:` `jar:` `mailto:` 全部通過；`javascript:`/`data:` 被擋純屬副作用（沒註冊 handler），**不是設計**。
+  `@URL(protocol=...)` 只能鎖單一 protocol，無法表達「http **或** https」。
+  ② **`@Pattern("^https?://.*")` 兩頭漏**：`HTTP://example.com` 誤擋（regex 大小寫敏感，但 RFC 3986 的 scheme 是
+  case-insensitive）、`http://`（空 host）誤放（`.*` 匹配空字串）。有 parser 可用就別用 regex 猜。
+  ③ **`java.net.URI` 比 `URL` 寬鬆**：`javascript:alert(1)` 它照解析成功，所以**必須自己比對白名單**；
+  `URI.getScheme()` **不會**轉小寫（`URL` 會），且 `getScheme()`/`getHost()` 都可能是 `null`。
+  ④ **`Set.of(...).contains(null)` 會拋 NPE**（`HashSet` 不會）——validator 裡沒防 null scheme 會讓 400 變 500。
+  ⑤ **非 ASCII 網域（`https://例子.com`）會被擋**：`URI.getHost()` 回 `null`。**這是刻意的取捨**——短網址服務藏起網址列，
+  支援 IDN 等於替 homograph 釣魚消滅最後一道視覺線索。若將來要支援：`IDN.toASCII()` 只吃**主機名**，
+  丟整個 authority 進去，有 userinfo 就會產生垃圾（`user:pw@例子.com` → `xn--user:pw@-sx2m358g.com`）。
+- **決策（2026-08-24，學習者拍板）：`LoginResponse.refreshToken` 的假空字串先不動。**
+  導師建議拿掉（API 契約誠實；新增欄位對 JSON API 向後相容，B-01 再加回來成本很低），學習者選擇保留。
+  → review §F4 驗收標準「`LoginResponse` 不再回假欄位」**未達成**，這是已知且刻意的，別當成漏做
+- **P2.5-04 留下的技術債（未登記為任務）：** ① 只有 DTO 層 validation test，**沒有 controller 層的 400 測試**
+  （沒證明 `@Valid` 真的接上了）；② **`Url` 的 domain invariant 仍未加**——`@Builder` + `@AllArgsConstructor`
+  + `@NoArgsConstructor` 是三條無檢查的建構管道，`@Future` 依然只在 controller 邊界生效。
+  查證過：`Url` 是 domain model、JPA 用的是 `UrlEntity`，所以 `@NoArgsConstructor` **不是** JPA 需要的，
+  但 `UrlServiceTest:140` 有一處 `new Url()` 當測試道具
 - `short_code` 的 UNIQUE constraint 已隱含 index，`idx_urls_short_code` 是重複索引；
   修正必須用 V2 migration（migration append-only）→ **P2.5-05（§F5）**
 - **cache hit 回傳只有兩個欄位的殘缺 `Url` 物件**（`UrlService.findByShortCode`）→
@@ -118,7 +138,9 @@
 - **P2.5-02 已完成**（2026-08-20，筆記 `P2.5-02-configuration-namespace-and-logging.md`）
 - **P2.5-03 已完成**（授課 2026-08-21，實作驗收並 commit 於 2026-08-22，commit `444dedb`；
   筆記 `P2.5-03-filter-registration-and-rate-limiting.md` 含修法 checklist §7 與驗收清單）
-- **前緣：P2.5-04（URL scheme 白名單 + 驗證邊界，§F4）** — 2026-08-23 開課，Phase 2.5 跑完才進 Phase 3
+- **P2.5-04 已完成**（2026-08-24，筆記 `P2.5-04-input-validation-boundaries.md`；
+  `./gradlew test` 全綠。checkbox 由學習者自行勾選）
+- **前緣：P2.5-05（V2 migration 刪重複索引，§F5）**，Phase 2.5 跑完才進 Phase 3
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

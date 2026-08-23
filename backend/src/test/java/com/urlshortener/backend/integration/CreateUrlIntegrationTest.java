@@ -16,7 +16,8 @@ public class CreateUrlIntegrationTest extends IntegrationTestBase {
 
     @Test
     public void serviceRejectDuplicateCustomAlias() {
-        CreateUrlRequest request = new CreateUrlRequest("https://example.com", "prom", ZonedDateTime.now());
+        CreateUrlRequest request = new CreateUrlRequest(
+                "https://example.com", "prom", ZonedDateTime.now().plusDays(1));
 
         urlService.generateShortUrl(request, "test@test.com");
 

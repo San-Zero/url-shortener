@@ -1,5 +1,6 @@
 package com.urlshortener.backend.application.dto;
 
+import com.urlshortener.backend.application.dto.validation.SafeUrl;
 import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -8,7 +9,6 @@ import java.time.ZonedDateTime;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import org.hibernate.validator.constraints.URL;
 import org.springframework.format.annotation.DateTimeFormat;
 
 @Getter
@@ -17,7 +17,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 public class CreateUrlRequest {
 
     @NotBlank(message = "originalUrl must not be blank")
-    @URL(message = "originalUrl must be a valid URL")
+    @SafeUrl
     private String originalUrl;
 
     @Size(max = 50, message = "customAlias must not exceed 50 characters")

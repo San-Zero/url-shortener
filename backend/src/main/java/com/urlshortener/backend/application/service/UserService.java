@@ -25,7 +25,7 @@ public class UserService {
     @Transactional
     public User register(RegisterRequest request) {
         if (userRepository.existsByEmail(request.getEmail())) {
-            throw new DuplicateEmailException("Email already in use" + request.getEmail());
+            throw new DuplicateEmailException("Email already in use: " + request.getEmail());
         }
 
         User user = User.builder()

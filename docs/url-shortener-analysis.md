@@ -249,7 +249,7 @@ src/main/java/com/urlshortener/
 - [x] **P2.5-01** Move redirect to root path (`GET /{shortCode}`); restrict `/api/urls/**` to authenticated — review §F1
 - [x] **P2.5-02** Fix `application.yaml`: `logging` nested under `spring:` is silently ignored; switch off `show-sql`, log SQL via logger — review §F2
 - [x] **P2.5-03** Harden `RateLimitFilter`: `getRemoteAddr()`, exact path match, resolve double filter registration — review §F3
-- [ ] **P2.5-04** URL scheme allowlist (http/https only) + validation-boundary lesson + quick-fix batch — review §F4
+- [x] **P2.5-04** URL scheme allowlist (http/https only) + validation-boundary lesson + quick-fix batch — review §F4
 - [ ] **P2.5-05** Flyway `V2`: drop redundant `idx_urls_short_code` (UNIQUE already creates an index; migrations are append-only) — review §F5
 - [ ] **P2.5-06** Repo hygiene: line-ending normalization (`.gitattributes` + renormalize), untrack `bash.exe.stackdump`, wire docker-compose to `.env` — review §F6
 - [ ] **P2.5-07** CI: GitHub Actions running `./gradlew test` on push/PR (Testcontainers works natively on GHA); add an **ArchUnit** rule pinning the P2.5-03 invariant — no `@Component` on classes under `infrastructure.security` extending `OncePerRequestFilter` (nothing else guards it today; re-adding the annotation would silently restore the double registration) — review §F7
