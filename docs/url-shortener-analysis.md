@@ -252,7 +252,7 @@ src/main/java/com/urlshortener/
 - [ ] **P2.5-04** URL scheme allowlist (http/https only) + validation-boundary lesson + quick-fix batch — review §F4
 - [ ] **P2.5-05** Flyway `V2`: drop redundant `idx_urls_short_code` (UNIQUE already creates an index; migrations are append-only) — review §F5
 - [ ] **P2.5-06** Repo hygiene: line-ending normalization (`.gitattributes` + renormalize), untrack `bash.exe.stackdump`, wire docker-compose to `.env` — review §F6
-- [ ] **P2.5-07** CI: GitHub Actions running `./gradlew test` on push/PR (Testcontainers works natively on GHA) — review §F7
+- [ ] **P2.5-07** CI: GitHub Actions running `./gradlew test` on push/PR (Testcontainers works natively on GHA); add an **ArchUnit** rule pinning the P2.5-03 invariant — no `@Component` on classes under `infrastructure.security` extending `OncePerRequestFilter` (nothing else guards it today; re-adding the annotation would silently restore the double registration) — review §F7
 
 ### 🟨 Phase 3 — Analytics & Observability (Week 5)
 

@@ -24,6 +24,20 @@
 - **Redirect 用 302 not 301：** 保留未來統計每次點擊的可能（301 會被瀏覽器快取、跳過 server）
 - **Alias 與 shortCode 共用查詢命名空間：** 建立時查兩欄（`existsByCustomAlias || existsByShortCode`），
   redirect 先查 `short_code` 再查 `custom_alias`
+- **Security filter 的註冊方式（2026-08-23 定案）：** 現況 `RateLimitFilter` 與 `JwtAuthenticationFilter`
+  都是 `new` 出來的、不是 bean——這是最簡單的防雙重註冊做法，但**代價是拿不到 Spring lifecycle callback**
+  （`@PostConstruct` / `@PreDestroy` / `DisposableBean` 全部不會觸發）。
+  **切換觸發條件：做 B-02（Redis-backed bucket）時改成 bean 化**——屆時會注入 `ProxyManager` / Lettuce
+  connection，那是有生命週期、需要關閉的資源。做法是官方文件那一段（Spring Boot how-to
+  "Disable Registration of a Servlet or Filter"）：`@Bean` 產生 filter **＋** 另一個
+  `FilterRegistrationBean` 設 `setEnabled(false)`。
+  ⚠️ **兩者是互補不是二選一。** 網路文章常見的錯誤說法是「`@Bean` 宣告具體型別就不會被自動註冊，
+  只有 `@Component` 才會」——**假的**。`ServletContextInitializerBeans.addAdaptableBeans` 呼叫
+  `getOrderedBeansOfType(beanFactory, Filter.class, ...)` → `beanFactory.getBeanNamesForType(type,...)`，
+  **純粹按型別挑，跟用哪個 annotation 產生無關**。只要它是 `Filter` 型別的 bean 就會被掛到 `/*`。
+  **切換前應先做的事：把 bucket 管理抽成 `RateLimiter` port**（介面在 application/domain，
+  `InMemory*` / `Redis*` 實作在 infrastructure，同 `UrlRepository` 模式）。這樣 filter 永遠只有一個依賴，
+  「constructor 汙染」的問題根本不會發生，B-02 也變成換一個 bean 而已。
 - **唯一性競態處理模式：** 先 exists 檢查（friendly error）+ DB unique constraint 兜底
   （捕 `DataIntegrityViolationException` 轉 `DuplicateAliasException`）——這是本專案的標準做法
 
@@ -96,17 +110,15 @@
   app 本身尚未進 compose（P4-02）
 - 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern，需要本機 Docker）
 
-## 進度快照（2026-08-21；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-08-23；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
   §8.1 於 2026-08-20 補上 `AuthenticationEntryPoint` 插槽模型深入解析）
 - **P2.5-02 已完成**（2026-08-20，筆記 `P2.5-02-configuration-namespace-and-logging.md`）
-- **P2.5-03 已授課但尚未實作**（2026-08-21，筆記 `P2.5-03-filter-registration-and-rate-limiting.md`，
-  含完整修法 checklist §7 與驗收清單）。學習者尚未動手改 `backend/src/**`，**checkbox 未勾**。
-  下次開課先驗收 `git diff`（Contract 第 4 條），通過才建議勾選並 commit
-  （建議訊息：`fix(security): harden RateLimitFilter registration, path match and client IP`）
-- 之後的前緣：**P2.5-04（URL scheme 白名單 + 驗證邊界，§F4）**，Phase 2.5 跑完才進 Phase 3
+- **P2.5-03 已完成**（授課 2026-08-21，實作驗收並 commit 於 2026-08-22，commit `444dedb`；
+  筆記 `P2.5-03-filter-registration-and-rate-limiting.md` 含修法 checklist §7 與驗收清單）
+- **前緣：P2.5-04（URL scheme 白名單 + 驗證邊界，§F4）** — 2026-08-23 開課，Phase 2.5 跑完才進 Phase 3
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
