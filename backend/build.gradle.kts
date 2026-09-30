@@ -16,12 +16,6 @@ java {
 }
 
 spotless {
-    // 暫時措施，等 P2.5-06 落地後可刪：目前 .gitattributes 沒有 *.java 規則，
-    // spotless 預設的 GIT_ATTRIBUTES 會在 Windows（autocrlf=true）與 WSL2
-    // 解出不同行尾，讓 pre-commit hook 每次都把整包 Java 檔的行尾翻一次面。
-    // PRESERVE = 完全不動行尾，只做格式化。
-    lineEndings = com.diffplug.spotless.LineEnding.PRESERVE
-
     java {
         target("src/*/java/**/*.java")
         palantirJavaFormat("2.97.0")
