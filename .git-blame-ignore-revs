@@ -1,2 +1,5 @@
 # java formatting changes
 64d93cd6bc72ecc3a97b43a6756d5f33bcaed237
+
+# line-ending normalization (.gitattributes + renormalize)
+5e2ee2585113dfab7c5d79381bbbd84df7f57602
