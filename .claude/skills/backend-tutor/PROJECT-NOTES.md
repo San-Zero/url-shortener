@@ -91,8 +91,23 @@
   + `@NoArgsConstructor` 是三條無檢查的建構管道，`@Future` 依然只在 controller 邊界生效。
   查證過：`Url` 是 domain model、JPA 用的是 `UrlEntity`，所以 `@NoArgsConstructor` **不是** JPA 需要的，
   但 `UrlServiceTest:140` 有一處 `new Url()` 當測試道具
-- `short_code` 的 UNIQUE constraint 已隱含 index，`idx_urls_short_code` 是重複索引；
-  修正必須用 V2 migration（migration append-only）→ **P2.5-05（§F5）**
+- ~~`short_code` 的 UNIQUE constraint 已隱含 index，`idx_urls_short_code` 是重複索引~~ →
+  **P2.5-05 已修（2026-09-30，commit `065c340`，`V2__drop_duplicate_short_code_index.sql`）**。
+  ⚠️ `idx_click_events_url_id` **不是**重複索引——PostgreSQL 不會自動為 FOREIGN KEY 建 index（MySQL InnoDB 會），
+  P3-02 的依 `url_id` 聚合與 `ON DELETE CASCADE` 都靠它
+- **Flyway 地雷（P2.5-05 課中以 11.7.2 sources 查證，細節見筆記 §5–§8）：**
+  ① 決定是否執行**只看版本號**，checksum 只做驗證；② DB 有紀錄但本地無檔的 migration，版本 > 本地最新 → `FUTURE`
+  （`BaseAppliedMigration:225-234`），預設 `ignoreMigrationPatterns = *:future`（`FlywayModel:70`）→ **無聲忽略**；
+  版本 < 本地最新 → `MISSING` → 啟動失敗；③ **`repair` 改帳不改 schema**——對內容不同的同版本號用 repair，
+  DB 會宣稱跑過其實沒跑的 SQL；④ **空的 migration 檔也會被記成已套用**（原始碼無擋空檔邏輯）；
+  ⑤ checksum 逐行 `readLine()` 算（`ChecksumCalculator:69-76`），**行尾字元與 BOM 不計入** → P2.5-06 renormalize 安全；
+  ⑥ Hibernate `ddl-auto: validate` **不驗 nullability**，抓不到那類 drift。
+  **歷史事件：** 學習者 dev DB 曾有一筆從未進 git 的幽靈 `V2__allow_nullable_short_code.sql`（2026-04-05 套用，
+  讓 `short_code` 變 nullable），因 ② 無聲存在 5 個月；2026-09-30 以 `DROP SCHEMA public CASCADE` 重建 dev DB 清除
+- ⚠️ **新發現（P2.5-05 課中，尚未登記為任務）：「`short_code` 與 `custom_alias` 共用命名空間」沒有任何 DB constraint 在守。**
+  兩個 unique constraint 各管各的欄位；跨欄碰撞（申請的 alias 等於別人的 short_code）只靠 `UrlService:62` 的
+  `exists` 先查後寫，有 race。機率低（alias 須剛好等於序列同時產出的 code），但它是「沒有 constraint 執行的規則
+  只是註解」的活教材。待學習者決定是否登記 Backlog
 - **cache hit 回傳只有兩個欄位的殘缺 `Url` 物件**（`UrlService.findByShortCode`）→
   P3-01 開工的第一個設計決策：cache value 是否升級為 JSON（要含 id、isActive）；
   P4-04 soft delete 還會需要 cache invalidation → **§F8**
@@ -126,11 +141,12 @@
 - Repo 在 `/mnt/d`（DrvFs）：Gradle 建置慢是正常現象；曾產生 `bash.exe.stackdump` 垃圾檔
 - 換行字元有歷史混亂（曾出現全 repo 47 檔假性 modified）；P2.5-06 會加 `* text=auto` 並 renormalize，
   完成後如再看到大量假 diff，先用 `git diff --ignore-cr-at-eol` 判斷是否為換行問題
-- Docker Compose 服務：`postgres:16`（5432）、`redis:7`（6379）、`pgadmin`（5050）；
-  app 本身尚未進 compose（P4-02）
+- Docker Compose（`docker-compose.yaml`）服務：`postgres:16`（5432）、`redis:7-alpine`（6379）；
+  `pgadmin` 區塊目前被註解停用。app 本身尚未進 compose（P4-02）
+- ⚠️ **給 P2.5-06：** 被註解掉的 pgadmin 區塊**仍含 email 與明文密碼**——註解不等於移除，它們一樣在 git 歷史裡
 - 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern，需要本機 Docker）
 
-## 進度快照（2026-08-23；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-09-30；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -140,7 +156,11 @@
   筆記 `P2.5-03-filter-registration-and-rate-limiting.md` 含修法 checklist §7 與驗收清單）
 - **P2.5-04 已完成**（2026-08-24，筆記 `P2.5-04-input-validation-boundaries.md`；
   `./gradlew test` 全綠。checkbox 由學習者自行勾選）
-- **前緣：P2.5-05（V2 migration 刪重複索引，§F5）**，Phase 2.5 跑完才進 Phase 3
+- **P2.5-05 已完成**（授課 2026-08 下旬開始，中斷約 5 週，2026-09-30 完成；commit `065c340`；
+  筆記 `P2.5-05-unique-index-and-append-only-migrations.md`；`./gradlew test` 38/38。checkbox 由學習者自行勾選）。
+  課中學習者答錯並已修正的點（可作 quiz-me 素材）：「刪重複索引會變慢」、「沒有 checksum 的話 Flyway 會重跑改過的 V1」、
+  「V2 覆蓋 V1」；Flyway 內部機制對學習者是新領域
+- **前緣：P2.5-06（Repo 衛生，§F6）**，接著 P2.5-07（CI），Phase 2.5 跑完才進 Phase 3
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
