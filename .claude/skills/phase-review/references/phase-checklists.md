@@ -1,0 +1,102 @@
+# 🎯 Phase 獵點清單 — phase-review 的狩獵地圖
+
+> 由 Fable 5 於 2026-07-10 預先固化（離場前 leave-behind）：把「這個 phase 的程式碼最容易埋什麼雷」
+> 寫成清單，讓任何模型執行 review 都有相同的下限。
+> **使用規則**：每一項都要對照實際程式碼驗證後才能成為 finding（附 file:line）；
+> 清單是下限不是上限；發現新的 phase 級獵點就補進本檔（就地維護，同 PROJECT-NOTES 規則）。
+
+## 每次都查（不分 phase）
+
+- [ ] **Security 路由矩陣重推**：列出所有 route（含新加的）→ 每條「應該是 public 還是 protected」
+      → 對照 `SecurityConfig` 實際規則。任何「碰巧公開」都是 🔴（F1 的教訓）
+- [ ] **六角邊界**：`domain/` 是否仍零 Spring／JPA／Redis import；service 是否繞過 port 直呼 infrastructure
+- [ ] **錯誤外洩**：新的例外路徑是否洩 stack trace／SQL／內部細節給 client（P1-11 的教訓）
+- [ ] **Migration 紀律**：舊 migration 檔零改動（append-only）；新 schema 變更有對應 `V<n>`；
+      新表／新查詢欄位有沒有該建的索引（但別重複 UNIQUE 隱含的索引——F5 的教訓）
+- [ ] **測試對層**：新功能有測試、且測在對的層（mock 測邏輯、整合測接縫——單元測不到 DB 約束）
+- [ ] **PROJECT-NOTES 地雷重驗**：「已知地雷」清單逐條看是否仍成立／已修（已修就更新該檔）
+- [ ] **Repo 衛生**：垃圾檔、`.env` 是否入版控、換行字元假 diff（`git diff --ignore-cr-at-eol` 判別）
+
+## Phase 2.5 結束（驗七個修復「修對了沒」——修錯比沒修更難察覺）
+
+- [ ] **P2.5-01 redirect 搬根路徑**：`GET /{shortCode}` 會不會吃掉 `/actuator`、`/swagger-ui`、
+      `/favicon.ico`（P3 就會加前兩者）？shortCode 有 pattern 約束（`{shortCode:[a-zA-Z0-9]+}`）嗎？
+      alias 建立有保留字檢查嗎？`/api/urls/**` 無 JWT 確實 401？測試路徑同步更新了嗎？
+- [ ] **P2.5-02 logging**：`logging:` 已在頂層（不再巢狀於 `spring:`）；`show-sql` 關閉；
+      SQL 改由 `org.hibernate.SQL` logger 控制且實際生效（跑一次看得到）
+- [ ] **P2.5-03 RateLimitFilter**：`getRemoteAddr()`（不是 `getRemoteHost()`）；路徑**精確**比對；
+      Filter 只註冊一次（`@Component` 與 `FilterRegistrationBean` 二擇一——兩邊都在就是雙重限流）。
+      🧭 前瞻：上了反向代理（P4-06）後 `getRemoteAddr()` 全變成 LB 的 IP → 限流失效，
+      屆時要處理 `X-Forwarded-For`（在 P4 清單再驗）
+- [ ] **P2.5-04 scheme 白名單**：`file:`／`ftp:`／`javascript:` 確實被擋且有測試；
+      驗證掛在邊界（DTO）之外，service 直呼路徑有沒有第二道防線的決策記錄？
+      🧭 短網址服務本質上是 open redirect——對惡意目的地的立場（不擋／黑名單／中繼警告頁）
+      要有一句明文決策，哪怕是「超出範圍」
+- [ ] **P2.5-05 V2 migration**：`V1` 零改動；`flyway_schema_history` 有 V2 且成功；
+      重複索引在真 DB 裡確實消失（`\di`），不是只改了檔案
+- [ ] **P2.5-06 衛生**：`.gitattributes` 有全域 `* text=auto`；renormalize commit 存在；
+      `bash.exe.stackdump` 已 untrack＋ignore；compose 讀 `${VAR}`；`.env` 被 ignore
+      且有 `.env.example`
+- [ ] **P2.5-07 CI**：push／PR 都觸發；`./gradlew test` 含 Testcontainers 真的綠在 GHA 上；
+      有 Gradle 快取；失敗會讓 PR 紅（沒有 `|| true` 之類的吞錯）
+
+## Phase 3 結束（analytics 與可觀測性——本專案第一次碰非同步，雷最密的一區）
+
+- [ ] **`@Async` 五連環**（P3-01）：
+      ① 自我呼叫不過 proxy → 靜默變同步（`@Async` 方法必須從別的 bean 呼叫）；
+      ② 沒配 executor → 預設可能是無上限線程，要有 bounded `ThreadPoolTaskExecutor`
+      （core／max／queue／rejection policy 是一組取捨，正好對應 G-03）；
+      ③ `void` 方法的例外會被吞 → `AsyncUncaughtExceptionHandler` 或至少 log；
+      ④ `SecurityContext`／MDC 不會跟過去 → 需要 `TaskDecorator`（否則 async log 沒 requestId）；
+      ⑤ 停機時 queue 裡的 ClickEvent 會丟——「可接受」也行，但要是明文決策
+- [ ] **熱路徑不變慢**：redirect 路徑上的記錄呼叫確實 fire-and-forget（用 log 的 thread name
+      或測試證明真的非同步）；p99 < 50ms 的 NFR 沒被犧牲
+- [ ] **F8 到期**：cache value 是否升級（含 id／isActive）？**舊格式的既有 cache 條目**怎麼過渡
+      （版本化 key／反序列化 fallback／一次性清除）？這是 2026-07-08 就預告的設計決策，
+      必須有明文記錄（PROJECT-NOTES 架構決策區）
+- [ ] **click_events 索引**：`url_id`（＋時間欄位）有索引且由新 migration 建立；
+      統計查詢貼 `EXPLAIN` 的證據（資料量大後這裡是第一個慢點——對應 G-01）
+- [ ] **stats 端點的 IDOR**（P3-03）：只有 URL 擁有者能看自己的統計——用別人的 code 打要 403／404；
+      有整合測試證明
+- [ ] **MDC／結構化日誌**（P3-04）：requestId filter 排在 chain 最前；`MDC.clear()` 在 `finally`
+      （thread pool 重用會把上一個請求的 context 漏給下一個）；log 不含 token／密碼／完整 JWT
+- [ ] **Actuator 曝露面**（P3-05）：`exposure.include` 只開 health＋metrics（不是 `*`）；
+      `/actuator/health` 公開（給 LB）但 detail 收斂、其餘端點的 security 規則明確
+- [ ] **OpenAPI**（P3-06）：swagger-ui 的 security 決策明文（dev 公開／prod 關閉或保護）；
+      Bearer scheme 有配置（文件上能直接試打）；schema 只曝 DTO，不洩 JPA entity
+- [ ] **限流範圍重估**：stats 這類可被刮的新端點要不要進 rate limit？
+
+## Phase 4 結束（部署——每個「本機沒事」的假設都會在這裡爆）
+
+- [ ] **Dockerfile**（P4-01）：multi-stage（JDK build → JRE slim run）；非 root `USER`；
+      依賴層先 COPY（layer cache）；有 `.dockerignore`；容器記憶體用 `MaxRAMPercentage`
+      而不是裸跑（container limit 下 JVM 預設值會出事）
+- [ ] **Compose 定稿**（P4-02）：app 進 compose；`depends_on` 帶 `condition: service_healthy`
+      ＋各服務 healthcheck；restart policy；prod 情境下 DB／Redis port 不對外發布
+- [ ] **RFC 7807**（P4-03）：`ProblemDetail` 全覆蓋——特別是 **filter 層的錯誤不走
+      `@RestControllerAdvice`**：401/403（`AuthenticationEntryPoint`／`AccessDeniedHandler`）
+      和 RateLimitFilter 的 429 都要手工輸出 `application/problem+json`，否則格式分裂；
+      全部錯誤路徑打一輪驗 content-type 與欄位一致
+- [ ] **Soft delete**（P4-04）：每一條讀取路徑都過濾 `is_active`（redirect、stats、dashboard、
+      **cache 命中路徑**）；停用時**主動逐出 cache**（F8 的債在這裡到期，等 TTL 不可接受）；
+      410 vs 404 語意與 URL 過期課的決策一致；軟刪後同名 alias 能否重註冊
+      （UNIQUE 與 is_active 的交互——partial unique index 是選項）要有明文決策
+- [ ] **README**（P4-05）：從乾淨 clone 照著做一遍真的能起來；架構圖與現有 package 一致；
+      API 文件和 OpenAPI 不打架；既有的 trade-off 章節（ID 生成）仍準確
+- [ ] **雲部署**（P4-06）：secrets 不進 repo／image（環境注入）；TLS 終結與 HTTP→HTTPS 導向；
+      DB／Redis 不對公網開；**反向代理後遺症**：RateLimitFilter 的 client IP 要改讀
+      `X-Forwarded-For`（P2.5-03 的前瞻債到期）、redirect 的 `Location` 在 proxy 後正確
+      （`ForwardedHeaderFilter`）；重開機自動復活（restart policy／systemd）；log 怎麼看要寫下來
+
+## Backlog 項目（做了才審）
+
+- [ ] **B-01 refresh token**：rotation（用一次換一顆）；reuse 偵測（舊 refresh 被重放 → 全家撤銷）；
+      DB 存 hash 不存原文；過期兩層（token 自身＋DB 記錄）
+- [ ] **B-02 Redis 限流**：check-and-decrement 必須原子（Lua script／`INCR`+`EXPIRE` 的競態分析）；
+      Redis 掛了 fail-open 還是 fail-closed 要是明文決策
+- [ ] **B-03 清理 job**：批次刪（別一條 DELETE 鎖全表）；刪除同時逐出 cache；
+      多實例下 job 只跑一份（ShedLock 類方案）——正好回收 shared-state 課題
+- [ ] **B-05 load test**：量測方法論——先暖機、報 p50/p95/p99 不報平均、
+      cache hit 與 miss 分開量、瓶頸歸因（DB？Redis？executor queue？）
+- [ ] **B-06 Feistel**：可逆性有測試（encode→decode 雙射）；打散後長度影響量化；
+      「不可枚舉」用連續 id 實測（相鄰 id 的短碼距離）

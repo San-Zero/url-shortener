@@ -3,9 +3,9 @@ spring:
     name: url-shortener
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/urlshortener
-    username: postgres
-    password: postgres
+    url: jdbc:postgresql://localhost:5432/${DB_NAME}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10
@@ -20,10 +20,38 @@ spring:
       hibernate:
         format_sql: true
 
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
   flyway:
     enabled: true
     locations: classpath:db/migration
     baseline-on-migrate: true
 
+logging:
+  level:
+    root: INFO
+    org.hibernate.SQL: DEBUG
+    # TODO: dev only —— 會印出查詢參數實際值（含 email 等 PII），P4-02 拆 profile 時移出主設定檔
+    org.hibernate.orm.jdbc.bind: TRACE
+
 server:
   port: 8080
+
+jwt:
+  secret: ${JWT_SECRET:my-super-secret-key-for-dev-only-1234}
+  expiration: 900000 # 15 minutes in milliseconds
+
+cache:
+  ttl-hours: 12
+
+rate-limit:
+  capacity: 10
+  refill-token: 1
+  refill-rate: 6000 # 6 seconds in milliseconds
+
+app:
+  short-code:
+    pattern: "[a-zA-Z0-9_-]+"

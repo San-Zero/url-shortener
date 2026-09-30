@@ -1,9 +1,9 @@
 # 🏗️ URL Shortener Service — Architecture Analysis Report & TODO
 
-> **Tech Stack:** Java 21 + Spring Boot 3.x  
-> **Role:** Backend Architect / Engineer  
-> **Document Version:** v1.0  
-> **Status:** Planning Phase
+> **Tech Stack:** Java 21 + Spring Boot 3.x
+> **Role:** Backend Architect / Engineer
+> **Document Version:** v1.2 — added B-07 OAuth 2.0 social-login elective, learner-requested (2026-07-12). v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
+> **Status:** Phase 1–2 complete; hardening before Phase 3
 
 ---
 
@@ -219,27 +219,40 @@ src/main/java/com/urlshortener/
 - [x] **P1-01** Initialize Spring Boot project with Gradle, configure dependencies
 - [x] **P1-02** Set up Docker Compose (PostgreSQL + Redis + App)
 - [x] **P1-03** Configure Flyway and write initial migration scripts (`V1__create_tables.sql`)
-- [ ] **P1-04** Implement domain models: `Url`, `User`, `ClickEvent`
-- [ ] **P1-05** Implement `UrlRepository` interface + JPA adapter
-- [ ] **P1-06** Implement Base62 encoding utility (`Base62Encoder.java`)
-- [ ] **P1-07** Implement `UrlService` — create short URL logic
-- [ ] **P1-08** Implement `UrlController` — `POST /api/urls`
-- [ ] **P1-09** Implement `UrlController` — `GET /{shortCode}` (redirect, no cache yet)
-- [ ] **P1-10** Write unit tests for Base62 encoder and UrlService
-- [ ] **P1-11** Test full create + redirect flow manually via Postman
+- [x] **P1-04** Implement domain models: `Url`, `User`, `ClickEvent`
+- [x] **P1-05** Implement `UrlRepository` interface + JPA adapter
+- [x] **P1-06** Implement Base62 encoding utility (`Base62Encoder.java`)
+- [x] **P1-07** Implement `UrlService` — create short URL logic
+- [x] **P1-08** Implement `UrlController` — `POST /api/urls`
+- [x] **P1-09** Implement `UrlController` — `GET /{shortCode}` (redirect, no cache yet)
+- [x] **P1-10** Write unit tests for Base62 encoder and UrlService
+- [x] **P1-11** Test full create + redirect flow manually via Postman
 
 ### 🟧 Phase 2 — Auth, Cache & Rate Limiting (Week 3–4)
 
-- [ ] **P2-01** Implement `UserService` — register & login
-- [ ] **P2-02** Implement `AuthController` — `POST /auth/register`, `POST /auth/login`
-- [ ] **P2-03** Configure Spring Security — public vs protected routes
-- [ ] **P2-04** Implement `JwtTokenProvider` — issue & validate tokens
-- [ ] **P2-05** Link URL creation to authenticated user (`user_id`)
-- [ ] **P2-06** Implement `RedisCacheService` — write-on-read caching for redirects
-- [ ] **P2-07** Integrate Bucket4j rate limiter on `POST /api/urls`
-- [ ] **P2-08** Implement URL expiration check in redirect flow
-- [ ] **P2-09** Implement custom alias support in URL creation
-- [ ] **P2-10** Write integration tests using Testcontainers (PostgreSQL + Redis)
+- [x] **P2-01** Implement `UserService` — register & login
+- [x] **P2-02** Implement `AuthController` — `POST /auth/register`, `POST /auth/login`
+- [x] **P2-03** Configure Spring Security — public vs protected routes
+- [x] **P2-04** Implement `JwtTokenProvider` — issue & validate tokens
+- [x] **P2-05** Link URL creation to authenticated user (`user_id`)
+- [x] **P2-06** Implement `RedisCacheService` — write-on-read caching for redirects
+- [x] **P2-07** Integrate Bucket4j rate limiter on `POST /api/urls`
+- [x] **P2-08** Implement URL expiration check in redirect flow
+- [X] **P2-09** Implement custom alias support in URL creation
+- [x] **P2-10** Write integration tests using Testcontainers (PostgreSQL + Redis)
+
+### 🟦 Phase 2.5 — Hardening Sprint (2026-07-08 Code Review Follow-up)
+
+> Findings, teaching angles, and acceptance criteria: `docs/code-review-2026-07-08.md` (§F1–F7).
+> Do these BEFORE Phase 3 — P2.5-01 removes a security hole that P3-03's stats endpoint would expose.
+
+- [x] **P2.5-01** Move redirect to root path (`GET /{shortCode}`); restrict `/api/urls/**` to authenticated — review §F1
+- [x] **P2.5-02** Fix `application.yaml`: `logging` nested under `spring:` is silently ignored; switch off `show-sql`, log SQL via logger — review §F2
+- [x] **P2.5-03** Harden `RateLimitFilter`: `getRemoteAddr()`, exact path match, resolve double filter registration — review §F3
+- [x] **P2.5-04** URL scheme allowlist (http/https only) + validation-boundary lesson + quick-fix batch — review §F4
+- [x] **P2.5-05** Flyway `V2`: drop redundant `idx_urls_short_code` (UNIQUE already creates an index; migrations are append-only) — review §F5
+- [x] **P2.5-06** Repo hygiene: line-ending normalization (`.gitattributes` + renormalize), untrack `bash.exe.stackdump`, wire docker-compose to `.env` — review §F6
+- [x] **P2.5-07** CI: GitHub Actions running `./gradlew test` on push/PR (Testcontainers works natively on GHA); add an **ArchUnit** rule pinning the P2.5-03 invariant — no `@Component` on classes under `infrastructure.security` extending `OncePerRequestFilter` (nothing else guards it today; re-adding the annotation would silently restore the double registration) — review §F7
 
 ### 🟨 Phase 3 — Analytics & Observability (Week 5)
 
@@ -254,10 +267,20 @@ src/main/java/com/urlshortener/
 
 - [ ] **P4-01** Write `Dockerfile` (multi-stage build, JRE 21 slim base)
 - [ ] **P4-02** Finalize `docker-compose.yml` with health checks and env config
-- [ ] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format
+- [ ] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format — also unify the **filter-layer** error path (`AuthenticationEntryPoint` / `AccessDeniedHandler`), which `@RestControllerAdvice` cannot reach; move `ErrorResponse` out of `interfaces.rest` so `infrastructure.security` can share it without an inverted dependency (found 2026-08-12 during P2.5-01); **fix the `@ExceptionHandler(Exception.class)` catch-all that flattens Spring MVC framework exceptions to 500** — `NoResourceFoundException` (404), `HttpRequestMethodNotSupportedException` (405), `HttpMediaTypeNotSupportedException` (415), `MissingServletRequestParameterException` (400) all currently return 500; extend `ResponseEntityExceptionHandler` or honour `ErrorResponse.getStatusCode()` in the catch-all (found 2026-08-22 during P2.5-03 review)
 - [ ] **P4-04** Implement soft-delete for URLs (`is_active = false`)
 - [ ] **P4-05** Write README: architecture overview, setup guide, API reference
 - [ ] **P4-06** Deploy to a cloud VM (AWS EC2 or GCP Compute Engine) — stretch goal
+
+### 🗄️ Backlog — post-Phase-4 electives (B-01…B-06 from the 2026-07-08 review)
+
+- [ ] **B-01** Refresh token flow (access 15 min + refresh 7 d) — `LoginResponse.refreshToken` is currently a stub
+- [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map)
+- [ ] **B-03** Scheduled purge job for expired URLs (`@Scheduled`)
+- [ ] **B-04** Dashboard pagination (`GET /api/urls` + `Pageable`)
+- [ ] **B-05** Load-test the p99 < 50 ms redirect NFR with k6/wrk; read results via Actuator metrics
+- [ ] **B-06** Non-enumerable short codes (Feistel permutation over the ID before Base62)
+- [ ] **B-07** OAuth 2.0 social login (Google/GitHub) via Spring Security OAuth2 Client — provider callback → link/create local `User` → issue our own JWT (keeps existing stateless auth); teaching map in tutor `ROADMAP.md` — learner elective, added 2026-07-12
 
 ---
 

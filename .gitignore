@@ -37,3 +37,6 @@ out/
 .vscode/
 
 .env
+
+### Cygwin/MSYS crash dumps ###
+*.stackdump

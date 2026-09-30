@@ -1,0 +1,95 @@
+# 🗺️ 教學路徑地圖：URL Shortener 後端
+
+> 這份地圖把 `docs/url-shortener-analysis.md` 的每個 P-task 對應到「可教的後端主題」。
+> **進度真實來源是 `analysis.md` 的 checkbox，不是這份檔案** —— 這裡只描述「該任務能教什麼」。
+> 導師據此決定每堂課的教學內容與深度。
+
+## 如何使用
+1. 在 `analysis.md` 找到第一個未勾選的 `- [ ]` P-task → 那是學習者的當前前緣。
+2. 在本表查該 P-task 對應的主題與先備知識。
+3. 進入 `SKILL.md` 的蘇格拉底教學迴圈。
+4. 已產出筆記的任務會在「筆記」欄標示對應檔名。
+
+## Phase 1 — Foundation
+
+| P-task | 任務 | 可教主題 | 先備 | 筆記 |
+|--------|------|----------|------|------|
+| P1-01 | 初始化 Spring Boot 專案（Gradle、依賴） | 專案結構、Gradle 依賴管理、Spring Boot 啟動 | — | |
+| P1-02 | Docker Compose（PostgreSQL + Redis + App） | 容器化開發環境、Docker Compose、服務編排 | — | |
+| P1-03 | Flyway + 初始 migration | DB schema 版本控管、migration 思維、冪等性 | P1-02 | |
+| P1-04 | domain models：Url / User / ClickEvent | domain model 設計、六角架構 domain 層、entity vs value object | — | |
+| P1-05 | UrlRepository 介面 + JPA adapter | Port/Adapter、Repository pattern、DIP、依賴反轉 | P1-04 | |
+| P1-06 | Base62 編碼器 | Base62 進位制、純計算工具的分層、邊界與例外契約 | P1-04 | `P1-06-base62-encoder.md` ✅ |
+| P1-07 | UrlService 建立短網址邏輯 | 依賴注入、DTO 設計、Service 協調 Repository+Encoder | P1-05, P1-06 | `P1-07-url-service.md` ✅ |
+| P1-08 | UrlController `POST /api/urls` | REST controller 職責、HTTP 狀態碼、Bean Validation | P1-07 | `P1-08-rest-controller.md` ✅ |
+| P1-09 | `GET /{shortCode}` redirect | HTTP redirect 301 vs 302、Location header | P1-08 | （併入 `P1-08`）✅ |
+| P1-10 | Base62 + UrlService 單元測試 | JUnit 5、Mockito、邊界測試、output vs interaction 測試、TDD | P1-06, P1-07 | `P1-10-unit-testing.md` ✅ |
+| P1-11 | Postman 手動測試 create + redirect | 手動 API 驗證、觀察 HTTP 往返、Location header 驗證 | P1-08, P1-09 | `P1-11-postman-testing.md` ✅ |
+
+## Phase 2 — Auth, Cache & Rate Limiting
+
+| P-task | 任務 | 可教主題 | 先備 | 筆記 |
+|--------|------|----------|------|------|
+| P2-01 | UserService 註冊與登入 | 使用者管理、BCrypt 密碼雜湊、不可逆雜湊 vs 加密 | P1-05 | `P2-01-user-service.md` ✅ |
+| P2-02 | AuthController register/login | 認證端點設計、請求/回應 DTO | P2-01 | `P2-02-auth-controller.md` ✅ |
+| P2-03 | Spring Security 設定 | Filter chain、public vs protected route、SecurityFilterChain | P2-02 | `P2-03-spring-security-filter-chain.md` ✅ |
+| P2-04 | JwtTokenProvider 簽發與驗證 | JWT 結構、stateless auth、簽章驗證、access/refresh token | P2-03 | `P2-04-jwt-token-provider.md` ✅ |
+| P2-05 | URL 建立關聯到登入者 | SecurityContext、關聯資料、擁有者授權 | P2-04 | `P2-05-link-url-to-user.md` ✅ |
+| P2-06 | RedisCacheService write-on-read | 快取策略、cache-aside、TTL、熱路徑最佳化 | P1-09 | `P2-06-redis-cache-service.md` ✅ |
+| P2-07 | Bucket4j rate limiter | Rate limiting、token bucket 演算法、防濫用 | P1-08 | `P2-07-rate-limiting.md` ✅ |
+| P2-08 | URL 過期檢查 | TTL 過期語意、redirect 流程中的時間判斷 | P2-06 | `P2-08-url-expiration.md` ✅ |
+| P2-09 | 自訂 alias 支援 | 唯一性約束、衝突處理（409）、DuplicateAliasException | P1-08 | `P2-09-custom-alias.md` ✅ |
+| P2-10 | Testcontainers 整合測試 | 整合測試 vs 單元測試、Testcontainers、真實 DB/Redis | P1-10, P2-06 | `P2-10-integration-testing.md` ✅ |
+
+## Phase 2.5 — Hardening Sprint（2026-07-08 code review 後續）
+
+> 每個任務的完整脈絡（問題、教學切入問題、驗收標準）在 `docs/code-review-2026-07-08.md` 對應的 §F 章節。
+> 教學時**先讀該章節**，用「教學切入問題」開場。
+
+| P-task | 任務 | 可教主題 | 先備 | 筆記 |
+|--------|------|----------|------|------|
+| P2.5-01 | Redirect 搬根路徑 + security 規則收斂（§F1） | 公開面 vs API 面的路由切分、Spring MVC 路由優先序、SecurityFilterChain matcher、保留字驗證 | P2-03 | |
+| P2.5-02 | 修 logging 設定巢狀錯誤（§F2） | Spring Boot 設定命名空間、relaxed binding、「設定靜默失效」的驗證方法、Hibernate 6 logger 改名 | P1-01 | |
+| P2.5-03 | RateLimitFilter 加固（§F3） | servlet filter vs security filter chain、Filter bean 雙重註冊、proxy 與 X-Forwarded-For | P2-07 | |
+| P2.5-04 | URL scheme 白名單 + 驗證邊界（§F4） | 輸入驗證縱深、open redirect 風險、boundary validation vs domain invariant、自訂 validator | P1-08 | |
+| P2.5-05 | V2 migration 刪重複索引（§F5） | UNIQUE constraint 與 index 的關係、migration append-only 原則、pg_indexes 查詢 | P1-03 | |
+| P2.5-06 | Repo 衛生：換行/垃圾檔/憑證外部化（§F6） | git 換行機制（.gitattributes、renormalize）、12-factor config、WSL 與 DrvFs | — | |
+| P2.5-07 | GitHub Actions CI（§F7） | CI/CD 基礎、workflow YAML、Testcontainers in CI、品質門檻自動化 | P2-10 | |
+
+## Phase 3 — Analytics & Observability
+
+> ⚠️ **P3-01 開工前必讀** `docs/code-review-2026-07-08.md` §F8：cache hit 路徑回傳殘缺的 `Url` 物件
+> （只有 shortCode + originalUrl）。ClickEvent 需要 url_id → 第一堂課先帶「cache value 要不要升級成 JSON」
+> 的設計決策，再進 `@Async`。
+
+| P-task | 任務 | 可教主題 | 先備 |
+|--------|------|----------|------|
+| P3-01 | ClickEvent 非同步記錄（`@Async`） | 非同步處理、執行緒池、不阻塞熱路徑 | P1-09 |
+| P3-02 | AnalyticsService 聚合點擊統計 | 資料聚合、統計查詢、讀寫分離思維 | P3-01 |
+| P3-03 | AnalyticsController stats 端點 | 查詢 API 設計、回應建模 | P3-02 |
+| P3-04 | 結構化 JSON 日誌（Logback + MDC） | 結構化日誌、MDC（requestId/userId）、可觀測性 | — |
+| P3-05 | Actuator health / metrics | health check、metrics 端點、production readiness | — |
+| P3-06 | SpringDoc OpenAPI / Swagger UI | API 文件自動化、OpenAPI 規格 | P1-08 |
+
+## Phase 4 — Polish & Production-Ready
+
+| P-task | 任務 | 可教主題 | 先備 |
+|--------|------|----------|------|
+| P4-01 | Dockerfile 多階段建置 | 多階段 build、JRE slim image、image 體積最佳化 | P1-02 |
+| P4-02 | docker-compose health checks | 部署設定、服務健康檢查、env 設定 | P4-01 |
+| P4-03 | 全域例外處理（RFC 7807） | `@RestControllerAdvice`、Problem Details、統一錯誤格式 | P1-08 |
+| P4-04 | URL 軟刪除（`is_active`） | 軟刪除 vs 硬刪除、查詢過濾 | P1-09 |
+| P4-05 | README（架構/安裝/API） | 技術文件寫作、對外溝通 | — |
+| P4-06 | 部署到雲端 VM | 部署流程、雲端基礎、stretch goal | P4-01 |
+
+## Backlog — 選修任務（清單真實來源：`analysis.md` 🗄️ Backlog；排課時逐項補列）
+
+> Backlog 的**實作**排在 Phase 4 之後，但**概念課可以隨時穿插**——不動 code 的堂次
+> 不影響 Phase 2.5/3 的前緣。筆記檔名慣例：`docs/learning/B-XX-slug.md`。
+
+| B-task | 任務 | 可教主題 | 先備 | 筆記 |
+|--------|------|----------|------|------|
+| B-07 | OAuth 2.0 社群登入（Login with Google/GitHub） | OAuth 2.0 四種角色與 authorization code flow（+PKCE）、OAuth vs OIDC（access token vs id_token）、redirect URI 與 `state`/CSRF 防護、Spring Security `spring-boot-starter-oauth2-client` 接線、provider 身分 ↔ 本地 `User` 的帳號連結（link-or-create）、callback 後簽發自家 JWT 的混合策略 | P2-03, P2-04 | |
+
+> B-07 建議拆 2–3 堂：①純概念（協議與角色，零 code）→ ②Spring 接線 → ③帳號連結
+> 與 token 策略設計。與 B-01（refresh token）有天然銜接點。
