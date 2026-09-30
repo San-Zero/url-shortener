@@ -20,13 +20,16 @@ A URL-shortener backend the owner is building **to learn backend engineering**. 
 Gradle runs from `backend/`:
 
 ```bash
-docker compose up -d postgres redis   # from repo root; app expects localhost:5432 / 6379
+cp .env.example .env                  # once, from repo root; fill in values (.env is gitignored)
+docker compose up -d postgres redis   # from repo root; reads .env; app expects localhost:5432 / 6379
 ./gradlew test                        # unit + slice + integration
 ./gradlew test --tests "com.urlshortener.backend.service.UrlServiceTest"   # single class
-./gradlew bootRun                     # start on :8080
+set -a; source ../.env; set +a; ./gradlew bootRun   # start on :8080; datasource reads DB_* env vars, no fallback
 ```
 
-- Integration tests use Testcontainers (singleton containers started in `IntegrationTestBase`'s static block): they create their own postgres/redis, so local compose isn't needed for tests — but a running Docker daemon is.
+- Spring does not read `.env` itself — `bootRun` needs the `DB_*` vars exported (or set in the IDE run configuration). If they're missing, startup fails with `password authentication failed for user "${DB_USER}"`: `@ConfigurationProperties` passes unresolved placeholders through literally.
+- Changing `DB_USER`/`DB_PASSWORD` in `.env` does not change an existing postgres volume's credentials (the image only applies them to an empty data dir).
+- Integration tests use Testcontainers (singleton containers started in `IntegrationTestBase`'s static block): they create their own postgres/redis via `@ServiceConnection`, so neither local compose nor `.env` is needed for tests — but a running Docker daemon is.
 - Flyway migrations (`backend/src/main/resources/db/migration/`) are append-only: never edit an applied `V*` file; add a new version.
 - No linter is configured.
 
@@ -47,6 +50,7 @@ Settled design decisions — rationale in `README.md` and PROJECT-NOTES; discuss
 ## Conventions & environment
 
 - Conventional commits (`feat(url): …`, `fix(config): …`); work on `dev`, PR to `main`.
-- **Do not `git add -A`**: until task P2.5-06 lands, dozens of files show phantom CRLF-only modifications (WSL2 + Windows drive). Stage intended paths only; identify noise with `git diff --ignore-cr-at-eol`.
-- Repo lives on `/mnt/d` under WSL2 — slow Gradle builds are the environment, not a regression.
+- Line endings are pinned by `.gitattributes` (`* text=auto eol=lf`; `*.bat` CRLF). The owner's IDE may still write CRLF files — harmless to the index, but if a large diff appears, check `git diff --ignore-cr-at-eol` before assuming real changes. Verify `.gitattributes` edits with `git check-attr`. Stage intended paths only.
+- `.git-blame-ignore-revs` lists bulk formatting/line-ending commits; add new ones there.
+- Repo lives on ext4 inside WSL2 (`~/Projects/url-shortener`), moved from `/mnt/d` on 2026-08-17.
 - `frontend/` is an empty placeholder.

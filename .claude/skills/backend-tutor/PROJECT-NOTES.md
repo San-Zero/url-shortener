@@ -115,7 +115,22 @@
   `jwt.secret: ${JWT_SECRET:my-super-secret-key-for-dev-only-1234}` 的 fallback 是**已 commit 進 repo 的字串**。
   正式環境若忘記設 `JWT_SECRET`，服務會**安靜地**用這個公開的密鑰啟動 → 任何看得到 repo 的人都能偽造 token。
   這是本堂「靜默失效」模式的同類，但後果嚴重得多。**建議做法：正式環境不給 fallback，讓它啟動失敗**
-  （fail fast 勝過 fail silent）。待學習者決定是否登記為 P-task 或 Backlog
+  （fail fast 勝過 fail silent）。待學習者決定是否登記為 P-task 或 Backlog。
+  ⚠️ **P2.5-06 補充：「不給 fallback」不保證 fail fast。** 見下一條
+- 🔴 **`@ConfigurationProperties` 遇到解析不了的 placeholder 會保留字面值、不報錯**（2026-09-30 P2.5-06 課中查證）：
+  spring-boot 3.5.11 `PropertySourcesPlaceholdersResolver.java:51-53` 以 `ignoreUnresolvablePlaceholders = true` 建 helper；
+  `@Value` 則會丟 `Could not resolve placeholder`。實例：datasource 沒設 `DB_USER` → PostgreSQL 收到帳號 `"${DB_USER}"`。
+  **fail fast 靠的是下游剛好拒絕**：若 JWT secret 改成 `@ConfigurationProperties`，目前只有 jjwt 0.12.6
+  `Keys.hmacShaKeyFor` 的 ≥256 bits 檢查（`Keys.java:59-80`）擋著——`${JWT_SECRET}` 13 bytes 會被擋，
+  但 `${APP_SECURITY_JWT_SIGNING_SECRET}` 34 bytes 會通過 → 用 repo 裡的字串當簽章金鑰。
+  `JwtTokenProvider` 目前用 `@Value`，**重構成 properties class 時務必加邊界檢查**
+- **`postgres` image 的 `POSTGRES_USER`/`POSTGRES_PASSWORD` 只在資料目錄為空時使用一次**
+  （entrypoint `docker-entrypoint.sh:258-259,351,380`，看到 `PG_VERSION` 就 "Skipping initialization"）。
+  只改 `.env` 再重建 container，新密碼被無聲忽略。要換：`ALTER USER` 或 `docker compose down -v`（刪資料）。
+  目前 `.env` 的值與 volume 裡的相同（`postgres`），所以沒事
+- **決策（2026-09-30，學習者拍板）：pgAdmin 密碼 `qqq123` 留在 git 歷史，不改寫。** 理由：只用於本機 pgAdmin、
+  學習者確認沒有重複使用、repo private；改寫會讓 46 個 commit hash 全變、兩個遠端分支 force push。
+  原則：密碼進過 commit 就當外流，**輪替才是讓它失效的方法**；改寫歷史只留給無法輪替的內容（個資）
 - 過期 row 永遠留在 DB（備忘：`@Scheduled` 清理 job = Backlog B-03）
 - `LoginResponse.refreshToken` 目前回空字串（假欄位）；refresh token 流程 = Backlog B-01
 - 🔴 **`GlobalExceptionHandler` 的 `@ExceptionHandler(Exception.class)` catch-all 把 Spring MVC 框架例外全部壓成 500**
@@ -136,15 +151,22 @@
   純 JWT 專案沒有 `httpBasic()`/`formLogin()` 去覆蓋它，所以 P2.5-01 前「沒帶 token」回的是 403 而非 401。
   已於 P2.5-01 覆寫為 401 + `WWW-Authenticate: Bearer`；錯誤 JSON 格式的統一延到 **P4-03** 一起做（避免做兩次）
 
-## 環境注意（WSL2 + Windows 磁碟）
+## 環境注意（WSL2）
 
-- Repo 在 `/mnt/d`（DrvFs）：Gradle 建置慢是正常現象；曾產生 `bash.exe.stackdump` 垃圾檔
-- 換行字元有歷史混亂（曾出現全 repo 47 檔假性 modified）；P2.5-06 會加 `* text=auto` 並 renormalize，
-  完成後如再看到大量假 diff，先用 `git diff --ignore-cr-at-eol` 判斷是否為換行問題
+- **Repo 已於 2026-08-17 透過 `git clone` 搬到 ext4：`~/Projects/url-shortener`**（原本在 `/mnt/d` DrvFs）。
+  搬家理由是 Windows 檔案系統上的 IntelliJ 連不到 Claude Code，不是為了效能或換行
+- **換行（P2.5-06 已修，2026-09-30）：** `.gitattributes` 第一行 `* text=auto eol=lf`，例外 `backend/gradlew`（LF）、
+  `*.bat`（CRLF）、`*.jar binary`。原本的 `/gradlew` 規則**從來沒套用到** `backend/gradlew`（`/` 錨定根目錄）。
+  學習者的 IDE（`.idea` 未設 line separator = System-Dependent，最可能是 Windows 端）**仍會寫出 CRLF、也會吃掉檔案結尾換行**——
+  現在 index 不受影響，但看到大量假 diff 時仍先用 `git diff --ignore-cr-at-eol` 判斷。改完 `.gitattributes` 用 `git check-attr` 驗證
+- `.git-blame-ignore-revs` 已啟用（本機 `blame.ignoreRevsFile` 已設），renormalize commit `5e2ee25` 在內
 - Docker Compose（`docker-compose.yaml`）服務：`postgres:16`（5432）、`redis:7-alpine`（6379）；
-  `pgadmin` 區塊目前被註解停用。app 本身尚未進 compose（P4-02）
-- ⚠️ **給 P2.5-06：** 被註解掉的 pgadmin 區塊**仍含 email 與明文密碼**——註解不等於移除，它們一樣在 git 歷史裡
-- 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern，需要本機 Docker）
+  `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`）。app 本身尚未進 compose（P4-02）
+- **憑證來自 repo 根目錄的 `.env`（gitignored，範本 `.env.example`）。** compose 自動讀；`application.yaml` 的
+  datasource **沒有 fallback**（學習者決定），所以 `bootRun` 前要載入環境變數：
+  `set -a; source ../.env; set +a`（在 `backend/`）或 IntelliJ Run Configuration。沒設時錯誤是
+  `password authentication failed for user "${DB_USER}"`（見上方地雷）
+- 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern + `@ServiceConnection`，需要本機 Docker，**不需要 `.env`**）
 
 ## 進度快照（2026-09-30；真實來源永遠是 `analysis.md` 的 checkbox）
 
@@ -160,7 +182,12 @@
   筆記 `P2.5-05-unique-index-and-append-only-migrations.md`；`./gradlew test` 38/38。checkbox 由學習者自行勾選）。
   課中學習者答錯並已修正的點（可作 quiz-me 素材）：「刪重複索引會變慢」、「沒有 checksum 的話 Flyway 會重跑改過的 V1」、
   「V2 覆蓋 V1」；Flyway 內部機制對學習者是新領域
-- **前緣：P2.5-06（Repo 衛生，§F6）**，接著 P2.5-07（CI），Phase 2.5 跑完才進 Phase 3
+- **P2.5-06 已完成**（2026-09-30，commits `5e2ee25`、`8fc09f3`（這兩個由 Claude 應學習者要求代為 commit）、
+  `178c0ef`、`9630a12`；筆記 `P2.5-06-repo-hygiene-line-endings-and-config.md`。checkbox 由學習者自行勾選）。
+  課中學習者答錯並已修正的點（quiz-me 素材）：「`git add` 預設會檢查行尾」、「renormalize 會讓 migration checksum 失敗」
+  （P2.5-05 教過的內容沒留住）、「renormalize 後工作區就是 LF」、「Spring 會讀 `.env`」、
+  「重建 container 就會套用新密碼」；兩度回答「我不知道」後以拆小題 / 選擇題帶出（git status 比對邏輯、JWT 字面值）
+- **前緣：P2.5-07（CI，§F7）**，Phase 2.5 跑完才進 Phase 3
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
