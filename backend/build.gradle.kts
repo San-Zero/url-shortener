@@ -50,6 +50,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
     testImplementation("org.testcontainers:junit-jupiter")
     testImplementation("org.testcontainers:postgresql")
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
 
     developmentOnly("org.springframework.boot:spring-boot-devtools")
 
