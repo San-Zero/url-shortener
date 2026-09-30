@@ -60,7 +60,10 @@
   < `@Component` 自動註冊的 `Ordered.LOWEST_PRECEDENCE` → security chain 那份先跑；`OncePerRequestFilter`
   的便利貼 attribute 名取自 **bean name**（`GenericFilterBean implements BeanNameAware`），同一 instance 故同名；
   `shouldNotFilterAsync/ErrorDispatch()` 預設皆 `true`。**任何一項被改動都會靜默改變行為**
-  （例如加 `@Order(-200)`，或把 chain 那份改成 `new` 導致 attribute 改用 class name → 真的跑兩次、額度腰斬）。
+  （例如加 `@Order(-200)`，或把 chain 那份改成 `new` 導致 attribute 改用 class name → 真的跑兩次）。
+  **更正（2026-10-01）：** 跑兩次**不會**讓額度腰斬——兩個 instance 各有自己的 `cache` map，看到同一批流量，額度數字不變、
+  完全無症狀；要到 **B-02 共用 Redis bucket** 時才會腰斬。啟動時的 `Mapping filters: ...` 是 DEBUG 等級
+  （`ServletContextInitializerBeans:242-254`），預設看不到 → 這個不變式只能靠 ArchUnit（P2.5-07）守
   ③ 坑 2 是**誤攔不是繞過**：`POST /api/urls/` 與 `POST /API/URLS` 都會 404（Boot 3 關閉 trailing-slash 比對、
   路徑比對 case-sensitive）。對外別講成安全漏洞。真正會炸的時機是**第一次加 `/api/urls` 底下的 POST 子資源**
   （最可能是 P4-04 若做成 `POST /api/urls/{id}/deactivate`）。
@@ -146,6 +149,15 @@
   必須改成 override 對應的 `handleXxx` 方法，否則同一例外對到兩個 handler 會在啟動時報 ambiguous；
   ② 或在 catch-all 內先判斷 `if (ex instanceof ErrorResponse er)` 並改用 `er.getStatusCode()`。
   ⚠️ **不能寫 `@ExceptionHandler(ErrorResponse.class)`**——`ErrorResponse` 是普通 interface，不是 `Throwable`，編譯不過。
+- **決策（2026-10-01，學習者拍板）：CI 觸發條件選 B——`push` 只限 `main` ＋ `pull_request`（不過濾）。**
+  學習者的實際流程是**單人、直接 commit 到 `dev`、不開 feature branch**，導師因此建議 A（`push` 不過濾），學習者仍選 B。
+  後果：沒開 PR 時 push `dev` **完全沒有 CI**（PR #1 開出時已實證）。緩解做法：工作期間讓 `dev → main` 的 draft PR 開著，
+  每次 push `dev` 經 `synchronize` 被測到。若學習者日後常在沒開 PR 時 push，再提一次改回 A 或 push 加 `dev`
+- **規則：`dev → main` 一律用「Create a merge commit」（已由 ruleset 強制，只允許 Merge）。** squash 與 GitHub 的 rebase merge 都會產生新 SHA →
+  `dev` 與 `main` 歷史分岔，下一次 PR 舊 commit 全部重列並衝突。學習者曾描述「PR + squash 合回 dev 或 main」的流程，已說明差別
+- **`IntegrationTestBase` 的 `@Testcontainers` 是 no-op**（2026-10-01 P2.5-07 課中發現，未登記為任務）：
+  它只管理 `@Container` 欄位，而這裡沒有任何 `@Container`（容器由 static block 手動 `start()`）。
+  真正起作用的是容器欄位＋`@ServiceConnection`。拿掉行為不變；留著會誤導讀者（學習者就以為它是必要元件）
 - **Filter 層與 controller 層是兩套獨立的錯誤處理系統**：`@RestControllerAdvice` 接不到 filter 內產生的回應。
   未認證的回應由 `AuthenticationEntryPoint` 決定，Spring 的預設是 `Http403ForbiddenEntryPoint`（→ 403）；
   純 JWT 專案沒有 `httpBasic()`/`formLogin()` 去覆蓋它，所以 P2.5-01 前「沒帶 token」回的是 403 而非 401。
@@ -166,9 +178,24 @@
   datasource **沒有 fallback**（學習者決定），所以 `bootRun` 前要載入環境變數：
   `set -a; source ../.env; set +a`（在 `backend/`）或 IntelliJ Run Configuration。沒設時錯誤是
   `password authentication failed for user "${DB_USER}"`（見上方地雷）
-- 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern + `@ServiceConnection`，需要本機 Docker，**不需要 `.env`**）
+- 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern + `@ServiceConnection`，需要本機 Docker，**不需要 `.env`**）。
+  這句話在 2026-10-01 刪掉 `BackendApplicationTests`（`abfad28`）之後才真正成立——它是純 `@SpringBootTest`，
+  靠本機 compose 的 5432 ＋ 已載入的 `DB_*` 才會過，CI 第一次跑就抓到
+- **CI（P2.5-07，2026-10-01）：** `.github/workflows/ci.yml`，`ubuntu-latest` + `actions/checkout@v7` +
+  `actions/setup-java@v6`（`temurin` / `21` / `cache: gradle`）→ `./gradlew test`（`working-directory: backend`），約 2.5 分鐘。
+  runner 設 `CI=true` → `installGitHooks` 顯示 SKIPPED（log 已證實）。PR 事件 checkout 的是 `refs/pull/N/merge`
+  （run 列表的 `headSha` 會誤導）。CI **不含** `spotlessCheck`（要改跑 `check` 才有）。
+  **`main` 有 ruleset `protect main branch`（id `24262736`，2026-10-01 學習者建立）**：只能經 PR（approvals 0）、
+  allowed merge methods 只有 **Merge**、required check `test`、禁 force push 與刪除、bypass list 空、**不**要求 linear history。
+  驗證方式：`gh api repos/San-Zero/url-shortener/rules/branches/main`（建立 ≠ 生效，要查套用到分支的規則）。
+  ⚠️ 導師曾推測「GitHub Free 的 private repo 不能設 required checks」——實測可以，該推測是錯的。
+  後果：`main` 不能直接 push；CI 因外部因素壞掉時要先暫停 ruleset 才能合併
+- **ArchUnit：** `archunit-junit5:1.5.1`（聚合包；只加 `archunit` 核心會缺 `@AnalyzeClasses`/`@ArchTest`，
+  只有 api 沒 engine 會 0 測試綠燈）。engine 以 JUnit Platform 1.14.4 編譯，Boot 3.5.11 BOM 釘在 1.12.2，實測可跑。
+  規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
+  domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-09-30；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-01；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -187,7 +214,16 @@
   課中學習者答錯並已修正的點（quiz-me 素材）：「`git add` 預設會檢查行尾」、「renormalize 會讓 migration checksum 失敗」
   （P2.5-05 教過的內容沒留住）、「renormalize 後工作區就是 LF」、「Spring 會讀 `.env`」、
   「重建 container 就會套用新密碼」；兩度回答「我不知道」後以拆小題 / 選擇題帶出（git status 比對邏輯、JWT 字面值）
-- **前緣：P2.5-07（CI，§F7）**，Phase 2.5 跑完才進 Phase 3
+- **P2.5-07 已完成**（2026-09-30 – 10-01，commits `9427eac`、`2cf4b3f`（由 Claude 應學習者要求代為 commit）、`abfad28`；
+  PR #1 `dev → main`（draft，同步 PR，50 commits）CI 綠燈；筆記 `P2.5-07-ci-github-actions-and-archunit.md`。
+  checkbox 由學習者自行勾選；README badge（選配）未做）。學習者課前**完全沒碰過 CI**。
+  課中答錯並已修正的點（quiz-me 素材）：忘了 CRLF shebang → `bad interpreter`（P2.5-06 §4 教過）、「CI 環境＝正式環境」、
+  漏掉 checkout 步驟、以為要另裝 Gradle 與依賴、`onlyIf` 理由講反（「CI 沒被設定」）、
+  「PR 開著時 push dev 只跑一次且測不同 code」（實為兩次、同 code）、「PR 的 CI 測的是 dev 最新 commit」（實為 merge commit）、
+  以為 `@Testcontainers` 是必要元件、ArchUnit 依賴加成核心 `archunit`、紅燈實驗用 `@Component`（分不出 meta 與否）、
+  `because()` 重述規則、「spotless hook 在 commit 之後執行」。
+  亮點：主動質疑「`contextLoads()` 到底在測什麼、有沒有必要」；正確判斷重複註冊「今天沒有任何東西會發現」
+- **Phase 2.5 全部完成（待學習者勾 P2.5-07）→ 建議先跑 `phase-review`，再進 P3-01**（開工第一個決策是 §F8 cache value 升級）
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
