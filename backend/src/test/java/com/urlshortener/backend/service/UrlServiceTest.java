@@ -3,9 +3,11 @@ package com.urlshortener.backend.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
@@ -148,5 +150,93 @@ public class UrlServiceTest {
         assertThat(captor.getValue().getShortCode()).isEqualTo("erros"); // 用的是第二個 id
 
         verify(mockRepo, times(2)).nextId(); // ⚠️ 靈魂：證明它真的重新取了一次
+    }
+
+    /**
+     * 驗 §F8：cache 命中時回傳的 Url 帶有 id（P3-01 記錄 ClickEvent 需要 url_id），而且完全不碰 DB。
+     * 只斷言回傳值不夠：「先查 DB、查不到再看 cache」的寫法也會綠燈 ——
+     * 未 stub 的 repository 方法預設回 Optional.empty()，最後一樣落到 cache、回傳一樣的結果。
+     */
+    @Test
+    void findByShortCode_shouldReturnCachedUrlWithoutQueryingDb_whenCacheHit() {
+        // ── Arrange ──────────────────────────────
+        Url cached = Url.builder().id(1L).originalUrl("https://example.com").build();
+        // 值不可能是 null → 用 Optional.of；ofNullable 會讓讀者以為這裡可能是 null
+        when(mockRedisCacheService.get("abc")).thenReturn(Optional.of(cached));
+
+        // ── Act ──────────────────────────────────
+        Optional<Url> result = service.findByShortCode("abc");
+
+        // ── Assert ───────────────────────────────
+        // assertThat(optional).isPresent() 失敗時會說「Optional 是空的」；
+        // 寫成 assertThat(result.isPresent()).isTrue() 只會說 expected true but was false
+        assertThat(result).isPresent();
+        assertThat(result.get().getId()).isEqualTo(cached.getId()); // §F8 之前，cache 命中拼出來的 Url 沒有 id
+        assertThat(result.get().getOriginalUrl()).isEqualTo(cached.getOriginalUrl());
+
+        // ⚠️ 靈魂：命中路徑只能碰 Redis。
+        //    比逐一寫 verify(mockRepo, never()).findByXxx(any()) 更強 —— repository 將來新增的方法也涵蓋。
+        //    預期「0 次呼叫」時不需要 ArgumentCaptor：沒有呼叫，就沒有參數可以攔截
+        verifyNoInteractions(mockRepo);
+    }
+
+    /**
+     * 驗「用 alias 查到時，cache 以使用者傳入的 alias 當 key 寫入」。
+     * 守的是 P3-01 Step 1 驗收時抓到的 bug：曾用 url.getShortCode() 當 key →
+     * 寫入 url:v2:b、讀取 url:v2:my-blog → alias 永遠不命中，每次都打 DB，而且當時所有測試都是綠的。
+     * 紅燈實驗：把 findAndCache 的 key 改回 url.getShortCode() → Argument(s) are different!（Wanted "my-blog"，實際 "b"）
+     */
+    @Test
+    void findByShortCode_shouldCacheUnderRequestAlias_whenFoundByAlias() {
+        // ── Arrange ──────────────────────────────
+        // shortCode "b" 與 alias "my-blog" 刻意不同 —— 兩者相同的話，分不出 key 用的是哪一個
+        Url stored = Url.builder()
+                .id(42L)
+                .shortCode("b")
+                .customAlias("my-blog")
+                .originalUrl("https://example.com")
+                .build();
+
+        // Mockito 預設值：沒 stub 的方法，回傳 Optional → Optional.empty()、數字 → 0、一般物件 → null。
+        // 下面兩行即使刪掉結果也一樣（預設就是 empty），寫出來是為了讓「cache miss、short code 查不到」的情境一眼可見
+        when(mockRedisCacheService.get("my-blog")).thenReturn(Optional.empty()); // cache miss
+
+        // ⚠️ 為什麼是 findByShortCode("my-blog") 而不是 findByShortCode("b")？
+        //
+        //    方法名稱的 ShortCode 指的是「查哪一欄」，參數是「要找的值」：
+        //      findByShortCode(x)   = SELECT * FROM urls WHERE short_code   = x
+        //      findByCustomAlias(x) = SELECT * FROM urls WHERE custom_alias = x
+        //
+        //    使用者打 GET /my-blog 時，service 手上只有 "my-blog"，它不知道這是 short code 還是 alias，
+        //    所以 UrlService.findAndCache 拿同一個字串把兩欄都問一次：
+        //      ① short_code   欄有 "my-blog" 嗎？ → 沒有 → Optional.empty()
+        //      ② custom_alias 欄有 "my-blog" 嗎？ → 有   → stored
+        //    "b" 是查到 stored「之後」才知道的資訊，service 從來不會拿它去查。
+        //    （比喻：紙條寫著「小明」，先問「有人本名叫小明嗎？」→ 沒有；再問「有人綽號叫小明嗎？」→ 王大明。
+        //      你從沒問過「有人本名叫王大明嗎？」—— 找到他之前，你根本不知道這個名字。）
+        //
+        //    stub = 替 service「會問的問題」預先寫好答案，參數必須一字不差。
+        //    stub 了 service 從沒問過的參數（例如 "b"），那行 stub 永遠不會生效 ——
+        //    測試照樣綠，只是因為預設值剛好也是 empty。跟上面那個 cache key bug 是同一個誤解：
+        //    查詢用的永遠是「使用者傳進來的值」，不是「DB 裡存的值」。
+        //
+        //    容易搞混的根源：UrlService 的參數名叫 shortCode，裝的其實是「使用者打的 code（short code 或 alias）」。
+        //    TODO: 之後可考慮把 UrlService.findByShortCode / findAndCache 的參數改名為 code
+        when(mockRepo.findByShortCode("my-blog")).thenReturn(Optional.empty()); // short code 查不到
+        when(mockRepo.findByCustomAlias("my-blog")).thenReturn(Optional.of(stored)); // alias 查得到
+
+        // ── Act ──────────────────────────────────
+        service.findByShortCode("my-blog");
+
+        // ── Assert ───────────────────────────────
+        // Mockito 規則：只要有一個參數用了 matcher（captor.capture() 也是 matcher），其他參數也必須全是 matcher
+        //   → 固定值 "my-blog" 要包成 eq("my-blog")；直接寫 "my-blog" 會丟 InvalidUseOfMatchersException。
+        // 這裡用 captor 而不是 any(Url.class)：這次呼叫「確實發生過」，可以把參數攔下來再斷言 id。
+        // 也不寫成 set("my-blog", stored)：那會多綁「必須是同一個物件」（Url 沒覆寫 equals），
+        //   哪天寫入 cache 前先複製一份 Url，行為正確測試卻會紅 → over-specified
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockRedisCacheService).set(eq("my-blog"), captor.capture()); // ⚠️ 靈魂：eq("my-blog")
+        assertThat(captor.getValue().getId()).isEqualTo(stored.getId());
+        assertThat(captor.getValue().getOriginalUrl()).isEqualTo(stored.getOriginalUrl());
     }
 }
