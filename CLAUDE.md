@@ -44,7 +44,8 @@ Settled design decisions — rationale in `README.md` and PROJECT-NOTES; discuss
 
 - Short codes: reserve the id via `SELECT nextval('urls_id_seq')` → Base62-encode → single INSERT (collision-free, race-free, shortest codes).
 - Redirect returns **302** (keeps per-click analytics possible); lookup resolves `short_code` first, then `custom_alias`; both columns share one uniqueness namespace at creation time.
-- Cache: cache-aside on read, key `url:{code}`, TTL = min(remaining URL lifetime, configured default).
+- Cache: cache-aside on read, key `url:v2:{code}` (`{code}` = what the user requested — short code or alias), value JSON `{"id","originalUrl"}` via the private `CachedUrl` record in `RedisCacheService` (never serialize the domain `Url`). Bump the key version only for breaking value-schema changes; an added field with a safe default is not breaking. Unreadable value → treated as a miss. TTL = min(remaining URL lifetime, configured default).
+- Click recording (P3-01): `RedirectController` captures time/IP/User-Agent on the request thread, then calls `@Async ClickService.record`. Best-effort: bounded queue, drop-and-count on overflow, queued clicks lost on restart. Executor sizing rules are pinned by `AsyncExecutorConfigIntegrationTest`.
 - Uniqueness races: friendly pre-check + DB unique constraint as the real guard (catch `DataIntegrityViolationException`).
 
 ## Conventions & environment

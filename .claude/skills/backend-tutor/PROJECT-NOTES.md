@@ -13,6 +13,9 @@
 - 回憶暖身資料源：`docs/learning/weak-spots.md` 存在時，暖身題優先從其「待複習」清單抽
   （該檔由 quiz-me skill 維護）
 - **鐵律：學習者自己寫 code。** 導師絕不編輯 `backend/src/**`（見 SKILL.md Teaching Quality Contract）
+- **P3-01 起的互動偏好：** 學習者常在自己寫完測試後，**明確要求**導師「在測試加上註解」，留給日後的自己看——
+  這是明確授權，只加註解、不改程式碼，並用 formatter 預覽（`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）
+  確認註解不造成格式問題。卡住時偏好「直接給答案再解釋」勝過連續追問；實作要點習慣以「說明 Step N 的實作要點」逐步索取
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -20,7 +23,8 @@
   無碰撞、跨實例 race-free、code 最短。完整的替代方案比較在 `README.md`（面試等級素材，值得反覆引用）
 - **六角架構：** `domain`（model + port，零 Spring 依賴）→ `application`（service + dto）→
   `infrastructure`（JPA adapter、Redis、security）→ `interfaces`（REST controller）
-- **快取：** write-on-read（cache-aside），key 為 `url:{code}`，TTL = min(URL 剩餘壽命, 預設 12h)
+- **快取：** write-on-read（cache-aside），key 為 `url:v2:{code}`（P3-01 起；`{code}` 是使用者傳入的 short code 或 alias），
+  value 為 JSON `{"id","originalUrl"}`，TTL = min(URL 剩餘壽命, 預設 12h)。決策細節見下方「§F8 決策」
 - **Redirect 用 302 not 301：** 保留未來統計每次點擊的可能（301 會被瀏覽器快取、跳過 server）
 - **Alias 與 shortCode 共用查詢命名空間：** 建立時查兩欄（`existsByCustomAlias || existsByShortCode`），
   redirect 先查 `short_code` 再查 `custom_alias`
@@ -111,9 +115,24 @@
   兩個 unique constraint 各管各的欄位；跨欄碰撞（申請的 alias 等於別人的 short_code）只靠 `UrlService:62` 的
   `exists` 先查後寫，有 race。機率低（alias 須剛好等於序列同時產出的 code），但它是「沒有 constraint 執行的規則
   只是註解」的活教材。待學習者決定是否登記 Backlog
-- **cache hit 回傳只有兩個欄位的殘缺 `Url` 物件**（`UrlService.findByShortCode`）→
-  P3-01 開工的第一個設計決策：cache value 是否升級為 JSON（要含 id、isActive）；
-  P4-04 soft delete 還會需要 cache invalidation → **§F8**
+- **§F8 決策（2026-10-01，P3-01 課中，學習者拍板）：** cache key 改 `url:v2:{code}`（舊 `url:{code}` 純字串交給 12h TTL 清掉，
+  代價是部署後一次 cold cache）；value 改 JSON `{"id","originalUrl"}`，型別是 `RedisCacheService` 內的
+  **private 巢狀 `record CachedUrl`**（不直接序列化 domain `Url`——domain 改名會悄悄變成 cache breaking change）；
+  JSON 雙向轉換都封裝在 `RedisCacheService`，對外只出現 `Url`；`ObjectMapper` 用注入的（Spring 版已關
+  `FAIL_ON_UNKNOWN_PROPERTIES`，自己 `new` 的預設是開）；value 解析失敗 → `Optional.empty()` 當 miss 退回 DB＋WARN（外部資料錯 → 降級）；
+  `set` 序列化失敗 → 包成 `IllegalStateException` 往上丟（只有程式寫錯才會發生且必定重現 → fail fast 讓測試／CI 抓）。
+  **P4-04 加 `isActive` 不需升 v3**：缺欄位一律當 `true`（P4-04 前沒有任何停用管道）。版本號只留給 breaking change。
+  ⚠️ 實作後要更新 CLAUDE.md 的 cache key 描述。P4-04 soft delete 仍需 cache invalidation
+- **P3-01 設計決策（2026-10-01）：** 由 `RedirectController` 在查到 URL 後呼叫 `ClickService.record(urlId, ip, ua)`
+  （查詢不帶副作用——放進 `findByShortCode` 會讓 P3-03 stats 查詢也算點擊）；`ClickService` 在 `application/service`，
+  `@EnableAsync` ＋ `ThreadPoolTaskExecutorCustomizer` 在 `infrastructure/config/AsyncConfig`（不放 main class，避免 slice test 帶入）。
+  **點擊紀錄是 best-effort**：有上限 queue ＋ 丟棄並計數（P3-05 前用 `AtomicLong` ＋ 取樣 WARN）。
+  查證（Boot 3.5.11 / Spring 6.2.16）：預設 pool = core 8、max/queue 皆 `Integer.MAX_VALUE`（`TaskExecutionProperties:116-140`）
+  → 實質「8 執行緒＋無上限 queue」；預設 `AbortPolicy`（`ExecutorConfigurationSupport:86`），void `@Async` 的 submit
+  在**呼叫端執行緒**（`AsyncExecutionAspectSupport:297`）→ 被拒時 redirect 回 500；`shutdown.await-termination` 預設 `false`
+  → 重啟會丟 queue 內點擊。`@RequestHeader("User-Agent")` 預設必填，缺 header 會經 catch-all 變 500 → 要 `required = false`。
+  `click_events.id` 是 BIGSERIAL → `ClickEventEntity` 需要 `@GeneratedValue(IDENTITY)`（`UrlEntity` 沒有，別照抄）。
+  測非同步用 Awaitility（`spring-boot-starter-test` 3.5.11 已帶 4.2.2）。未做：`UrlService` 直接依賴 `RedisCacheService`（反向依賴，cache port 待議）
 - ⚠️ **新發現（2026-08-20，P2.5-02 課中，尚未登記為任務）：**
   `jwt.secret: ${JWT_SECRET:my-super-secret-key-for-dev-only-1234}` 的 fallback 是**已 commit 進 repo 的字串**。
   正式環境若忘記設 `JWT_SECRET`，服務會**安靜地**用這個公開的密鑰啟動 → 任何看得到 repo 的人都能偽造 token。
@@ -195,7 +214,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-01；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-05；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -223,7 +242,38 @@
   以為 `@Testcontainers` 是必要元件、ArchUnit 依賴加成核心 `archunit`、紅燈實驗用 `@Component`（分不出 meta 與否）、
   `because()` 重述規則、「spotless hook 在 commit 之後執行」。
   亮點：主動質疑「`contextLoads()` 到底在測什麼、有沒有必要」；正確判斷重複註冊「今天沒有任何東西會發現」
-- **Phase 2.5 全部完成（待學習者勾 P2.5-07）→ 建議先跑 `phase-review`，再進 P3-01**（開工第一個決策是 §F8 cache value 升級）
+- **Phase 2.5 全部完成**（P2.5-07 已勾）。`phase-review` 未跑——開課時提過，學習者直接回答暖身題進 P3-01
+- **P3-01 已完成**（授課 2026-10-01 – 10-05；commits `af3b5b7`、`82551f9`、`ad285c1`、`4dba8ff`、`0fbdfc0`、`bb467be`、
+  `45554a8`、`e7eab10`；筆記 `P3-01-async-click-recording.md`；`./gradlew test` 48/48、`spotlessCheck` 通過；
+  `bootRun` 手動驗證由學習者確認成功。**checkbox 由學習者自行勾選。** 文件（筆記＋`CLAUDE.md`＋本檔）待學習者 commit）。
+  Step 5–6 與收尾驗收中的錯誤（quiz-me 素材）：Awaitility import 到 `org.testcontainers.shaded...`；
+  `isNotInstanceOf` import 到 Tomcat 的 `RejectedExecutionHandler`（永遠綠）、比對 interface 而非 `AbortPolicy`；
+  為測試另加一個 constructor → Spring `No default constructor found`、所有 integration test 紅；
+  預測「P4-04 加 `isActive` 後 snapshot 測試 1、2 都紅」（實為測試 2 綠——這正是「不是 breaking change」的證明）；
+  nullable 那題兩度跳過，導師直接給答案。算術單位錯三次（9,640、2.5 MB）→ 可列入 weak-spots。
+  亮點：自己質疑「測試寫死設定值，日後調 YAML 就會紅」→ 帶出「驗規則不驗數值」；紅燈實驗都有實際做並貼出失敗訊息
+  Step 1 驗收中抓到的 bug（quiz-me 素材）：`readValue(null)` 丟 `IllegalArgumentException` 不是 `JsonProcessingException`
+  → 每次 cache miss 都 500（重構時拿掉了原本的 `Optional.ofNullable(value)`）；`set(url)` 用 `url.getShortCode()` 當 key
+  → alias 永遠不命中（寫入 key 與讀取 key 來源不同，測試全綠也抓不到）；前綴少冒號 `url:v2`；讀取用 `Url.class` 而非 `CachedUrl`；
+  `Optional.ofNullable` 用在不可能為 null 的值；`never()` 驗證裡放 `ArgumentCaptor`；不知道 Mockito matcher 全有或全無規則（`eq`）；
+  stub 了錯的參數（`findByShortCode("b")`，實際呼叫是 `"my-blog"`）卻因預設值而綠燈；
+  **以為 Mockito 對未 stub 的 `Optional` 方法回傳「不確定是否為空」**（實為固定 `Optional.empty()`，課中講過一次仍答錯）。
+  紅燈實驗已做（改回 `url.getShortCode()` → `Argument(s) are different!`）
+  ⚠️ **更正導師 checklist：`clickedAt` 不能在 `@Async` 的 `record()` 裡 `now()`**（那已是排隊後的時間）→ 由 controller 在
+  request 執行緒取得、當參數傳入（`record(urlId, clickedAt, ip, ua)`）。DB 的 `DEFAULT now()` 也無效：Hibernate INSERT 會列出
+  該欄並送 NULL，DEFAULT 只在欄位被省略時生效。`@Column(nullable)` 在本專案是純文件：validate 不驗、且有 Bean Validation 時
+  Hibernate 關閉 runtime null 檢查（6.6.42 `TypeSafeActivator.java:114-118`）——學習者曾把 nullable 整組寫反、測試照綠。
+  **Step 4 決策：** `queue-capacity: 50000`（~5 秒卡頓、~25 MB；128 MB heap 下約 20%、重啟最多丟 5 萬筆）、`core-size: 4`
+  （Hikari `maximum-pool-size: 10`，點擊寫入最多佔 4 條）。**`max-size` 必須同時設成 4**：queue 有上限後，queue 滿會走到
+  「開新執行緒」那步，預設 max = `Integer.MAX_VALUE` → 執行緒無限增生、rejection handler 永遠不會觸發。
+  Step 3 驗收中的錯誤（quiz-me 素材）：測試用 Java `assert`（依賴 `-ea`；Gradle 8.14.4 `Test` 預設開，失敗訊息無 expected/actual）；
+  寫了「故意傳反參數、斷言存反」的測試（保護不到呼叫端；呼叫端順序要在 Step 5 controller test 驗）；算術 50,000×0.5 KB 寫成 2.5 MB
+  課中答錯並已修正的點（quiz-me 素材）：**PR 的 CI checkout 的是 dev 最新 commit（P2.5-07 已錯過一次，重複錯）**、
+  `split(":")` 只切第一個冒號、「舊 value 會被 TTL 清掉所以不需要版本機制」、「加欄位就要升 v3」、
+  「用『一段時間沒新事件』的警報偵測丟資料」（間接症狀，DB 變慢時仍有 160/s 寫入，不會響）、
+  「`UrlService` 自己解析 cache 的 JSON」（封裝）；算術 10,000−160 寫成 9,640。
+  三度「不了解問題」後以時間軸／選擇題／填表帶出（背景執行緒自行查 id、proxy 從 constructor injection 切入、cold cache）。
+  亮點：自己推出 Tomcat 會回收重用 request 物件；選 A（controller 觸發）理由是關注點分離
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
