@@ -1,37 +1,43 @@
 package com.urlshortener.backend.infrastructure.cache;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.urlshortener.backend.domain.model.Url;
 import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Optional;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
+@Slf4j
 public class RedisCacheService {
 
-    private static final String URL_CACHE_PREFIX = "url:";
-
-    @Value("${cache.ttl-hours:24}")
-    private Long defaultExpiration;
+    // CachedUrl 的格式有 breaking change 時，一起把這裡的版本號 +1
+    private static final String URL_CACHE_PREFIX = "url:v2:";
 
     private final StringRedisTemplate stringRedisTemplate;
+    private final ObjectMapper objectMapper;
+    private final long defaultExpiration;
 
-    public RedisCacheService(StringRedisTemplate stringRedisTemplate) {
+    public RedisCacheService(
+            StringRedisTemplate stringRedisTemplate,
+            ObjectMapper objectMapper,
+            @Value("${cache.ttl-hours}") long defaultExpiration) {
         this.stringRedisTemplate = stringRedisTemplate;
+        this.objectMapper = objectMapper;
+        this.defaultExpiration = defaultExpiration;
     }
 
-    public void set(String shortCode, String originalUrl) {
-        stringRedisTemplate
-                .opsForValue()
-                .set(URL_CACHE_PREFIX + shortCode, originalUrl, Duration.ofHours(defaultExpiration));
-    }
-
-    public void set(String shortCode, String originalUrl, ZonedDateTime expiresAt) {
-        if (expiresAt == null) {
+    public void set(String shortCode, Url url) {
+        if (url.getExpiresAt() == null) {
             // If the expiration time is not set, use the default expiration time
-            set(shortCode, originalUrl);
-        } else if (expiresAt.isBefore(ZonedDateTime.now())) {
+            stringRedisTemplate
+                    .opsForValue()
+                    .set(URL_CACHE_PREFIX + shortCode, toJson(url), Duration.ofHours(defaultExpiration));
+        } else if (url.getExpiresAt().isBefore(ZonedDateTime.now())) {
             // If the expiration time is in the past, do not cache the URL
             stringRedisTemplate.delete(URL_CACHE_PREFIX + shortCode);
         } else {
@@ -39,14 +45,41 @@ public class RedisCacheService {
             // and the default expiration time
             long defaultSeconds = Duration.ofHours(defaultExpiration).toSeconds();
             long remainingSeconds =
-                    Duration.between(ZonedDateTime.now(), expiresAt).toSeconds();
+                    Duration.between(ZonedDateTime.now(), url.getExpiresAt()).toSeconds();
             long ttl = Math.min(remainingSeconds, defaultSeconds);
-            stringRedisTemplate.opsForValue().set(URL_CACHE_PREFIX + shortCode, originalUrl, Duration.ofSeconds(ttl));
+
+            stringRedisTemplate.opsForValue().set(URL_CACHE_PREFIX + shortCode, toJson(url), Duration.ofSeconds(ttl));
         }
     }
 
-    public Optional<String> get(String shortCode) {
-        String value = stringRedisTemplate.opsForValue().get(URL_CACHE_PREFIX + shortCode);
-        return Optional.ofNullable(value);
+    public Optional<Url> get(String shortCode) {
+        String key = URL_CACHE_PREFIX + shortCode;
+        String value = stringRedisTemplate.opsForValue().get(key);
+
+        if (value == null) {
+            return Optional.empty();
+        }
+
+        CachedUrl cachedUrl;
+        try {
+            cachedUrl = objectMapper.readValue(value, CachedUrl.class);
+        } catch (JsonProcessingException e) {
+            log.warn("Unreadable cache value for key {}, falling back to DB", key, e);
+            return Optional.empty();
+        }
+        return Optional.of(Url.builder()
+                .id(cachedUrl.id())
+                .originalUrl(cachedUrl.originalUrl())
+                .build());
     }
+
+    private String toJson(Url url) {
+        try {
+            return objectMapper.writeValueAsString(new CachedUrl(url.getId(), url.getOriginalUrl()));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Cannot serialize CachedUrl", e);
+        }
+    }
+
+    private record CachedUrl(Long id, String originalUrl) {}
 }

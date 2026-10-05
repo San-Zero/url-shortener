@@ -100,13 +100,7 @@ public class UrlService {
     }
 
     public Optional<Url> findByShortCode(String shortCode) {
-        return cacheService
-                .get(shortCode)
-                .map(originalUrl -> Url.builder()
-                        .shortCode(shortCode)
-                        .originalUrl(originalUrl)
-                        .build())
-                .or(() -> findAndCache(shortCode));
+        return cacheService.get(shortCode).or(() -> findAndCache(shortCode));
     }
 
     private Optional<Url> findAndCache(String shortCode) {
@@ -117,7 +111,7 @@ public class UrlService {
             if (url.isExpired()) {
                 throw new UrlExpiredException("This url has expired.");
             }
-            cacheService.set(shortCode, url.getOriginalUrl(), url.getExpiresAt());
+            cacheService.set(shortCode, url);
         });
 
         return storedUrlOptional;

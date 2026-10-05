@@ -2,6 +2,13 @@ spring:
   application:
     name: url-shortener
 
+  task:
+    execution:
+      pool:
+        core-size: 4 # 點擊寫入最多佔 Hikari 10 條連線中的 4 條
+        max-size: 4 # 等於 core-size : queue 滿了就直接交給 rejection handler，不另開執行緒
+        queue-capacity: 50000 # 約可吸收 5 秒卡頓 / 約 25 MB；重啟時最多遺失 5 萬筆
+
   datasource:
     url: jdbc:postgresql://localhost:5432/${DB_NAME}
     username: ${DB_USER}

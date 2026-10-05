@@ -1,0 +1,60 @@
+package com.urlshortener.backend.infrastructure.cache;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.urlshortener.backend.domain.model.Url;
+import java.time.Duration;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+
+public class RedisCacheServiceTest {
+
+    static final String V2_JSON = "{\"id\":42,\"originalUrl\":\"https://example.com\"}";
+
+    StringRedisTemplate redisTemplate;
+    ValueOperations<String, String> ops;
+    RedisCacheService redisCacheService;
+
+    @BeforeEach
+    void setUp() {
+        redisTemplate = mock(StringRedisTemplate.class);
+        ops = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(ops);
+
+        ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json().build();
+        redisCacheService = new RedisCacheService(redisTemplate, objectMapper, 12L);
+    }
+
+    @Test
+    void set_shouldWriteV2JsonFormat() {
+        Url url = Url.builder().id(42L).originalUrl("https://example.com").build();
+        redisCacheService.set("abc", url);
+
+        ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+        verify(ops).set(eq("url:v2:abc"), captor.capture(), any(Duration.class));
+
+        assertThat(captor.getValue()).isEqualTo(V2_JSON);
+    }
+
+    @Test
+    void get_shouldReadExistingV2Json() {
+        when(ops.get("url:v2:abc")).thenReturn(V2_JSON);
+
+        Optional<Url> result = redisCacheService.get("abc");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().getId()).isEqualTo(42L);
+        assertThat(result.get().getOriginalUrl()).isEqualTo("https://example.com");
+    }
+}
