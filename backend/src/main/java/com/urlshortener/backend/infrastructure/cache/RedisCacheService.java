@@ -15,17 +15,20 @@ import org.springframework.stereotype.Service;
 @Slf4j
 public class RedisCacheService {
 
+    // CachedUrl 的格式有 breaking change 時，一起把這裡的版本號 +1
     private static final String URL_CACHE_PREFIX = "url:v2:";
-
-    @Value("${cache.ttl-hours:24}")
-    private Long defaultExpiration;
 
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
+    private final long defaultExpiration;
 
-    public RedisCacheService(StringRedisTemplate stringRedisTemplate, ObjectMapper objectMapper) {
+    public RedisCacheService(
+            StringRedisTemplate stringRedisTemplate,
+            ObjectMapper objectMapper,
+            @Value("${cache.ttl-hours}") long defaultExpiration) {
         this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
+        this.defaultExpiration = defaultExpiration;
     }
 
     public void set(String shortCode, Url url) {
