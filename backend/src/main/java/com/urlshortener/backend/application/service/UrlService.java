@@ -103,15 +103,18 @@ public class UrlService {
         return cacheService.get(shortCode).or(() -> findAndCache(shortCode));
     }
 
-    private Optional<Url> findAndCache(String shortCode) {
-        Optional<Url> storedUrlOptional =
-                urlRepository.findByShortCode(shortCode).or(() -> urlRepository.findByCustomAlias(shortCode));
+    public Optional<Url> findByCodeIncludingExpired(String code) {
+        return urlRepository.findByShortCode(code).or(() -> urlRepository.findByCustomAlias(code));
+    }
+
+    private Optional<Url> findAndCache(String code) {
+        Optional<Url> storedUrlOptional = findByCodeIncludingExpired(code);
 
         storedUrlOptional.ifPresent(url -> {
             if (url.isExpired()) {
                 throw new UrlExpiredException("This url has expired.");
             }
-            cacheService.set(shortCode, url);
+            cacheService.set(code, url);
         });
 
         return storedUrlOptional;
