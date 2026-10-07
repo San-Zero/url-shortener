@@ -257,7 +257,7 @@ src/main/java/com/urlshortener/
 ### 🟨 Phase 3 — Analytics & Observability (Week 5)
 
 - [x] **P3-01** Implement `ClickEvent` recording on each redirect (async with `@Async`)
-- [ ] **P3-02** Implement `AnalyticsService` — aggregate click stats per URL
+- [x] **P3-02** Implement `AnalyticsService` — aggregate click stats per URL
 - [ ] **P3-03** Implement `AnalyticsController` — `GET /api/urls/{code}/stats`
 - [ ] **P3-04** Add structured JSON logging with Logback + MDC (requestId, userId)
 - [ ] **P3-05** Expose `/actuator/health` and `/actuator/metrics` endpoints

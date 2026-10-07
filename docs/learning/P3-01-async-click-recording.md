@@ -434,9 +434,17 @@ spring:
   - 「一段時間沒有新事件就警報」抓不到——DB 只是變慢時每秒仍寫入 160 筆，警報不會響；半夜低流量又會誤報。那是在看**間接症狀**。
   - 在丟資料的那一刻直接計數。不要逐筆印 log：出事時每秒近萬行，log 本身變成第二場災難（還會搶鎖，P2.5-02）。
   - 計數器用 `AtomicLong`：rejection handler 跑在**多條 request 執行緒**上，`count++` 是「讀 → 加 → 寫」三步，會漏算；`incrementAndGet()` 用 CAS 一次完成。
-- 其他會丟資料的時機：重啟（`spring.task.execution.shutdown.await-termination` 預設 `false`，Boot 3.5.11）。
-- **背景例外不會傳回呼叫端**：`void` 的 `@Async` 方法丟出的例外，由 `SimpleAsyncUncaughtExceptionHandler` 印一行 ERROR 就結束
-  （spring-aop 6.2.16 `SimpleAsyncUncaughtExceptionHandler.java:39`）。DB 掛掉時每筆都印一次 → 留給 P3-05 一起處理。
+- **點擊已發生、DB 卻沒有那一筆的三個出口**（P3-02 暖身題，學習者答「忘記了」後補進本節）：
+
+  | 出口 | 發生時機 | 有沒有留下紀錄 | 出處 |
+  |---|---|---|---|
+  | ① queue 滿 → 被拒 | 背景寫入跟不上（DB 變慢），queue 塞滿 5 萬筆 | `rejectedCount` 計數＋取樣 WARN | `AsyncConfig` 的 rejection handler |
+  | ② 重啟／crash | queue 裡還沒寫進 DB 的點擊直接消失 | 無 | `spring.task.execution.shutdown.await-termination` 預設 `false`（Boot 3.5.11）。就算改成 `true` 也只救得了正常關機，`kill -9`、OOM 照樣丟 |
+  | ③ 背景寫入失敗 | `save()` 在背景執行緒丟例外（DB 斷線、constraint 違反） | 每筆一行 ERROR，不重試 | `void` 的 `@Async` 例外不會傳回呼叫端，由 `SimpleAsyncUncaughtExceptionHandler` 印 log 就結束（spring-aop 6.2.16 `SimpleAsyncUncaughtExceptionHandler.java:39`）。DB 掛掉時每筆都印一次 → 留給 P3-05 一起處理 |
+
+- **對讀取端（P3-02 統計）的影響**：
+  - 點擊數是**下限**，不是精確值：三個出口都只會讓數字變少，不會變多。
+  - 有**延遲**（最終一致）：剛點的那一下可能還在 queue 裡，立刻查 stats 不一定看得到。整合測試不能「點完馬上斷言」，要用 Awaitility 等。
 - 需要「一筆都不能少」（例如計費）時，要改用持久化的 queue（Kafka、Redis Stream）或 outbox pattern——超出本專案範圍。
 
 **實際應用**
