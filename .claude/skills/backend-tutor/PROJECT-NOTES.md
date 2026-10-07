@@ -205,6 +205,15 @@
   實測（scratch 副本，Mockito 隨 Boot 3.5.11）：`MockitoExtension` 預設 STRICT_STUBS，同一段 stub 立刻
   `PotentialStubbingProblem: Strict stubbing argument mismatch`；stub 完全沒被呼叫則是 `UnnecessaryStubbingException`。
   切換時舊測試若藏有無效 stub 會一起浮出來（這正是目的）。適合在 P3 收尾或 phase-review 時決定是否做
+- ⚠️ **待辦（2026-10-07，P3-02 收尾後，學習者決定「登記成 TODO」，未登記為 P-task / Backlog）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
+  現在的名字有三個問題：① 看不出 cache 命中時回傳的 `Url` **只有 `id`、`originalUrl`**（P3-02 主題 5 踩到的坑）、也看不出會擋過期；
+  ② 也會用 alias 查，「ShortCode」名不副實（`UrlServiceTest` 已有參數改名 `code` 的 TODO）；③ 與 `UrlRepository.findByShortCode`
+  同名但語意不同（後者只查 `short_code` 欄、不走 cache、回完整物件）。
+  **第一步（小）：依用途改名** `resolveForRedirect(String code)`，加 Javadoc 寫明三個行為；與 `findByCodeIncludingExpired` 成對。
+  不用 `...Cached`：cache 是機制、會變，呼叫者要知道的是後果（不完整、擋過期）。IntelliJ Rename 不會改測試方法名
+  （`UrlServiceTest` 的 `findByShortCode_should...`）與註解，要手動改。單獨一個 `refactor(url): ...` commit。
+  **第二步（大）：回傳專用 `record RedirectTarget(Long id, String originalUrl)`** 取代半空的 `Url` —— 名字是慣例、型別是強制，
+  誤用時編譯就不過（沒有 `getUserId()`）。要動到 `RedisCacheService.get` 的回傳型別與 `RedirectController`
 - **`IntegrationTestBase` 的 `@Testcontainers` 是 no-op**（2026-10-01 P2.5-07 課中發現，未登記為任務）：
   它只管理 `@Container` 欄位，而這裡沒有任何 `@Container`（容器由 static block 手動 `start()`）。
   真正起作用的是容器欄位＋`@ServiceConnection`。拿掉行為不變；留著會誤導讀者（學習者就以為它是必要元件）

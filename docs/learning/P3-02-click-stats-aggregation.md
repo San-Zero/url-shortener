@@ -627,6 +627,7 @@ verifyNoInteractions(clickEventRepository);   // ⚠️ 靈魂：被拒絕的請
 | 項目 | 說明 |
 |---|---|
 | 單元測試改用 `MockitoExtension` | strict stubs 自動抓「stub 錯參數」（已記入 PROJECT-NOTES） |
+| `findByShortCode` → `resolveForRedirect` ＋ `RedirectTarget` | 名字看不出「cache 命中時物件不完整、會擋過期」；先依用途改名，再用專用 record 讓誤用編譯不過（已記入 PROJECT-NOTES） |
 | 其他 `now()` 改用 `Clock` | `UrlService`（`createdAt`）、`RedirectController`（`clickedAt`）、`Url.isExpired()` 仍用系統時鐘 |
 | `generateShortUrl` 的 `orElse(null)` | 已認證卻找不到使用者時建立無擁有者的連結 —— 這些連結的統計將永遠沒人能看 |
 | 時段分布、`?tz=` | 延伸需求；`?tz=` 只收 region ID（offset 正負號陷阱） |
