@@ -30,4 +30,8 @@ public class Url {
     public boolean isAvailable() {
         return isActive && !isExpired();
     }
+
+    public boolean isOwnedBy(Long userId) {
+        return userId != null && userId.equals(this.userId);
+    }
 }

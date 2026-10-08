@@ -44,6 +44,26 @@
   「constructor 汙染」的問題根本不會發生，B-02 也變成換一個 bean 而已。
 - **唯一性競態處理模式：** 先 exists 檢查（friendly error）+ DB unique constraint 兜底
   （捕 `DataIntegrityViolationException` 轉 `DuplicateAliasException`）——這是本專案的標準做法
+- **點擊統計（P3-02，2026-10-07 定案，學習者拍板）：**
+  ① **以 UTC 切天**（選項 A；B 業務時區、C 請求帶 `?tz=` 的代價見筆記 §3）——SQL 明寫 `AT TIME ZONE 'UTC'`、
+  邊界以 `Instant` 傳入、`AnalyticsService` 用注入的 `Clock`（`ClockConfig` → `Clock.systemUTC()`）並以
+  `LocalDate.ofInstant(clock.instant(), UTC)` 取今天。升級成 C 只要加選填 `?tz=`（預設 UTC，不破壞相容）。
+  ② 總數 = 全部歷史（衍生查詢 `countByUrlId`）；每日 = 近 7 天含今天，**DB 聚合、Java 補零**。
+  ③ 兩條查詢包在 `@Transactional(readOnly = true, isolation = REPEATABLE_READ)`——防「總數 < 每日加總」的自相矛盾。
+  ④ stats 用 `UrlService.findByCodeIncludingExpired`（不走 cache、不擋過期）；cache 版本缺 `userId` 且會擋過期。
+  ⑤ **只有擁有者能看**：`Url.isOwnedBy`（`userId != null && userId.equals(this.userId)`，預設拒絕）；
+  請求者找不到與不是擁有者都丟 `UrlAccessDeniedException`（同一句訊息）→ 403；code 不存在 → 404。
+  選 403 而非 404 的前提：公開的 redirect 本來就洩漏 code 是否存在——做 B-06 ＋私人連結時要重新評估
+- **統計 API 契約（P3-03，2026-10-08 定案，學習者拍板）：** `GET /api/urls/{code}/stats` → 200
+  `{"allTimeClicks", "daily": {"timezone", "buckets": [{"date", "clicks"}]}}`。獨立 `AnalyticsController`（與 `UrlController` 共用前綴）；
+  `{code}` **不加** regex（加了會讓不符合的 code 經 `NoResourceFoundException` → catch-all 變 500）。
+  `timezone` 放 `daily` 裡（只影響每日資料；選項 B 巢狀，不攤平、不放每筆）；`buckets` 呼應「bucketed in UTC」，別把 7 寫進名字。
+  `clicks` 用 `long`。DTO 維持 Lombok class（學習者沒改 record）。
+  **時區兩個來源（選 B）：** `AnalyticsService.TIMEZONE = ZoneId.of("UTC")`（**不是 `ZoneOffset.UTC`——Jackson 輸出 `"Z"`**，2.19.4 實測）
+  ＋ SQL `AT TIME ZONE 'UTC'`，靠測試（`AnalyticsServiceTest` timezone 斷言、`ClickEventRepositoryIntegrationTest`）與兩處互指註解守住；
+  擋不住「刻意改一邊連測試一起改」。做 `?tz=` 時升級成 A（時區當 SQL 參數）。
+  best-effort 延遲／UTC 切天 → P3-06 Swagger 文件。`SecurityRoutingIntegrationTest` 三個角色：前綴 401（守未來端點）、
+  stats 401（4a，不證明端點存在）、stats 200（4b，唯一證明 JWT principal name ＝ service 要的 email）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`）
 
@@ -174,6 +194,36 @@
   每次 push `dev` 經 `synchronize` 被測到。若學習者日後常在沒開 PR 時 push，再提一次改回 A 或 push 加 `dev`
 - **規則：`dev → main` 一律用「Create a merge commit」（已由 ruleset 強制，只允許 Merge）。** squash 與 GitHub 的 rebase merge 都會產生新 SHA →
   `dev` 與 `main` 歷史分岔，下一次 PR 舊 commit 全部重列並衝突。學習者曾描述「PR + squash 合回 dev 或 main」的流程，已說明差別
+- **P3-02 課中查證的地雷（細節與出處見筆記 §3–§5、§9）：**
+  ① 沒寫時區的 SQL 日期運算依 **session 時區**，而它由 client 決定——PgJDBC 42.7.10 連線時送 JVM 預設時區
+  （`ConnectionFactoryImpl.java:410, 463-464`）；dev DB server 是 `Etc/UTC`，本機 WSL 是 Asia/Taipei，CI 是 UTC。
+  ② `timestamptz >= :date`（`LocalDate` 參數）→ date 被轉成 **session 時區的午夜**。邊界參數一律 `Instant`。
+  ③ `AT TIME ZONE '+08:00'` 被當 POSIX 格式、**正負號相反**（= UTC−8）；若做 `?tz=` 只收 region ID。
+  ④ native interface projection 的 alias 沒加引號 → PostgreSQL 轉小寫 → Spring Data `TupleBackedMap.get` 吞例外回 **null**。
+  `::date` 原始型別 `java.sql.Date`，getter 宣告 `LocalDate` 可自動轉。
+  ⑤ 衍生查詢方法多一個沒出現在方法名的參數 → **啟動失敗**（`At least 2 parameter(s) provided but only 1 ...`），整個 context 起不來。
+  ⑥ 整合測試要守時區規則，必須 `SET LOCAL TIME ZONE` 強制非 UTC——否則在 CI（UTC）永遠綠；`SET LOCAL` 交易外無效
+  （只發 WARNING）→ 測試 class 要 Spring 的 `@Transactional`。**不要把 `@Transactional` 加到 `IntegrationTestBase`**
+  （`ClickRecordingIntegrationTest` 的 `@Async` 寫入用另一條連線，看不到未 commit 的資料）。
+  ⑦ Spring 測試交易也認得 `jakarta.transaction.Transactional`（spring-test 6.2.16 `TransactionalTestExecutionListener:161` →
+  spring-tx `AnnotationTransactionAttributeSource:86-90`），所以 import 錯了**不會報錯**，只是跟專案慣例不一致。
+  ⑧ Mockito mock interface 時 `default` 方法也被 mock 掉（不執行實作）——把規則放進 port 的 `default` 方法會讓既有 stub 失效
+- ⚠️ **待辦（2026-10-06，P3-02 課中，學習者決定「先記下來」，未登記為 P-task / Backlog）：單元測試改用 `@ExtendWith(MockitoExtension.class)` ＋ `@Mock`。**
+  現況所有單元測試都在 `setUp` 手動 `mock(...)` → **沒有 strict stubs**。後果：stub 了 service 不會問的參數（例如查 `"my-blog"` 卻 stub
+  `findByShortCode("b")`），測試照樣綠——只因 `Optional` 預設回 `empty()`。這個錯誤學習者**犯過兩次**（P3-01 Step 1 驗收、P3-02 的
+  `findByCodeIncludingExpired` alias fallback 測試），`UrlServiceTest:205-222` 的長註解就是在解釋它——**靠人眼不夠**。
+  實測（scratch 副本，Mockito 隨 Boot 3.5.11）：`MockitoExtension` 預設 STRICT_STUBS，同一段 stub 立刻
+  `PotentialStubbingProblem: Strict stubbing argument mismatch`；stub 完全沒被呼叫則是 `UnnecessaryStubbingException`。
+  切換時舊測試若藏有無效 stub 會一起浮出來（這正是目的）。適合在 P3 收尾或 phase-review 時決定是否做
+- ⚠️ **待辦（2026-10-07，P3-02 收尾後，學習者決定「登記成 TODO」，未登記為 P-task / Backlog）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
+  現在的名字有三個問題：① 看不出 cache 命中時回傳的 `Url` **只有 `id`、`originalUrl`**（P3-02 主題 5 踩到的坑）、也看不出會擋過期；
+  ② 也會用 alias 查，「ShortCode」名不副實（`UrlServiceTest` 已有參數改名 `code` 的 TODO）；③ 與 `UrlRepository.findByShortCode`
+  同名但語意不同（後者只查 `short_code` 欄、不走 cache、回完整物件）。
+  **第一步（小）：依用途改名** `resolveForRedirect(String code)`，加 Javadoc 寫明三個行為；與 `findByCodeIncludingExpired` 成對。
+  不用 `...Cached`：cache 是機制、會變，呼叫者要知道的是後果（不完整、擋過期）。IntelliJ Rename 不會改測試方法名
+  （`UrlServiceTest` 的 `findByShortCode_should...`）與註解，要手動改。單獨一個 `refactor(url): ...` commit。
+  **第二步（大）：回傳專用 `record RedirectTarget(Long id, String originalUrl)`** 取代半空的 `Url` —— 名字是慣例、型別是強制，
+  誤用時編譯就不過（沒有 `getUserId()`）。要動到 `RedisCacheService.get` 的回傳型別與 `RedirectController`
 - **`IntegrationTestBase` 的 `@Testcontainers` 是 no-op**（2026-10-01 P2.5-07 課中發現，未登記為任務）：
   它只管理 `@Container` 欄位，而這裡沒有任何 `@Container`（容器由 static block 手動 `start()`）。
   真正起作用的是容器欄位＋`@ServiceConnection`。拿掉行為不變；留著會誤導讀者（學習者就以為它是必要元件）
@@ -190,6 +240,10 @@
   `*.bat`（CRLF）、`*.jar binary`。原本的 `/gradlew` 規則**從來沒套用到** `backend/gradlew`（`/` 錨定根目錄）。
   學習者的 IDE（`.idea` 未設 line separator = System-Dependent，最可能是 Windows 端）**仍會寫出 CRLF、也會吃掉檔案結尾換行**——
   現在 index 不受影響，但看到大量假 diff 時仍先用 `git diff --ignore-cr-at-eol` 判斷。改完 `.gitattributes` 用 `git check-attr` 驗證
+- **IntelliJ 兩個造成假 diff／錯誤 commit 的行為（P3-03 課中確認）：** ① 建立新檔的當下自動 `git add` → index 裡是**空殼**
+  （`AnalyticsController` 的 index 一度是空 class）→ `AM` 狀態下直接 commit 會 commit 空的 class；學習者的 `AM` 已是慣性問題，
+  驗收前務必看 `git diff`（工作區 vs index）。② IDE 會把 Javadoc 段落合併成一行（spotless／palantir 不格式化 Javadoc，
+  `spotlessCheck` 前後都通過）→ 兩次雜訊 hunk。建議關 Settings → Editor → Code Style → Java → JavaDoc →「Enable JavaDoc formatting」（未確認學習者已關）
 - `.git-blame-ignore-revs` 已啟用（本機 `blame.ignoreRevsFile` 已設），renormalize commit `5e2ee25` 在內
 - Docker Compose（`docker-compose.yaml`）服務：`postgres:16`（5432）、`redis:7-alpine`（6379）；
   `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`）。app 本身尚未進 compose（P4-02）
@@ -209,12 +263,15 @@
   驗證方式：`gh api repos/San-Zero/url-shortener/rules/branches/main`（建立 ≠ 生效，要查套用到分支的規則）。
   ⚠️ 導師曾推測「GitHub Free 的 private repo 不能設 required checks」——實測可以，該推測是錯的。
   後果：`main` 不能直接 push；CI 因外部因素壞掉時要先暫停 ruleset 才能合併
+- **JaCoCo（2026-10-07，commit `4c9e077`）：** `test` 結束後自動產生報告（`build/reports/jacoco/test/html/index.html`）；
+  80% 行覆蓋率門檻 `jacocoTestCoverageVerification` 掛在 **`check`**，`lombok.config` 讓 Lombok 產生的程式碼不計入。
+  ⚠️ **CI 只跑 `./gradlew test` → 門檻在 CI 不生效**，只有本機跑 `check`／`build` 才會擋。新增沒有測試的類別時提醒學習者跑 `check`
 - **ArchUnit：** `archunit-junit5:1.5.1`（聚合包；只加 `archunit` 核心會缺 `@AnalyzeClasses`/`@ArchTest`，
   只有 api 沒 engine 會 0 測試綠燈）。engine 以 JUnit Platform 1.14.4 編譯，Boot 3.5.11 BOM 釘在 1.12.2，實測可跑。
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-05；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-08；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -245,7 +302,7 @@
 - **Phase 2.5 全部完成**（P2.5-07 已勾）。`phase-review` 未跑——開課時提過，學習者直接回答暖身題進 P3-01
 - **P3-01 已完成**（授課 2026-10-01 – 10-05；commits `af3b5b7`、`82551f9`、`ad285c1`、`4dba8ff`、`0fbdfc0`、`bb467be`、
   `45554a8`、`e7eab10`；筆記 `P3-01-async-click-recording.md`；`./gradlew test` 48/48、`spotlessCheck` 通過；
-  `bootRun` 手動驗證由學習者確認成功。**checkbox 由學習者自行勾選。** 文件（筆記＋`CLAUDE.md`＋本檔）待學習者 commit）。
+  `bootRun` 手動驗證由學習者確認成功。**checkbox 由學習者自行勾選。** 文件已於 `69aed54` commit）。
   Step 5–6 與收尾驗收中的錯誤（quiz-me 素材）：Awaitility import 到 `org.testcontainers.shaded...`；
   `isNotInstanceOf` import 到 Tomcat 的 `RejectedExecutionHandler`（永遠綠）、比對 interface 而非 `AbortPolicy`；
   為測試另加一個 constructor → Spring `No default constructor found`、所有 integration test 紅；
@@ -274,6 +331,21 @@
   「`UrlService` 自己解析 cache 的 JSON」（封裝）；算術 10,000−160 寫成 9,640。
   三度「不了解問題」後以時間軸／選擇題／填表帶出（背景執行緒自行查 id、proxy 從 constructor injection 切入、cold cache）。
   亮點：自己推出 Tomcat 會回收重用 request 物件；選 A（controller 觸發）理由是關注點分離
+- **P3-02 已完成實作**（授課 2026-10-05 – 10-07；commits `9187639`、`b5c09d8`、`2dc6b1a`、`d724082`，四個各自可編譯；
+  筆記 `P3-02-click-stats-aggregation.md`；`./gradlew test` 62/62、`spotlessCheck` 通過。**checkbox 由學習者自行勾選；**
+  文件（筆記＋P3-01 筆記 §7 補表＋`CLAUDE.md`＋本檔）待學習者 commit）。`getUrlStats` 尚無呼叫端（controller = P3-03）。
+  學習者四度要求導師「在測試加上註解」（`AnalyticsServiceTest`、`ClickEventRepositoryIntegrationTest`、`UrlTest`）與 service 交易註解。
+  **重複犯的錯（建議進 weak-spots）：** Mockito matcher 混用、stub 錯參數（`"b"`）、`Optional.ofNullable` 用在非 null 值——三項都是 P3-01 錯過的；
+  IDE import 選錯第三次（`jakarta.transaction.Transactional`）；多次 `AM`（index 舊版本）。
+  收尾驗收時「時區三陷阱」那段跳過、REPEATABLE READ 只答機制 → 時區是本課最弱的一塊。其餘錯誤清單見筆記 §10。
+  亮點：自寫 `TimezoneTest` 實測、主動要求先測 projection 型別、紅燈實驗全做並抓到導師預測錯誤（搬 ③ 時 #4 不紅）
+- **P3-03 已完成**（授課 2026-10-08，單日完成；commits `a79ec25`（refactor：DTO 重塑＋時區常數）、`4bcc923`（feat：controller＋測試）；
+  筆記 `P3-03-stats-endpoint-and-response-contract.md`；`./gradlew check` 通過：67/67、JaCoCo 行 84.0%。**checkbox 由學習者自行勾選。**
+  文件（筆記＋本檔＋`CLAUDE.md`＋`analysis.md`）待學習者 commit）。學習者兩度要求導師加註解（時區互指註解、新測試）。
+  **重複犯的錯（建議進 weak-spots）：** 時區機制（暖身答「差一天」，實為 8 小時；漏 session 時區由 client 決定——P3-02 最弱處再錯）；
+  `AM`／IDE 自動 stage 空殼（第 N 次）。新錯：302 當成「找到資料」、mock 需要被 mock 者的依賴、`timezone` 放每筆、
+  例外說成「本身是 403」、驗收只講 what 不講 why。多個蘇格拉底問題被跳過（「放一起的理由」、4a 證明什麼、改寫舊 Javadoc）→
+  導師直接給答案。亮點：主動質疑 `.daily.days` 命名、正確推出 stats 不需 regex、主動補 timezone 斷言、commit 拆分乾淨
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

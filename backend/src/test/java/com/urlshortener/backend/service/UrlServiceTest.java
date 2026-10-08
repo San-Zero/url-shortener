@@ -19,6 +19,7 @@ import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.port.UserRepository;
 import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
+import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -238,5 +239,49 @@ public class UrlServiceTest {
         verify(mockRedisCacheService).set(eq("my-blog"), captor.capture()); // ⚠️ 靈魂：eq("my-blog")
         assertThat(captor.getValue().getId()).isEqualTo(stored.getId());
         assertThat(captor.getValue().getOriginalUrl()).isEqualTo(stored.getOriginalUrl());
+    }
+
+    @Test
+    void findByCodeIncludingExpired_shouldReturnUrl_whenUrlIsExpired() {
+        // ── Arrange ──────────────────────────────
+        Url expired = Url.builder()
+                .id(1L)
+                .userId(10L)
+                .shortCode("b")
+                .customAlias("abc")
+                .originalUrl("https://example.com")
+                .expiresAt(ZonedDateTime.now().minusDays(1)) // 過期
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(expired));
+
+        // ── Act ──────────────────────────────────
+        Optional<Url> result = service.findByCodeIncludingExpired("b");
+
+        // ── Assert ───────────────────────────────
+        assertThat(result).containsSame(expired);
+        verifyNoInteractions(mockRedisCacheService); // cache 不應該被碰到
+    }
+
+    @Test
+    void findByCodeIncludingExpired_shouldFallBackToAlias_whenShortCodeNotFound() {
+        // ── Arrange ──────────────────────────────
+        Url stored = Url.builder()
+                .id(1L)
+                .userId(10L)
+                .shortCode("b")
+                .customAlias("my-blog")
+                .originalUrl("https://example.com")
+                .build();
+
+        when(mockRepo.findByShortCode("my-blog")).thenReturn(Optional.empty());
+        when(mockRepo.findByCustomAlias("my-blog")).thenReturn(Optional.of(stored));
+
+        // ── Act ──────────────────────────────────
+        Optional<Url> result = service.findByCodeIncludingExpired("my-blog");
+
+        // ── Assert ───────────────────────────────
+        assertThat(result).containsSame(stored);
+        verifyNoInteractions(mockRedisCacheService); // cache 不應該被碰到
     }
 }

@@ -3,3 +3,6 @@
 
 # line-ending normalization (.gitattributes + renormalize)
 5e2ee2585113dfab7c5d79381bbbd84df7f57602
+
+# final-newline normalization
+2fc6f2b09553f964485a2fa45d40d4f9e0f7fede
