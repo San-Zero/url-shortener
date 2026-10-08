@@ -3,6 +3,7 @@ package com.urlshortener.backend.integration;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
@@ -68,7 +69,6 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
      * API 面必須受保護。
      * 注意：UrlController 目前沒有任何 GET handler，這裡期望 401 而非 404 ——
      * 因為 SecurityFilterChain 跑在 DispatcherServlet 之前，請求還沒到路由就被攔下。
-     * 換句話說，這個測試保護的是一條「還不存在的端點」（P3-03 的 stats）。
      */
     @Test
     void getApiUrls_shouldReturn401_whenNoJwt() throws Exception {
@@ -120,7 +120,51 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
                 .andExpect(header().string("Location", "https://example.com"));
     }
 
-    /** 建立短網址並回傳 response body（帶 JWT，共用） */
+    /**
+     * 擁有者走完整條路：真的 JWT → 真的 SecurityFilterChain → controller → service → 真的 DB。
+     *
+     * <p>這是唯一能證明「JWT filter 放進 SecurityContext 的 principal name，就是 AnalyticsService 拿去查 user 的 email」的測試：
+     * AnalyticsControllerTest 的 principal 是手動捏的，AnalyticsServiceTest 把 repository 全 mock 了。
+     * 若哪天 JWT 的 subject 改成 user id → 單元測試、slice test 全綠，只有這裡會變成 403。
+     * 看起來和 slice test 重複，但它守的是「零件之間的接縫」—— 別刪。
+     *
+     * <p>buckets 長度 7：連結剛建立、沒有任何點擊 → DB 回空結果，7 天全是 service 補上的 0。
+     */
+    @Test
+    void getUrlStats_shouldReturn200WithStats() throws Exception {
+        // ⚠️ createUrl 會消耗限流額度：同一個 Spring context 共用一個 RateLimitFilter，
+        //    MockMvc 的 IP 固定是 127.0.0.1、容量 10 → 新增測試別大量建立連結，否則會隨機出現 429
+        String body = createUrl("{\"originalUrl\": \"https://example.com\"}");
+        String shortCode = JsonPath.read(body, "$.shortCode");
+
+        mockMvc.perform(get("/api/urls/" + shortCode + "/stats").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.allTimeClicks").value(0))
+                .andExpect(jsonPath("$.daily.timezone").value("UTC"))
+                .andExpect(jsonPath("$.daily.buckets.length()").value(7));
+    }
+
+    /**
+     * stats 端點沒帶 JWT → 401。
+     *
+     * <p>⚠️ 這個測試證明的是「security 規則涵蓋這條路徑」，不是「這條端點存在」：
+     * SecurityFilterChain 跑在 DispatcherServlet 之前，沒帶身份的請求在路由之前就被擋下。
+     * 把 controller 的路徑打錯成 /{code}/stat，這裡照樣綠 —— 端點存在與否由上面的 200 測試證明。
+     *
+     * <p>和 getApiUrls_shouldReturn401_whenNoJwt 的分工：那個守整個 /api/urls/** 前綴（任意路徑），
+     * 這個釘住 stats 這條具體路徑。有人為了「前端方便」替 stats 加一條 permitAll → 請求進到 controller，
+     * principal 是 null → NPE 被 catch-all 轉成 500 → 這裡紅。
+     */
+    @Test
+    void getUrlStats_shouldReturn401_whenNoJwt() throws Exception {
+        mockMvc.perform(get("/api/urls/b/stats"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"));
+    }
+
+    /**
+     * 建立短網址並回傳 response body（帶 JWT，共用）
+     */
     private String createUrl(String json) throws Exception {
         return mockMvc.perform(post("/api/urls")
                         .header("Authorization", "Bearer " + token)
