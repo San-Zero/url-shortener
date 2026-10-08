@@ -54,6 +54,16 @@
   ⑤ **只有擁有者能看**：`Url.isOwnedBy`（`userId != null && userId.equals(this.userId)`，預設拒絕）；
   請求者找不到與不是擁有者都丟 `UrlAccessDeniedException`（同一句訊息）→ 403；code 不存在 → 404。
   選 403 而非 404 的前提：公開的 redirect 本來就洩漏 code 是否存在——做 B-06 ＋私人連結時要重新評估
+- **統計 API 契約（P3-03，2026-10-08 定案，學習者拍板）：** `GET /api/urls/{code}/stats` → 200
+  `{"allTimeClicks", "daily": {"timezone", "buckets": [{"date", "clicks"}]}}`。獨立 `AnalyticsController`（與 `UrlController` 共用前綴）；
+  `{code}` **不加** regex（加了會讓不符合的 code 經 `NoResourceFoundException` → catch-all 變 500）。
+  `timezone` 放 `daily` 裡（只影響每日資料；選項 B 巢狀，不攤平、不放每筆）；`buckets` 呼應「bucketed in UTC」，別把 7 寫進名字。
+  `clicks` 用 `long`。DTO 維持 Lombok class（學習者沒改 record）。
+  **時區兩個來源（選 B）：** `AnalyticsService.TIMEZONE = ZoneId.of("UTC")`（**不是 `ZoneOffset.UTC`——Jackson 輸出 `"Z"`**，2.19.4 實測）
+  ＋ SQL `AT TIME ZONE 'UTC'`，靠測試（`AnalyticsServiceTest` timezone 斷言、`ClickEventRepositoryIntegrationTest`）與兩處互指註解守住；
+  擋不住「刻意改一邊連測試一起改」。做 `?tz=` 時升級成 A（時區當 SQL 參數）。
+  best-effort 延遲／UTC 切天 → P3-06 Swagger 文件。`SecurityRoutingIntegrationTest` 三個角色：前綴 401（守未來端點）、
+  stats 401（4a，不證明端點存在）、stats 200（4b，唯一證明 JWT principal name ＝ service 要的 email）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`）
 
@@ -230,6 +240,10 @@
   `*.bat`（CRLF）、`*.jar binary`。原本的 `/gradlew` 規則**從來沒套用到** `backend/gradlew`（`/` 錨定根目錄）。
   學習者的 IDE（`.idea` 未設 line separator = System-Dependent，最可能是 Windows 端）**仍會寫出 CRLF、也會吃掉檔案結尾換行**——
   現在 index 不受影響，但看到大量假 diff 時仍先用 `git diff --ignore-cr-at-eol` 判斷。改完 `.gitattributes` 用 `git check-attr` 驗證
+- **IntelliJ 兩個造成假 diff／錯誤 commit 的行為（P3-03 課中確認）：** ① 建立新檔的當下自動 `git add` → index 裡是**空殼**
+  （`AnalyticsController` 的 index 一度是空 class）→ `AM` 狀態下直接 commit 會 commit 空的 class；學習者的 `AM` 已是慣性問題，
+  驗收前務必看 `git diff`（工作區 vs index）。② IDE 會把 Javadoc 段落合併成一行（spotless／palantir 不格式化 Javadoc，
+  `spotlessCheck` 前後都通過）→ 兩次雜訊 hunk。建議關 Settings → Editor → Code Style → Java → JavaDoc →「Enable JavaDoc formatting」（未確認學習者已關）
 - `.git-blame-ignore-revs` 已啟用（本機 `blame.ignoreRevsFile` 已設），renormalize commit `5e2ee25` 在內
 - Docker Compose（`docker-compose.yaml`）服務：`postgres:16`（5432）、`redis:7-alpine`（6379）；
   `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`）。app 本身尚未進 compose（P4-02）
@@ -249,12 +263,15 @@
   驗證方式：`gh api repos/San-Zero/url-shortener/rules/branches/main`（建立 ≠ 生效，要查套用到分支的規則）。
   ⚠️ 導師曾推測「GitHub Free 的 private repo 不能設 required checks」——實測可以，該推測是錯的。
   後果：`main` 不能直接 push；CI 因外部因素壞掉時要先暫停 ruleset 才能合併
+- **JaCoCo（2026-10-07，commit `4c9e077`）：** `test` 結束後自動產生報告（`build/reports/jacoco/test/html/index.html`）；
+  80% 行覆蓋率門檻 `jacocoTestCoverageVerification` 掛在 **`check`**，`lombok.config` 讓 Lombok 產生的程式碼不計入。
+  ⚠️ **CI 只跑 `./gradlew test` → 門檻在 CI 不生效**，只有本機跑 `check`／`build` 才會擋。新增沒有測試的類別時提醒學習者跑 `check`
 - **ArchUnit：** `archunit-junit5:1.5.1`（聚合包；只加 `archunit` 核心會缺 `@AnalyzeClasses`/`@ArchTest`，
   只有 api 沒 engine 會 0 測試綠燈）。engine 以 JUnit Platform 1.14.4 編譯，Boot 3.5.11 BOM 釘在 1.12.2，實測可跑。
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-07；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-08；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -322,6 +339,13 @@
   IDE import 選錯第三次（`jakarta.transaction.Transactional`）；多次 `AM`（index 舊版本）。
   收尾驗收時「時區三陷阱」那段跳過、REPEATABLE READ 只答機制 → 時區是本課最弱的一塊。其餘錯誤清單見筆記 §10。
   亮點：自寫 `TimezoneTest` 實測、主動要求先測 projection 型別、紅燈實驗全做並抓到導師預測錯誤（搬 ③ 時 #4 不紅）
+- **P3-03 已完成**（授課 2026-10-08，單日完成；commits `a79ec25`（refactor：DTO 重塑＋時區常數）、`4bcc923`（feat：controller＋測試）；
+  筆記 `P3-03-stats-endpoint-and-response-contract.md`；`./gradlew check` 通過：67/67、JaCoCo 行 84.0%。**checkbox 由學習者自行勾選。**
+  文件（筆記＋本檔＋`CLAUDE.md`＋`analysis.md`）待學習者 commit）。學習者兩度要求導師加註解（時區互指註解、新測試）。
+  **重複犯的錯（建議進 weak-spots）：** 時區機制（暖身答「差一天」，實為 8 小時；漏 session 時區由 client 決定——P3-02 最弱處再錯）；
+  `AM`／IDE 自動 stage 空殼（第 N 次）。新錯：302 當成「找到資料」、mock 需要被 mock 者的依賴、`timezone` 放每筆、
+  例外說成「本身是 403」、驗收只講 what 不講 why。多個蘇格拉底問題被跳過（「放一起的理由」、4a 證明什麼、改寫舊 Javadoc）→
+  導師直接給答案。亮點：主動質疑 `.daily.days` 命名、正確推出 stats 不需 regex、主動補 timezone 斷言、commit 拆分乾淨
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
