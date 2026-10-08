@@ -7,7 +7,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.urlshortener.backend.application.dto.UrlStatsResponse;
-import com.urlshortener.backend.application.dto.UrlStatsResponse.DailyClicks;
+import com.urlshortener.backend.application.dto.UrlStatsResponse.Bucket;
 import com.urlshortener.backend.application.service.AnalyticsService;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
@@ -109,11 +109,13 @@ public class AnalyticsServiceTest {
         UrlStatsResponse result = analyticsService.getUrlStats(CODE, OWNER_EMAIL);
 
         // ── Assert ───────────────────────────────
-        assertThat(result.getTotalClicks()).isEqualTo(42L);
-        // extracting + tuple：DailyClicks 只有 @Getter、沒有 equals → 不能直接 containsExactly(new DailyClicks(...))。
+        assertThat(result.getAllTimeClicks()).isEqualTo(42L);
+        // 釘住對外標籤是 "UTC"：若常數換成 ZoneOffset.UTC，getId() 是 "Z"，編譯照過、只有這行會紅
+        assertThat(result.getDaily().getTimezone()).isEqualTo("UTC");
+        // extracting + tuple：Bucket 只有 @Getter、沒有 equals → 不能直接 containsExactly(new Bucket(...))。
         // containsExactly 一次鎖住三件事：筆數（7）、順序（依日期）、每天的數字（含補上的 0）
-        assertThat(result.getDailyClicks())
-                .extracting(DailyClicks::getDate, DailyClicks::getClicks)
+        assertThat(result.getDaily().getBuckets())
+                .extracting(Bucket::getDate, Bucket::getClicks)
                 .containsExactly(
                         Tuple.tuple(LocalDate.parse("2026-09-28"), 3L),
                         Tuple.tuple(LocalDate.parse("2026-09-29"), 0L),
@@ -229,7 +231,7 @@ public class AnalyticsServiceTest {
         UrlStatsResponse result = analyticsService.getUrlStats(CODE, OWNER_EMAIL);
 
         // ── Assert ───────────────────────────────
-        assertThat(result.getTotalClicks()).isEqualTo(42L);
+        assertThat(result.getAllTimeClicks()).isEqualTo(42L);
     }
 
     // 只建物件、不 stub：stub 留在各測試的 Arrange 裡，讀測試的人才看得到每個情境的完整前提

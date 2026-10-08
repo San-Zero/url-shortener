@@ -9,14 +9,22 @@ import lombok.Getter;
 @AllArgsConstructor
 public class UrlStatsResponse {
 
-    private long totalClicks;
-    private List<DailyClicks> dailyClicks;
+    private long allTimeClicks;
+    private Daily daily;
 
     @Getter
     @AllArgsConstructor
-    public static class DailyClicks {
+    public static class Daily {
+
+        private String timezone;
+        private List<Bucket> buckets;
+    }
+
+    @Getter
+    @AllArgsConstructor
+    public static class Bucket {
 
         private LocalDate date;
-        private Long clicks;
+        private long clicks;
     }
 }

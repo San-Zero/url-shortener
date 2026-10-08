@@ -1,7 +1,8 @@
 package com.urlshortener.backend.application.service;
 
 import com.urlshortener.backend.application.dto.UrlStatsResponse;
-import com.urlshortener.backend.application.dto.UrlStatsResponse.DailyClicks;
+import com.urlshortener.backend.application.dto.UrlStatsResponse.Bucket;
+import com.urlshortener.backend.application.dto.UrlStatsResponse.Daily;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import com.urlshortener.backend.domain.model.Url;
@@ -11,7 +12,7 @@ import com.urlshortener.backend.domain.port.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class AnalyticsService {
 
     private static final int WINDOW_DAYS = 7;
+
+    // 切天的時區：算「今天／視窗起點」和填回應的 timezone 標籤都用它（Java 端的單一來源）。
+    // ⚠️ 必須與 SpringDataClickEventRepository 的 SQL「AT TIME ZONE 'UTC'」一致 —— 那是第二個來源。
+    //    兩邊各有測試釘住（AnalyticsServiceTest、ClickEventRepositoryIntegrationTest），只改一邊會紅；
+    //    但連那邊的測試一起改就擋不住。做 ?tz= 時改成把時區當 SQL 參數傳入，兩個來源合而為一。
+    // 用 ZoneId.of("UTC") 不用 ZoneOffset.UTC：後者的 getId() 是 "Z"，回應會變成 "timezone": "Z"。
+    private static final ZoneId TIMEZONE = ZoneId.of("UTC");
 
     private final ClickEventRepository clickEventRepository;
     private final Clock clock;
@@ -63,22 +71,22 @@ public class AnalyticsService {
         }
 
         // 今天（UTC）：只取 clock 的時間點，時區由 service 明寫
-        LocalDate today = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC);
+        LocalDate today = LocalDate.ofInstant(clock.instant(), TIMEZONE);
 
         // 範圍起點：含今天共 7 天
         LocalDate firstDay = today.minusDays(WINDOW_DAYS - 1);
 
         // 轉成時間點交給 port（主題 3、Instant 那個 bug）
-        Instant from = firstDay.atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant from = firstDay.atStartOfDay(TIMEZONE).toInstant();
 
         long total = clickEventRepository.countByUrlId(url.getId());
         Map<LocalDate, Long> counts = clickEventRepository.countByUrlIdGroupByDate(url.getId(), from);
 
         // 補零：datesUntil 的終點不包含，所以要 +1
-        List<DailyClicks> daily = firstDay.datesUntil(today.plusDays(1))
-                .map(date -> new DailyClicks(date, counts.getOrDefault(date, 0L)))
+        List<Bucket> buckets = firstDay.datesUntil(today.plusDays(1))
+                .map(date -> new Bucket(date, counts.getOrDefault(date, 0L)))
                 .toList();
 
-        return new UrlStatsResponse(total, daily);
+        return new UrlStatsResponse(total, new Daily(TIMEZONE.getId(), buckets));
     }
 }
