@@ -4,9 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.SQLException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
@@ -82,5 +86,22 @@ public class AsyncExecutorConfigIntegrationTest extends IntegrationTestBase {
         //    測試裡沒有類別可以比對。想要精確斷言，就把它改成具名類別（例如 CountingDiscardPolicy）
         assertThat(appTaskExecutor.getThreadPoolExecutor().getRejectedExecutionHandler())
                 .isNotInstanceOf(ThreadPoolExecutor.AbortPolicy.class);
+    }
+
+    /**
+     * 驗 Boot 真的把 mdcTaskDecorator 套到 @Async 用的 executor 上（AsyncConfigTest 只驗 decorator 本身的邏輯）。
+     * Boot 只在 TaskDecorator bean 唯一時才套用；哪天多了第二個 TaskDecorator bean，MDC 傳遞會靜默失效，只有這條會紅。
+     */
+    @Test
+    void appTaskExecutor_shouldPropagateCallerMdcToWorkerThread()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        MDC.put("requestId", "abc"); // 模擬 RequestIdFilter 在 request 執行緒上放的值
+        try {
+            // submit 也會經過 ThreadPoolTaskExecutor 覆寫的 execute → decorate
+            String seen = appTaskExecutor.submit(() -> MDC.get("requestId")).get(5, TimeUnit.SECONDS);
+            assertThat(seen).isEqualTo("abc");
+        } finally {
+            MDC.clear(); // MDC綁在JUnit的測試執行緒上，後續測試會重用這條執行緒
+        }
     }
 }
