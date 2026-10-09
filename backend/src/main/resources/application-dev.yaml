@@ -2,6 +2,8 @@ logging:
   structured:
     format:
       console: ""
+  pattern:
+    correlation: "[%X{requestId:-}] [%X{userId:-}] "  # 結尾的空格是刻意的：跟後面的 logger 名稱隔開
   level:
     org.hibernate.SQL: DEBUG
     # 會印出查詢參數的實際值（含 email 等 PII）——只能放在 dev profile
