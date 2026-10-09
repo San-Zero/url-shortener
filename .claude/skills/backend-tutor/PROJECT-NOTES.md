@@ -398,7 +398,8 @@
   **由導師應學習者要求代為 commit**，在臨時 worktree 逐一確認可編譯；筆記 `P3-04-structured-logging-and-mdc.md`；
   `./gradlew check` 通過：81/81、JaCoCo 行 85.7%。**checkbox 由學習者自行勾選。** 文件（筆記＋本檔＋`analysis.md`）由導師 commit）。
   學習者有 ELK／Loki 與碩論（Netty、MDC 加 `requestId`）經驗，本主題以 Advanced 深度授課。
-  手動驗證（dev `bootRun`、`curl -i`）與 Step 4／5 的紅燈實驗**未回報**。
+  手動驗證（dev `bootRun`、`curl -i`、`task-N` 帶同一個 id）學習者已完成（2026-10-09 回報）；Step 4／5 的紅燈實驗**未回報**。
+  PR #4（`dev → main`）由導師應學習者要求 push 並建立。
   **重複犯的錯（建議進 weak-spots）：** **shaded import 第二次**（`org.testcontainers.shaded...jackson`；P3-01 是 Awaitility）——測試照綠，更難發現；
   `AM`／IDE 自動 stage 空殼（7 個檔案）；**P3-01 查過的「rejection handler 在呼叫端執行緒」答錯**（以為 WARN 沒有 MDC）；
   整合測試沒繼承 `IntegrationTestBase`（`${DB_USER}`）。

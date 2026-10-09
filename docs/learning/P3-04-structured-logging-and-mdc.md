@@ -778,7 +778,8 @@ assertThat(warn.path("cacheKey").asText()).isEqualTo(cacheKey);
 - 六個 commit 由導師應學習者要求代為 commit，在臨時 worktree 逐一 `compileTestJava` 確認各自可編譯。
   `application-dev.yaml` 拆在兩個 commit：correlation pattern 等 `userId` 存在後才加入。
 - 註解：學習者要求導師替新增的測試加 class 與方法 Javadoc（只加註解、修正一個 import，以 `check` 驗證）。
-- 手動驗證（`bootRun` 帶 `dev`、`curl -i` 看 `X-Request-ID`、`task-N` 執行緒帶同一個 id）：**學習者未回報是否執行**。
+- 手動驗證（`bootRun` 帶 `dev`、`curl -i` 看 `X-Request-ID`、`task-N` 執行緒帶同一個 id）：學習者已完成（2026-10-09 回報）。
+- PR #4（`dev → main`，7 個 commit）由導師應學習者要求建立；手動驗證完成後同步更新 PR 描述的 Testing 段。
 
 **課中答錯並已修正的點（quiz-me 素材）**
 
@@ -854,11 +855,9 @@ assertThat(warn.path("cacheKey").asText()).isEqualTo(cacheKey);
 
 ### 1. 收尾
 
-1. 文件 commit：本筆記、`PROJECT-NOTES.md`、`docs/url-shortener-analysis.md`（P3-04 已勾），例如
-   `docs(learning): add P3-04 note, record structured logging decisions`。
-2. 手動驗證還沒回報：dev profile 起服務 → `curl -i` 一個短網址，看 `X-Request-ID`；log 裡 `http-nio` 與 `task-N` 兩條執行緒帶同一個 id。
+1. ✅ 文件 commit（`5badab7`）、手動驗證、push `dev`、建立 PR #4 都已完成。
+2. 等 CI 的 `test` 通過後合併 PR #4，照慣例用 **merge commit**。
 3. 想做的話，補做 §9 表中未回報的三個紅燈實驗（快照搬內層、拿掉 `@Bean`、`console: ""`）。
-4. push `dev`；`dev → main` 的 PR 照慣例用 **merge commit**。
 
 ### 2. 實作（下一個 P-task）
 
