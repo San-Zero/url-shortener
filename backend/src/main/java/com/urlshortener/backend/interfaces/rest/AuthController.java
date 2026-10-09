@@ -36,7 +36,7 @@ public class AuthController {
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         User user = userService.login(request);
 
-        String token = jwtTokenProvider.generateToken(user.getEmail());
+        String token = jwtTokenProvider.generateToken(user.getEmail(), user.getId());
 
         // TODO: refresh token先保留，這是進階主題
         return ResponseEntity.status(HttpStatus.OK).body(new LoginResponse(token, ""));

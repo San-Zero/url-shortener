@@ -16,6 +16,8 @@
 - **P3-01 起的互動偏好：** 學習者常在自己寫完測試後，**明確要求**導師「在測試加上註解」，留給日後的自己看——
   這是明確授權，只加註解、不改程式碼，並用 formatter 預覽（`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）
   確認註解不造成格式問題。卡住時偏好「直接給答案再解釋」勝過連續追問；實作要點習慣以「說明 Step N 的實作要點」逐步索取
+  （P3-04 起的說法是「說說 Step N 的實作細節」）。P3-04 收尾時明確要求導師：替新測試加 class／方法 Javadoc、**分段 commit**
+  ——每次都是單次授權，不延伸到下一堂課
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -64,6 +66,51 @@
   擋不住「刻意改一邊連測試一起改」。做 `?tz=` 時升級成 A（時區當 SQL 參數）。
   best-effort 延遲／UTC 切天 → P3-06 Swagger 文件。`SecurityRoutingIntegrationTest` 三個角色：前綴 401（守未來端點）、
   stats 401（4a，不證明端點存在）、stats 200（4b，唯一證明 JWT principal name ＝ service 要的 email）
+- **結構化日誌（P3-04，2026-10-08 課中定案，學習者拍板；2026-10-09 實作完成，筆記 `P3-04-structured-logging-and-mdc.md`）：**
+  ① 用 **Boot 3.4+ 內建** `logging.structured.format.console: logstash`（零依賴；3.5.11 `LoggingSystemProperty:93,99` 查證），
+  不用 `logstash-logback-encoder`（roadmap 寫「Logback」是 3.4 之前的寫法）。logstash formatter 會把 MDC 與 SLF4J 2
+  `addKeyValue` 攤平成頂層欄位（`LogstashStructuredLogFormatter:51,70-71`）。
+  ② **預設 JSON、`dev` profile 退回純文字**（選項 C：忘了啟用 profile 時壞在本機、立即可見；反之壞在正式環境、事故時才發現）。
+  關閉要寫 `console: ""`——判斷是 `StringUtils.hasLength`（`DefaultLogbackConfiguration:167-168`）。
+  `org.hibernate.SQL` / `org.hibernate.orm.jdbc.bind` 一併搬進 `application-dev.yaml`（PII TODO 的觸發條件「拆 profile」已成立）。
+  ③ `requestId` 放**最外層 servlet filter**（security chain `-100` 之前）——401/429 在 security chain 內就回應，interceptor/controller 拿不到；
+  `userId` 最早只能在 `JwtAuthenticationFilter` 之後 put。兩個 key 誕生時間不同，別混成一個位置（學習者首答「驗證與限流之後」）。
+  ④ **`requestId` 一律自己產生（選項 A），不吃 client 的 `X-Request-Id`**；回應 header 帶回 `X-Request-Id`。
+  **升級觸發（選項 C）：P4 加 Nginx 時改成只信任可信 proxy 傳來的值（Nginx `$request_id`）**——與 `forward-headers-strategy` 同一時機、同一原則
+  ⑤ MDC 底層是 Logback 1.5.32 `LogbackMDCAdapter:47` 的普通 `ThreadLocal`（非 Inheritable）；清理必須在 `finally`
+  ⑥ **MDC 生命週期由最外層 `RequestIdFilter` 的 `finally { MDC.clear(); }` 統一負責**（選項 B：結構兜底、不靠每個 put 的人記得 remove）；
+  內層只 put。`clear()` 依賴「我在最外層」→ 註解寫在 `clear()` 那行；`JwtAuthenticationFilter` 的 put 旁也註明「不需要 remove」
+  （兩段都是擋「好心修正」的註解）。較小範圍（service 內）的 put 仍用 `MDC.putCloseable`
+  ⑦ **`userId` = JWT 新增的 `userId` claim**（常數 `USER_ID_CLAIM`；`generateToken(String email, long userId)`；
+  b2：登入時 `UserService.login` 已有 `User`；不在 filter 查 DB、不記 email 這種 PII）。
+  舊 token 無此 claim → jjwt 0.12.6 `DefaultClaims.get(name, Long.class)` 回 `null`（`:113-115`；Integer→Long 自動轉 `:131-134`，
+  強制轉型 `(Long)` 會 `ClassCastException`）→ **不放 `userId`、認證照常**（可觀測性 fail open；對比 `isOwnedBy` fail closed）。
+  put 在 `setAuthentication` 之後。學習者首答「離峰升級＋強制全部重新登入」——已糾正
+  ⑧ `@Async` 傳遞 MDC：`TaskDecorator` bean（Boot 3.5.11 `TaskExecutorConfigurations:96,137` 自動套用唯一的 bean；
+  `decorate()` 在**呼叫端執行緒**執行，spring-context 6.2.16 `ThreadPoolTaskExecutor:288-295`）。rejection handler 的 WARN 本來就在 request 執行緒 → 已帶 `requestId`
+  ⑨ **測試地雷：** Tomcat 10.1.52 `Response.setHeader` 在 committed 後**靜默忽略**（`Response.java:1214-1216`）；
+  spring-test 6.2.16 `MockHttpServletResponse.setHeader`（`:688-695`）**不檢查 committed** → 「header 設在 finally」的 bug MockMvc 永遠綠，
+  只有 `RANDOM_PORT` 真 Tomcat 測得到（專案在 P3-04 前沒有任何 `RANDOM_PORT` 測試）。
+  ⚠️ **更正導師預測（2026-10-09，scratch 副本實測）：沒有 body 的回應在 chain 內不會 commit。** spring-web 6.2.16
+  `ServletServerHttpResponse.flush()`（`:102-107`）只 `writeHeaders()`，**寫過 body 才 `flushBuffer()`**——
+  `HttpEntityMethodProcessor:265` 的 "headers are flushed" 指寫進 servlet response 物件、不是送上網路。
+  所以 302（`ResponseEntity<Void>`）與 401（entry point 只 setStatus）把 `setHeader` 放 finally **照樣送得出去**，
+  只有**帶 body** 的回應（例：`GET /doesNotExist123` → `GlobalExceptionHandler` 的 404 JSON）會讓 header 消失（實測 `header=null`）。
+  → `RequestIdHeaderIntegrationTest` 必須有一個帶 body 的案例才守得住「setHeader 在 chain 之前」
+  ⑩ **`dev` 純文字格式預設看不到 MDC**：Boot 預設 console pattern 只留了 `${LOG_CORRELATION_PATTERN:-}` 插槽
+  （`DefaultLogbackConfiguration:65`）→ `application-dev.yaml` 設 `logging.pattern.correlation: "[%X{requestId:-}] [%X{userId:-}] "`
+  （`LoggingSystemProperty:114`）。預設 pattern 結尾是 `%m%n`，**不印 SLF4J key-value**
+  ⑪ **欄位化的 log：** `RedisCacheService` 的 unreadable WARN 用 `log.atWarn()...addKeyValue("cacheKey", key)`，**key 同時留在 message**
+  （因為 ⑩：dev 看不到 key-value）。欄位名（`requestId`、`userId`、`cacheKey`，camelCase）是對 log 平台的契約，
+  由 `StructuredLoggingIntegrationTest`（`OutputCaptureExtension`＋`readTree`）釘住；它的 annotation 與 `RequestIdHeaderIntegrationTest`
+  相同以重用 Spring context。`cacheKey`／`requestId` 是高基數值，在 Loki 不能當 label
+  ⑫ **`@Async` 的兩層測試：** `AsyncConfigTest`（U，邏輯：submit 時快照、同一條執行緒的下一個任務看到空 MDC）＋
+  `AsyncExecutorConfigIntegrationTest.appTaskExecutor_shouldPropagateCallerMdcToWorkerThread`（接線：多一個 `TaskDecorator` bean 就靜默失效）
+- 🔴 **Mockito 地雷（P3-04 查證，mockito-core 5.17.0）：未 stub 的方法若回傳「包裝型別」（`Long`/`Integer`/`Boolean`），回 `0L`/`0`/`false`，不是 `null`**
+  （`ReturnsEmptyValues:107-108` → `Primitives:81`）。要測 null 分支時**必須明確 stub `thenReturn(null)`**，
+  否則 mock 回 `0L`、null 分支根本沒被執行、測試照綠。與 `Optional` 回 `empty()`、物件回 `null` 是三種不同預設。
+  P3-04 的 `JwtAuthenticationFilterTest` 改用**真的 `JwtTokenProvider`**＋真的舊格式 token（學習者自己的選擇，比導師建議的 mock 好）避開了它；
+  便宜、確定、無 I/O 的協作者不需要 mock
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`）
 
@@ -94,6 +141,7 @@
   ④ **決策：現在不要開 `server.forward-headers-strategy`。** 沒有 proxy 卻信任 `X-Forwarded-For`
   = 任何人可偽造 IP 繞過限流，並讓 in-memory map 無限成長（OOM）。等 **P4-02/P4-06** 真有 Nginx 再開，
   且選 `native`（Tomcat `RemoteIpValve` 有 `internalProxies` 信任清單；Spring `ForwardedHeaderFilter` **沒有**）。
+  **同一時機要一起做（P3-04 決策）：`X-Request-Id` 改成信任 proxy 傳來的值**（現在一律自己產生）。
 - ⚠️ **`AntPathRequestMatcher` 在 Spring Security 6.5.8 已 `@Deprecated(forRemoval = true)`**——
   要寫路徑比對請用 `org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher`
   （`withDefaults()` 會自動處理 context path）。教學給 snippet 前先確認 API 現況。
@@ -271,7 +319,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-08；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-09；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -333,7 +381,7 @@
   亮點：自己推出 Tomcat 會回收重用 request 物件；選 A（controller 觸發）理由是關注點分離
 - **P3-02 已完成實作**（授課 2026-10-05 – 10-07；commits `9187639`、`b5c09d8`、`2dc6b1a`、`d724082`，四個各自可編譯；
   筆記 `P3-02-click-stats-aggregation.md`；`./gradlew test` 62/62、`spotlessCheck` 通過。**checkbox 由學習者自行勾選；**
-  文件（筆記＋P3-01 筆記 §7 補表＋`CLAUDE.md`＋本檔）待學習者 commit）。`getUrlStats` 尚無呼叫端（controller = P3-03）。
+  文件已於 `4f45b23`、`8d6fc55` commit）。`getUrlStats` 尚無呼叫端（controller = P3-03）。
   學習者四度要求導師「在測試加上註解」（`AnalyticsServiceTest`、`ClickEventRepositoryIntegrationTest`、`UrlTest`）與 service 交易註解。
   **重複犯的錯（建議進 weak-spots）：** Mockito matcher 混用、stub 錯參數（`"b"`）、`Optional.ofNullable` 用在非 null 值——三項都是 P3-01 錯過的；
   IDE import 選錯第三次（`jakarta.transaction.Transactional`）；多次 `AM`（index 舊版本）。
@@ -341,11 +389,26 @@
   亮點：自寫 `TimezoneTest` 實測、主動要求先測 projection 型別、紅燈實驗全做並抓到導師預測錯誤（搬 ③ 時 #4 不紅）
 - **P3-03 已完成**（授課 2026-10-08，單日完成；commits `a79ec25`（refactor：DTO 重塑＋時區常數）、`4bcc923`（feat：controller＋測試）；
   筆記 `P3-03-stats-endpoint-and-response-contract.md`；`./gradlew check` 通過：67/67、JaCoCo 行 84.0%。**checkbox 由學習者自行勾選。**
-  文件（筆記＋本檔＋`CLAUDE.md`＋`analysis.md`）待學習者 commit）。學習者兩度要求導師加註解（時區互指註解、新測試）。
+  文件已於 `e2acfae` commit）。學習者兩度要求導師加註解（時區互指註解、新測試）。
   **重複犯的錯（建議進 weak-spots）：** 時區機制（暖身答「差一天」，實為 8 小時；漏 session 時區由 client 決定——P3-02 最弱處再錯）；
   `AM`／IDE 自動 stage 空殼（第 N 次）。新錯：302 當成「找到資料」、mock 需要被 mock 者的依賴、`timezone` 放每筆、
   例外說成「本身是 403」、驗收只講 what 不講 why。多個蘇格拉底問題被跳過（「放一起的理由」、4a 證明什麼、改寫舊 Javadoc）→
   導師直接給答案。亮點：主動質疑 `.daily.days` 命名、正確推出 stats 不需 regex、主動補 timezone 斷言、commit 拆分乾淨
+- **P3-04 已完成**（授課 2026-10-08 – 10-09；commits `b31fdb8`、`e514adf`、`b4a23b5`、`9bd2f5b`、`30fce2d`、`da4ee86`，
+  **由導師應學習者要求代為 commit**，在臨時 worktree 逐一確認可編譯；筆記 `P3-04-structured-logging-and-mdc.md`；
+  `./gradlew check` 通過：81/81、JaCoCo 行 85.7%。**checkbox 由學習者自行勾選。** 文件（筆記＋本檔＋`analysis.md`）由導師 commit）。
+  學習者有 ELK／Loki 與碩論（Netty、MDC 加 `requestId`）經驗，本主題以 Advanced 深度授課。
+  手動驗證（dev `bootRun`、`curl -i`、`task-N` 帶同一個 id）學習者已完成（2026-10-09 回報）；Step 4／5 的紅燈實驗**未回報**。
+  PR #4（`dev → main`）由導師應學習者要求 push 並建立。
+  **重複犯的錯（建議進 weak-spots）：** **shaded import 第二次**（`org.testcontainers.shaded...jackson`；P3-01 是 Awaitility）——測試照綠，更難發現；
+  `AM`／IDE 自動 stage 空殼（7 個檔案）；**P3-01 查過的「rejection handler 在呼叫端執行緒」答錯**（以為 WARN 沒有 MDC）；
+  整合測試沒繼承 `IntegrationTestBase`（`${DB_USER}`）。
+  新錯：`requestId` 放「驗證與限流之後」、舊 token 處理答「強制全部重新登入」、測試方式 M,M,U,T,T（正解 U,T,U,U,O）、
+  路徑 `/api/url/` 少 `s` 但測試照綠、對真物件 `when()`、清空測試在任務裡觀察、漏 `MDC.put`（紅的原因錯）、try/catch 吞例外、
+  YAML `correlation:` 沒給值。跳過「自癒 bug」與清理所有權兩題 → 導師直接給答案。
+  **導師錯誤（已更正並寫進筆記 §9）：** 預測 setHeader 放 finally 時 302 會紅（實為只有帶 body 的回應會 commit）。
+  亮點：自己提出 cache key 開欄位、選 (c) 理由正確、預見 ArchUnit 衝突、**自己選用真的 `JwtTokenProvider` 測 filter**（優於導師建議）、
+  如實回報「沒有測試報錯」因而抓到導師預測錯誤
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

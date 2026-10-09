@@ -1,10 +1,13 @@
 package com.urlshortener.backend.infrastructure.config;
 
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.boot.task.ThreadPoolTaskExecutorCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.TaskDecorator;
 import org.springframework.scheduling.annotation.EnableAsync;
 
 @Configuration
@@ -24,5 +27,24 @@ public class AsyncConfig {
                 log.warn(" Async task dropped (queue full), total dropped: {}", n);
             }
         });
+    }
+
+    @Bean
+    public TaskDecorator mdcTaskDecorator() {
+        return task -> {
+            // 呼叫端（request）執行緒：在 submit 的當下拍快照（ThreadPoolTaskExecutor 的 execute 裡呼叫 decorate）
+            Map<String, String> context = MDC.getCopyOfContextMap();
+            return () -> {
+                // worker 執行緒：貼上快照 → 執行 → 清空（pool 的執行緒會被重用）
+                if (context != null) {
+                    MDC.setContextMap(context);
+                }
+                try {
+                    task.run();
+                } finally {
+                    MDC.clear();
+                }
+            };
+        };
     }
 }
