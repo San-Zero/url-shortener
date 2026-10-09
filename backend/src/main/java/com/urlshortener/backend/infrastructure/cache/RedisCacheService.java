@@ -64,7 +64,12 @@ public class RedisCacheService {
         try {
             cachedUrl = objectMapper.readValue(value, CachedUrl.class);
         } catch (JsonProcessingException e) {
-            log.warn("Unreadable cache value for key {}, falling back to DB", key, e);
+            log.atWarn()
+                    .setMessage("Unreadable cache value for key {}, falling back to DB")
+                    .addArgument(key)
+                    .addKeyValue("cacheKey", key)
+                    .setCause(e)
+                    .log();
             return Optional.empty();
         }
         return Optional.of(Url.builder()
