@@ -38,11 +38,11 @@ spring:
     baseline-on-migrate: true
 
 logging:
+  structured:
+    format:
+      console: logstash # JSON log
   level:
     root: INFO
-    org.hibernate.SQL: DEBUG
-    # TODO: dev only —— 會印出查詢參數實際值（含 email 等 PII），P4-02 拆 profile 時移出主設定檔
-    org.hibernate.orm.jdbc.bind: TRACE
 
 server:
   port: 8080
