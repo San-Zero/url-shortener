@@ -3,6 +3,7 @@ package com.urlshortener.backend.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.SQLException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -48,6 +49,9 @@ public class AsyncExecutorConfigIntegrationTest extends IntegrationTestBase {
     // 用來取得 Hikari 連線池的實際上限，和 executor 的執行緒數比對
     @Autowired
     DataSource dataSource;
+
+    @Autowired
+    MeterRegistry meterRegistry;
 
     @Test
     void appTaskExecutor_shouldUseFixedPoolBoundedQueueAndCustomRejection() throws SQLException {
@@ -103,5 +107,17 @@ public class AsyncExecutorConfigIntegrationTest extends IntegrationTestBase {
         } finally {
             MDC.clear(); // MDC綁在JUnit的測試執行緒上，後續測試會重用這條執行緒
         }
+    }
+
+    @Test
+    void rejectedTask_shouldBeCountedInMetric() {
+        ThreadPoolExecutor pool = appTaskExecutor.getThreadPoolExecutor();
+        double before =
+                meterRegistry.get("async.tasks.rejected").functionCounter().count();
+
+        pool.getRejectedExecutionHandler().rejectedExecution(() -> {}, pool);
+
+        assertThat(meterRegistry.get("async.tasks.rejected").functionCounter().count())
+                .isEqualTo(before + 1);
     }
 }
