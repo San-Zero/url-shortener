@@ -2,6 +2,8 @@ package com.urlshortener.backend.infrastructure.security;
 
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
+import org.springframework.boot.actuate.endpoint.web.WebServerNamespace;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -37,13 +39,16 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
-                .authorizeHttpRequests(
-                        auth -> auth.requestMatchers(HttpMethod.GET, "/{shortCode:" + shortCodePattern + "}")
-                                .permitAll()
-                                .requestMatchers(HttpMethod.POST, "/api/auth/**")
-                                .permitAll()
-                                .anyRequest()
-                                .authenticated())
+                .authorizeHttpRequests(auth -> auth.requestMatchers(EndpointRequest.toAnyEndpoint())
+                        .permitAll()
+                        .requestMatchers(EndpointRequest.toAdditionalPaths(WebServerNamespace.SERVER, "health"))
+                        .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/{shortCode:" + shortCodePattern + "}")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/**")
+                        .permitAll()
+                        .anyRequest()
+                        .authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint((req, rsp, e) -> {
                     rsp.setHeader("WWW-Authenticate", "Bearer");
                     rsp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

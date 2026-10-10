@@ -35,6 +35,8 @@ public class UrlService {
             "logout",
             "register",
             "health",
+            "livez",
+            "readyz",
             "metrics",
             "static",
             "assets",

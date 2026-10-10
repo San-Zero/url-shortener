@@ -62,3 +62,17 @@ rate-limit:
 app:
   short-code:
     pattern: "[a-zA-Z0-9_-]+"
+
+management:
+  server:
+    port: 8081                    # actuator 全部搬到這個 port；只在內網，不對外
+  endpoints: # 複數 = 管「所有 endpoint」的設定
+    web:
+      exposure:
+        include: health, metrics  # 白名單：沒列的都不公開
+  endpoint: # 單數 = 管「某一個 endpoint」的設定
+    health:
+      show-details: always
+      probes:
+        enabled: true             # 不在 K8s 上，要手動打開 liveness/readiness group
+        add-additional-paths: true  # 把 /livez、/readyz 掛回 8080
