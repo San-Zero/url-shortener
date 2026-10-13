@@ -79,4 +79,4 @@ management:
 
 springdoc:
   api-docs:
-    enabled: false # 一個開關關掉整個 springdoc（含 Swagger UI）；只在 dev profile 打開
+    enabled: false # 一個開關關掉整個 springdoc（含 Swagger UI），SecurityConfig也讀這個設定；只在 dev profile 打開

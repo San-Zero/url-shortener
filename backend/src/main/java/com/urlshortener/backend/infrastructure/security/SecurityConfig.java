@@ -26,6 +26,10 @@ public class SecurityConfig {
     @Value("${app.short-code.pattern}")
     private String shortCodePattern;
 
+    // 預設 false：yaml 少了這行時 fail closed（springdoc 自己的預設是開，兩者刻意不同）
+    @Value("${springdoc.api-docs.enabled:false}")
+    private boolean apiDocsEnabled;
+
     public SecurityConfig(JwtTokenProvider jwtTokenProvider, RateLimitProperties rateLimitProperties) {
         this.jwtAuthenticationFilter = new JwtAuthenticationFilter(jwtTokenProvider);
         this.rateLimitFilter = new RateLimitFilter(rateLimitProperties);
@@ -39,16 +43,19 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
-                .authorizeHttpRequests(auth -> auth.requestMatchers(EndpointRequest.toAnyEndpoint())
-                        .permitAll()
-                        .requestMatchers(EndpointRequest.toAdditionalPaths(WebServerNamespace.SERVER, "health"))
-                        .permitAll()
-                        .requestMatchers(HttpMethod.GET, "/{shortCode:" + shortCodePattern + "}")
-                        .permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/auth/**")
-                        .permitAll()
-                        .anyRequest()
-                        .authenticated())
+                .authorizeHttpRequests(auth -> {
+                    if (apiDocsEnabled) {
+                        auth.requestMatchers(HttpMethod.GET, "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                                .permitAll();
+                    }
+                    auth.requestMatchers(EndpointRequest.toAnyEndpoint()).permitAll();
+                    auth.requestMatchers(EndpointRequest.toAdditionalPaths(WebServerNamespace.SERVER, "health"))
+                            .permitAll();
+                    auth.requestMatchers(HttpMethod.GET, "/{shortCode:" + shortCodePattern + "}")
+                            .permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/auth/**").permitAll();
+                    auth.anyRequest().authenticated();
+                })
                 .exceptionHandling(ex -> ex.authenticationEntryPoint((req, rsp, e) -> {
                     rsp.setHeader("WWW-Authenticate", "Bearer");
                     rsp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
