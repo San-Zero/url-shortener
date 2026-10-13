@@ -260,7 +260,7 @@ src/main/java/com/urlshortener/
 - [x] **P3-02** Implement `AnalyticsService` — aggregate click stats per URL
 - [x] **P3-03** Implement `AnalyticsController` — `GET /api/urls/{code}/stats`
 - [x] **P3-04** Add structured JSON logging with Logback + MDC (requestId, userId)
-- [ ] **P3-05** Expose `/actuator/health` and `/actuator/metrics` endpoints
+- [x] **P3-05** Expose `/actuator/health` and `/actuator/metrics` endpoints
 - [ ] **P3-06** Integrate SpringDoc OpenAPI → Swagger UI at `/swagger-ui.html`
 
 ### 🟩 Phase 4 — Polish & Production-Ready (Week 6)
@@ -281,6 +281,7 @@ src/main/java/com/urlshortener/
 - [ ] **B-05** Load-test the p99 < 50 ms redirect NFR with k6/wrk; read results via Actuator metrics
 - [ ] **B-06** Non-enumerable short codes (Feistel permutation over the ID before Base62)
 - [ ] **B-07** OAuth 2.0 social login (Google/GitHub) via Spring Security OAuth2 Client — provider callback → link/create local `User` → issue our own JWT (keeps existing stateless auth); teaching map in tutor `ROADMAP.md` — learner elective, added 2026-07-12
+- [ ] **B-08** Make Redis a soft dependency — `RedisCacheService.get`/`set` catch `DataAccessException` (connection failure, `RedisSystemException`, `QueryTimeoutException`) and degrade to DB (a failed `set` after a successful DB read must not 500); set a short `spring.data.redis.timeout` (default is 60 s: a hung Redis held every redirect for 60.0 s); counter + sampled WARN instead of one log line per request; keep `toJson`'s `IllegalStateException` fail-fast. Test the hung case with a paused Testcontainers Redis, not a stopped one. Found 2026-10-09 during P3-05 (stopped Redis → 500 in ~4 ms, paused Redis → 500 after 60 s); learner decision: Backlog, after P3-05
 
 ---
 

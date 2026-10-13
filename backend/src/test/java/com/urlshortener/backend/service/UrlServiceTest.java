@@ -117,7 +117,7 @@ public class UrlServiceTest {
      * —— 否則 RESERVED 被清空時測試會「零 assertion 通過」。
      */
     @ParameterizedTest
-    @ValueSource(strings = {"error", "actuator", "admin"})
+    @ValueSource(strings = {"error", "actuator", "admin", "livez", "readyz"})
     void generateShortUrl_shouldThrowInvalidAliasException_whenAliasReserved(String reserved) {
         // Arrange + Act + Assert 三合一：assertThatThrownBy 的 lambda 就是 Act
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", reserved, null);

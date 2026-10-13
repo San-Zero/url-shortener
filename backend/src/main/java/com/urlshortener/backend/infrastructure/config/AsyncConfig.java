@@ -1,5 +1,7 @@
 package com.urlshortener.backend.infrastructure.config;
 
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import lombok.extern.slf4j.Slf4j;
@@ -20,7 +22,6 @@ public class AsyncConfig {
     @Bean
     public ThreadPoolTaskExecutorCustomizer threadPoolTaskExecutorCustomizer() {
         return executor -> executor.setRejectedExecutionHandler((runnable, exec) -> {
-            // TODO(P3-05): replace by Micrometer Counter
             long n = rejectedCount.incrementAndGet();
 
             if (n == 1 || n % 1000 == 0) {
@@ -46,5 +47,12 @@ public class AsyncConfig {
                 }
             };
         };
+    }
+
+    @Bean
+    public MeterBinder asyncRejectedTasksMetric() {
+        return registry -> FunctionCounter.builder("async.tasks.rejected", rejectedCount, AtomicLong::get)
+                .description("@Async tasks dropped because the executor queue was full")
+                .register(registry);
     }
 }

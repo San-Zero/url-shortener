@@ -236,6 +236,63 @@
   必須改成 override 對應的 `handleXxx` 方法，否則同一例外對到兩個 handler 會在啟動時報 ambiguous；
   ② 或在 catch-all 內先判斷 `if (ex instanceof ErrorResponse er)` 並改用 `er.getStatusCode()`。
   ⚠️ **不能寫 `@ExceptionHandler(ErrorResponse.class)`**——`ErrorResponse` 是普通 interface，不是 `Throwable`，編譯不過。
+  🔴 **而且 catch-all 自己完全不 log 例外**（`handleUnexpected` 只組 body）→ **正式環境**的 500 沒有任何痕跡。
+  ⚠️ **更正（2026-10-10）：dev `bootRun` 會有一行 WARN**——devtools（`developmentOnly`，不進 bootJar）預設
+  `spring.mvc.log-resolved-exception=true`（devtools 3.5.11 `devtools-property-defaults.properties:11`）→ `ExceptionHandlerExceptionResolver : Resolved [...]`，
+  **只有例外類別與訊息、沒有 stack／cause**。導師 2026-10-09 說「console 應該一行都沒有」是錯的（dev 有、prod 沒有）。
+  要 stack 只能靠 JFR（`jcmd <pid> JFR.start settings=<開了 jdk.JavaExceptionThrow 的 .jfc>`）。修法併入 P4-03。
+  **P3-05 Step 1 實例：** 未公開的 `/actuator/metrics`（帶 token）→ `NoResourceFoundException` → catch-all → **500**（導師預測 404，忘了本專案的 catch-all）
+- 🔴 **Redis 是事實上的硬依賴（P3-05 課中實測，2026-10-09，學習者的 dev `bootRun`）：** `RedisCacheService.get/set` 不 catch Redis 本身的例外
+  → Redis 不可用時**所有** redirect 經 catch-all 回 500（cache 本該是軟依賴；對比 §F8「value 讀不懂 → 當 miss」）。
+  失敗的**形狀**取決於故障型態：
+  ① `docker compose stop redis`（對端 RST／refused）→ **約 4 ms 快速失敗**，+5 s、+20 s 都一樣：lettuce 6.6.0 重連失敗時
+  `DefaultEndpoint.notifyException` 記下 `connectionError`（`:537-539`），斷線期間的新指令在 `writeToDisconnectedBuffer` 直接以它失敗（`:340-345`），
+  重連成功才清掉（`:454`）。② `docker compose pause redis`（行程凍結、TCP 沒斷＝黑洞）→ **整整 60.0 秒**才 500：沒設 `spring.data.redis.timeout`
+  → command timeout 預設 60 s（spring-data-redis 3.5.9 `LettuceClientConfiguration:186`、lettuce `RedisURI:223`）。黑洞型才是殺手（每個 redirect 佔住 Tomcat 執行緒 60 秒）。
+  start／unpause 後立即恢復 302。⚠️ 導師原本預測 stop 也會卡 60 秒——**錯**（`ClientOptions` 的 `DisconnectedBehavior.DEFAULT`「斷線時接受指令」被 `connectionError` 短路）。
+  模擬「依賴卡死」用 `docker pause`，不是 `stop`。
+  **已登記為 Backlog B-08**（學習者拍板，2026-10-09：P3-05 先讓它看得見，再修）。課中結論：catch `DataAccessException`（三種轉譯例外皆其子類，
+  spring-data-redis 3.5.9 `LettuceExceptionConverter:52-72`）＋短 timeout（只 catch 會變成「60 秒後 302」）＋`set` 也要降級（`findAndCache:117`）。
+  學習者首答「降級成讀 DB、DB 也掛就 500」正確，但漏了 timeout 與 `set`
+- **health 語意（P3-05 課中定案，2026-10-09）：** DB、Redis **都不放進 liveness／readiness**（Boot 預設也只放 `livenessState`／`readinessState`，
+  `AvailabilityProbesHealthEndpointGroups:66-67`；probe group 只在 Kubernetes 或 `management.endpoint.health.probes.enabled=true` 時出現，
+  `AvailabilityProbesAutoConfiguration:73-97`）。理由：重啟修不好外部問題；共用依賴會讓所有 pod 同時 not ready，把「cache 命中仍可 302」的部分服務變成零服務。
+  共用依賴交給 `/actuator/health` 的 indicator＋告警。docker compose healthcheck 只標 unhealthy、不重啟。學習者沒用過 probe（用過 Prometheus／Grafana）
+- **actuator 暴露與保護（P3-05 課中定案，2026-10-10，學習者拍板選 A，B 為升級路徑）：**
+  ① `management.server.port: 8081`（只在內網，P4-02 **絕不可出現在 compose `ports:`**）；`exposure.include: health,metrics`（`env`／`heapdump` 永不開）。
+  ② `probes.enabled: true`＋`probes.add-additional-paths: true` → `/livez`、`/readyz` 掛回 8080。**compose healthcheck 打 8080 `/readyz`**：
+  8081 是另一個 Tomcat、另一個執行緒池，8080 卡死（例：Redis pause 60 秒）時 8081 的 health 照樣 UP——health 會說謊。
+  `show-details: always`（學習者選；8081 只給維運看。8080 的 `/readyz` 不會洩漏：自動建立的 probe group 寫死不顯示 components／details，
+  `AvailabilityProbesHealthEndpointGroup:52-58`）。學習者曾把 discovery `/actuator` 多出的 `metrics` 連結誤認為 `show-details` 的效果——那是 `exposure.include`。
+  ③ 放行一律用 `EndpointRequest`（8081：`toAnyEndpoint()`；8080：`toAdditionalPaths(WebServerNamespace.SERVER, "health")`），**不寫死 `/actuator/**`**。
+  查證（Boot 3.5.11）：獨立 port 仍走主 context 的 `springSecurityFilterChain`（`ServletManagementChildContextConfiguration:111-116`）；
+  `EndpointRequest` 會辨識 port（`:181-182`）。預設 web exposure 只有 `health`（`EndpointExposure:35`）；`show-details` 預設 `never`（`HealthEndpointProperties:41`）；
+  discovery `/actuator` 預設開（`WebEndpointProperties:119`）。actuator handler mapping `order -100`（`AbstractWebMvcEndpointHandlerMapping:139`）先於 controller。
+  ④ **加依賴前的現況陷阱：** `GET /actuator` 一段路徑 → 符合 redirect 的 `permitAll`（巧合放行，學習者自己看出來）→ discovery JSON；`/actuator/health` → 401。
+  `/livez`、`/readyz` 同樣會被 redirect 規則巧合放行，且**不在 `RESERVED`** → 使用者的 alias（或未來序列產生的 code）會被 actuator mapping 遮蔽
+  （Step 3 已加進 `RESERVED`）。**Step 3 後實測（2026-10-10）：** 8081 `GET /foo` 不帶 token → **500**（導師心中預測 401，錯）。
+  原因同一課：redirect 規則是字串 pattern、**不分 port**，在 8081 也放行任何一段路徑的 GET → management context 沒有 handler →
+  `NoResourceFoundException` → 主 context 的 `GlobalExceptionHandler` catch-all 也管到 8081 → 500。無資料外洩（8081 沒東西可給），接受並記錄；
+  兩段路徑（`/foo/bar`）→ 401。8080 `/actuator/health` 不帶 token → 401（`toAnyEndpoint()` 不認 8080，預測正確）
+  **Step 5 測試（`ActuatorIntegrationTest`，2026-10-13）：** 必須 `RANDOM_PORT`——MOCK 環境根本不建 management 子 context
+  （`ChildManagementContextInitializer:84-86`：父 context 不是 `WebServerApplicationContext` 就 return），MockMvc 也只打主 context。
+  類別層級覆寫 `app.short-code.pattern=[0-9]+` 關掉巧合放行（學習者選 B；實驗：刪 `toAdditionalPaths` 規則＋拿掉覆寫 → 又綠）。
+  白名單用 discovery `_links` 的 `containsOnlyKeys`（繞開 P4-03 的 500）。同 port 時 `local.management.port` 是 `local.server.port` 的別名
+  （`ManagementContextAutoConfiguration:86-121`）→ 註解掉 `management.server.port` 時只有「主 port `/actuator/health` → 401」那條會紅
+  ⑤ **升級成 B（同 port 不變，疊加）：** `@Order(1)` 第二條 `SecurityFilterChain`＋`securityMatcher(EndpointRequest.toAnyEndpoint())`＋`httpBasic`＋`hasRole("ACTUATOR")`
+  （帳密來自環境變數），Prometheus `basic_auth`。觸發條件：8081 必須跨越不可信網路，或內網有其他團隊／服務共用。學習者首答「白名單」（方向對）／「Prometheus 用長效 JWT」（已糾正：無法撤銷＋註冊公開→`authenticated()` 擋不住陌生人）
+- **metrics（P3-05 課中定案，2026-10-10）：** 學習者要求降到 Intermediate（PromQL 已忘）。`rejectedCount` 保留 `AtomicLong`＋取樣邏輯，
+  以 **`FunctionCounter.builder("async.tasks.rejected", rejectedCount, AtomicLong::get)`** 公開（學習者選 B：`incrementAndGet` 單一原子步驟＋單一真實來源；
+  A「`increment()` 後 `count()`」是兩步、會漏印取樣 log）。⚠️ `FunctionCounter` 對物件只持 **WeakReference**，被回收後**靜默停在最後的值**
+  （Micrometer 1.15.9 `CumulativeFunctionCounter:27,35,40-41`；builder 沒有 strongReference 選項）——欄位在 singleton bean 上所以安全。
+  Boot 自動綁 `executor.queued`／`queue.remaining`／`active`（`TaskExecutorMetricsAutoConfiguration:62-63`、`ExecutorServiceMetrics:381-419`），**沒有 rejection**。
+  tag 基數：每個 tag 組合＝一條時間序列且常駐 registry；`http.server.requests` 的 `uri` 用 pattern、Boot 另有 `max-uri-tags: 100` 防護（`MetricsProperties:141`）。
+  分工：單一請求 → log（P3-04）；系統整體 → metrics（低基數 tag）；每個實體的業務數字 → DB（`click_events`，P3-02）。學習者答對基數與 `click_events`。
+  **Step 4 實作（2026-10-10）：** 註冊用 `@Bean MeterBinder`（Boot 自動綁，`MeterRegistryPostProcessor:54`；`AsyncConfig` 不需認識 `MeterRegistry`、不動 constructor）。
+  測試放 `AsyncExecutorConfigIntegrationTest`（不是 `SimpleMeterRegistry` 單元測試）：直接呼叫真 executor 的 handler，斷言真 registry 的計數 `before + 1`——
+  一條測試抓三種接線錯（customizer 沒套 → `RejectedExecutionException`；binder 沒綁 → `MeterNotFoundException`；沒遞增 → 數字錯）。
+  `@SpringBootTest` 關掉匯出但保留 `SimpleMeterRegistry`（spring-boot-test-autoconfigure `ObservabilityContextCustomizerFactory:64-65`）。
+  學習者答「`before` 不一定是 0」，補充：context 快取 → 所有整合測試共用同一個 `AtomicLong`，寫死 `1` 會變成依執行順序的 flaky test
 - **決策（2026-10-01，學習者拍板）：CI 觸發條件選 B——`push` 只限 `main` ＋ `pull_request`（不過濾）。**
   學習者的實際流程是**單人、直接 commit 到 `dev`、不開 feature branch**，導師因此建議 A（`push` 不過濾），學習者仍選 B。
   後果：沒開 PR 時 push `dev` **完全沒有 CI**（PR #1 開出時已實證）。緩解做法：工作期間讓 `dev → main` 的 draft PR 開著，
@@ -319,7 +376,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-09；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-13；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -398,7 +455,8 @@
   **由導師應學習者要求代為 commit**，在臨時 worktree 逐一確認可編譯；筆記 `P3-04-structured-logging-and-mdc.md`；
   `./gradlew check` 通過：81/81、JaCoCo 行 85.7%。**checkbox 由學習者自行勾選。** 文件（筆記＋本檔＋`analysis.md`）由導師 commit）。
   學習者有 ELK／Loki 與碩論（Netty、MDC 加 `requestId`）經驗，本主題以 Advanced 深度授課。
-  手動驗證（dev `bootRun`、`curl -i`、`task-N` 帶同一個 id）學習者已完成（2026-10-09 回報）；Step 4／5 的紅燈實驗**未回報**。
+  手動驗證（dev `bootRun`、`curl -i`、`task-N` 帶同一個 id）學習者已完成（2026-10-09 回報）；Step 4／5 的三個紅燈實驗
+  （快照搬內層、拿掉 `@Bean`、`console: ""`）也已完成（同日回報，未附輸出）。
   PR #4（`dev → main`）由導師應學習者要求 push 並建立。
   **重複犯的錯（建議進 weak-spots）：** **shaded import 第二次**（`org.testcontainers.shaded...jackson`；P3-01 是 Awaitility）——測試照綠，更難發現；
   `AM`／IDE 自動 stage 空殼（7 個檔案）；**P3-01 查過的「rejection handler 在呼叫端執行緒」答錯**（以為 WARN 沒有 MDC）；
@@ -409,6 +467,20 @@
   **導師錯誤（已更正並寫進筆記 §9）：** 預測 setHeader 放 finally 時 302 會紅（實為只有帶 body 的回應會 commit）。
   亮點：自己提出 cache key 開欄位、選 (c) 理由正確、預見 ArchUnit 衝突、**自己選用真的 `JwtTokenProvider` 測 filter**（優於導師建議）、
   如實回報「沒有測試報錯」因而抓到導師預測錯誤
+- **P3-05 實作完成**（授課 2026-10-09 – 10-13；學習者自己 commit：`1b0cced`（Step 1–3 合一，避免停在巧合放行的狀態）、
+  `043cc48`、`e32bee7`；筆記 `P3-05-actuator-health-and-metrics.md`；`./gradlew check` 通過：89/89、JaCoCo 行 86.7%。
+  **checkbox 由學習者自行勾選。** 文件（筆記＋本檔＋`ROADMAP.md`＋`analysis.md` 的 B-08）與 `dev → main` PR 由導師應學習者要求 commit、push 並建立）。
+  手動驗證 6a–6d 全做，6d（250 個 redirect 卡在 paused Redis）：8081 liveness 0.0047 秒、8080 `/livez` 32.8 秒，
+  時間戳對上「洪水開始後 60 秒」→ health 會說謊的實證（P4-02 healthcheck 打 8080 的依據）。
+  **重複犯的錯（建議進 weak-spots）：** **整合測試沒繼承 `IntegrationTestBase`——第二次**（P3-04 也是）；MockMvc 那題跳過兩次 → 導師直接給答案。
+  新錯：「Prometheus 用長效 JWT」、discovery 連結誤認為 `show-details` 效果、`/health` 少 `/actuator`、`heath-path` 錯字（後兩者被測試抓到）。
+  答對：**rejection handler 的 WARN 有 `requestId`**（P3-04 弱點已補上）、tag 基數、`FunctionCounter` 選 B 的理由。
+  **導師錯誤（寫進筆記 §8）：** Redis stop 會卡 60 秒（實為 0.36 秒快速失敗）、500「完全沒有 log」（dev 有 devtools 的 WARN）、
+  未暴露 endpoint 回 404（實為 500）、漏 `ssl` component、8081 `/foo` 心中預測 401（實為 500）。
+  亮點：自己看出 `/actuator` 被巧合放行、選 B 證明新規則、紅燈實驗與選做實驗全做。
+  收尾思考題（K8s liveness 打 8080 `/livez`、6d 情境）：學習者答「會重啟、重啟沒用（問題在 Redis）」正確；導師補充「更糟」：
+  queue 點擊丟失、所有 pod 同時重啟、重啟迴圈；根本解是 B-08 短 timeout＋降級，probe 設定（liveness 保守）是第二道防線。
+  留給 B-08 的開場問題：timeout 太短的代價（Redis 偶爾 0.6 秒 vs timeout 0.5 秒）
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
