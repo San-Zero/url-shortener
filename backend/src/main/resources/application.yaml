@@ -76,3 +76,7 @@ management:
       probes:
         enabled: true             # 不在 K8s 上，要手動打開 liveness/readiness group
         add-additional-paths: true  # 把 /livez、/readyz 掛回 8080
+
+springdoc:
+  api-docs:
+    enabled: false # 一個開關關掉整個 springdoc（含 Swagger UI）；只在 dev profile 打開
