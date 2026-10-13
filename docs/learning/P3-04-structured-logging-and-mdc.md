@@ -741,7 +741,9 @@ assertThat(warn.path("cacheKey").asText()).isEqualTo(cacheKey);
 | 拿掉 `if (userId != null)` | 舊 token 案例 NPE | 學習者實測：`JwtAuthenticationFilter.java:42` NPE 🔴 |
 | decorator 拿掉 `MDC.clear()` | 清空測試紅 | scratch 實測 🔴 |
 | `RedisCacheService` 還沒加 `addKeyValue` | 只有 `cacheKey` 斷言紅 | scratch 實測 `expected "url:v2:b" but was ""` 🔴（紅在對的地方：`level`、`requestId` 都過） |
-| 快照搬進內層 lambda／拿掉 `@Bean`／`console: ""` | 各自只紅一層 | **學習者未回報是否執行** |
+| 快照搬進內層 lambda | `AsyncConfigTest` 的快照測試紅（worker 讀到自己的 MDC = `null`）；接線測試走同一個 decorator，也會紅 | 學習者回報已完成（2026-10-09，未附輸出） |
+| 拿掉 `mdcTaskDecorator()` 的 `@Bean` | **只有** `AsyncExecutorConfigIntegrationTest` 的 MDC 測試紅；`AsyncConfigTest` 直接 `new AsyncConfig()`，照樣綠 | 學習者回報已完成（2026-10-09，未附輸出） |
+| `application.yaml` 改成 `console: ""` | `StructuredLoggingIntegrationTest` 的 `readTree` 解析失敗（那行不是 JSON） | 學習者回報已完成（2026-10-09，未附輸出） |
 
 **設計權衡**
 
@@ -857,7 +859,7 @@ assertThat(warn.path("cacheKey").asText()).isEqualTo(cacheKey);
 
 1. ✅ 文件 commit（`5badab7`）、手動驗證、push `dev`、建立 PR #4 都已完成。
 2. 等 CI 的 `test` 通過後合併 PR #4，照慣例用 **merge commit**。
-3. 想做的話，補做 §9 表中未回報的三個紅燈實驗（快照搬內層、拿掉 `@Bean`、`console: ""`）。
+3. ✅ §9 表中 Step 4／5 的三個紅燈實驗（快照搬內層、拿掉 `@Bean`、`console: ""`）已完成。
 
 ### 2. 實作（下一個 P-task）
 
