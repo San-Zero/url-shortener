@@ -4,6 +4,7 @@ import com.urlshortener.backend.application.service.ClickService;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import com.urlshortener.backend.domain.model.Url;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.time.ZonedDateTime;
@@ -26,6 +27,7 @@ public class RedirectController {
         this.clickService = clickService;
     }
 
+    @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @GetMapping("/{shortCode:" + "${app.short-code.pattern}" + "}")
     public ResponseEntity<Void> redirectToOriginal(@PathVariable String shortCode, HttpServletRequest request) {
         ZonedDateTime clickedAt = ZonedDateTime.now();
