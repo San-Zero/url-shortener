@@ -293,6 +293,36 @@
   一條測試抓三種接線錯（customizer 沒套 → `RejectedExecutionException`；binder 沒綁 → `MeterNotFoundException`；沒遞增 → 數字錯）。
   `@SpringBootTest` 關掉匯出但保留 `SimpleMeterRegistry`（spring-boot-test-autoconfigure `ObservabilityContextCustomizerFactory:64-65`）。
   學習者答「`before` 不一定是 0」，補充：context 快取 → 所有整合測試共用同一個 `AtomicLong`，寫死 `1` 會變成依執行順序的 flaky test
+- **API 文件（P3-06 課中定案，2026-10-13，學習者拍板選 C）：** springdoc 用 **2.8.x**（2.8.17 以 Boot 3.5.13 建置；3.x 是 Boot 4 線）。
+  **預設關、`dev` profile 開、掛 8080**（同源，Try it out 可用）。理由（學習者原話）：忘了開 dev 只是本機看不到文件，不會在正式環境外洩——同 P3-04「預設安全」原則。
+  未選 B1（8081 `use-management-port`＋CORS）：springdoc 在 management port 時把 `servers` 設成主程式 port（2.8.17 `AbstractOpenApiResource:1446-1458`）→ 跨來源；
+  本專案無 CORS 設定，Security 只在有 `UrlBasedCorsConfigurationSource` bean 時自動套 CORS（6.5.8 `HttpSecurityConfiguration:136-140`）→ preflight 401。
+  **升級觸發：** 出現學習者以外的 API 使用者（別人寫前端）或 P4-06 部署後要給面試官看 → 重評 B1／A。
+  課中查證（springdoc 2.8.17 `GenericResponseService`）：① 一般 operation 沒有 `@ResponseStatus` → 文件寫 200（`ResponseEntity.status(...)` 在方法內容裡，反射看不到）；
+  ② `@ExceptionHandler` 沒有 `@ResponseStatus` → `evaluateResponseStatus(..., isGeneric=true)` 回 `null`（`:669-679`）→ **一個錯誤都不列**（本專案 handler 全是此型）；
+  加了 `@ResponseStatus` → `RuntimeException`／catch-all `Exception` 算 global（`:861-865`）→ **掛到每個 endpoint**；只有 checked＋`throws` 能縮小（`:847-853`）；
+  ③ 方法上有明確 `@ApiResponse` 而沒有 `@ResponseStatus` → **成功回應不會自動補上**（`:464-486`，`:474` 才補回 `@ResponseStatus` 的碼）。①② 已於 Step 2 實測（`POST /api/urls` 的 responses keys 只有 `["200"]`）；③ Step 4 實測成立（`login` 只剩 `401`）→ `login` 加 `@ResponseStatus(HttpStatus.OK)`。
+  🔴 **地雷（學習者實際踩到）：`@ApiResponse` 不寫 `content` → springdoc 拿方法回傳型別補上**（`:604-607`）→ 401 的範例變成 `LoginResponse`（文件說「密碼錯會拿到 token」）。
+  錯誤回應一律寫 `content = @Content(schema = @Schema(implementation = ErrorResponse.class))`；`ErrorResponse` 與 controller 同 package 免 import，小心 IDE 補成 `org.springframework.web.ErrorResponse`。
+  學習者首版另有：`register` 的「帳號已存在」寫成 400（實為 409 `DUPLICATE_EMAIL`）、400 描述只寫一種原因——手寫文件會說謊、編譯與測試都抓不到，正是「契約分工」的實例。
+  redirect 的 302 用明確 `@ApiResponse`＋`@Header(name = "Location")`、**不加** `@ResponseStatus`（`ResponseEntity` 執行期會蓋過它＝第二來源）；`ResponseEntity<Void>` 經 `isVoid`（`:687-694`）不補 body。
+  Try it out 打 redirect → `Failed to fetch`（`fetch` 自動跟隨 302 到外站 → CORS）；伺服器端照樣記點擊。已寫進 `@Operation` description，驗證用 `curl -i`。
+  **Step 5 測試（只釘「壞了不會有人叫」的承諾，不寫 change-detector）：** `SecurityRoutingIntegrationTest` 預設 property 下匿名 `/v3/api-docs` → 401；
+  `ApiDocsIntegrationTest`（`@TestPropertySource` 開開關，不用 `@ActiveProfiles("dev")` 免帶進 dev 的 log 設定）：開啟時 200、
+  公開 endpoint `security` 恰為 `[]`（`isArray()`＋`isEmpty()`；欄位不存在時 spring-test 6.2.16 `evaluateJsonPath` 直接 `AssertionError`）、
+  **規則測試**（`$.security[0].bearerAuth` exists＋`/api/urls` 的 `security` doesNotExist——學習者先做紅燈才發現只測例外時刪掉 `addSecurityItem` 全綠）、
+  `login`／stats 的 `responses['200']` exists（201 不測：`@ResponseStatus(CREATED)` 是唯一來源，runtime 測試已守）。
+  紅燈全做：A 拿掉 `if` → **500**（`NoResourceFoundException` → catch-all，見上方 🔴；P4-03 修好後會變 404，測試照樣紅）。
+  `.paths` 不含 `/livez`／`/readyz`（`springdoc.show-actuator` 預設 `false`），redirect 路徑的 regex 被剝掉成 `/{shortCode}`。
+  security 放行規則讀同一個開關：`@Value("${springdoc.api-docs.enabled:false}")`（預設 false＝刪掉 yaml 那行時 fail closed；springdoc 自己是 `matchIfMissing = true`），
+  永遠放行的寫法會讓正式環境匿名 `/v3/api-docs` 經 catch-all 變 500（學習者以 token 實測預設 profile → 500）
+  **Step 3 鎖頭：全域＋排除**（`OpenApiConfig` 全域 `addSecurityItem`，公開的 `register`／`login`／redirect 在**方法上**標空的 `@SecurityRequirements`——
+  不標 class，免得 `AuthController` 日後的受保護 endpoint 被誤標公開）。學習者首答「逐個加入」——已糾正：`SecurityConfig` 逐條列的是公開例外，預設在 `anyRequest()`。
+  不做 401／500 集中宣告：本專案 401 無 body（entry point 只設 status＋header），鎖頭即代表 401；錯誤格式待 P4-03。
+  🔴 **地雷（學習者實際踩到）：單數 `@SecurityRequirement`（無參數）編譯得過、靜默無效**——`name()` 預設 `""`（swagger-annotations 2.2.47 `:35`），
+  springdoc 找到它後因 name 空白 `continue`（`SecurityService:206-207`），陣列長度 1 ≠ 0 → 不會走 `setSecurity(emptyList)`（`OpenAPIService:381-383`）→ 全域鎖頭照套。
+  要用**複數** `@SecurityRequirements`（`value() default {}`）
+  契約分工：程式碼＝現在的行為、測試（`jsonPath`）＝承諾、文件＝說明（code-first 生成部分不漂移但守不住契約；手寫 `@ApiResponse` 會漂移）。學習者首答「程式碼才是真實來源」——已補「改名時程式碼與文件一起錯」
 - **決策（2026-10-01，學習者拍板）：CI 觸發條件選 B——`push` 只限 `main` ＋ `pull_request`（不過濾）。**
   學習者的實際流程是**單人、直接 commit 到 `dev`、不開 feature branch**，導師因此建議 A（`push` 不過濾），學習者仍選 B。
   後果：沒開 PR 時 push `dev` **完全沒有 CI**（PR #1 開出時已實證）。緩解做法：工作期間讓 `dev → main` 的 draft PR 開著，
@@ -376,7 +406,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-13；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-16；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -481,6 +511,17 @@
   收尾思考題（K8s liveness 打 8080 `/livez`、6d 情境）：學習者答「會重啟、重啟沒用（問題在 Redis）」正確；導師補充「更糟」：
   queue 點擊丟失、所有 pod 同時重啟、重啟迴圈；根本解是 B-08 短 timeout＋降級，probe 設定（liveness 保守）是第二道防線。
   留給 B-08 的開場問題：timeout 太短的代價（Redis 偶爾 0.6 秒 vs timeout 0.5 秒）
+- **P3-06 已完成**（授課 2026-10-13 – 10-16；學習者自己 commit：`f7fde21`、`334493a`、`fe49daf`、`6593454`、`57b664f`；
+  筆記 `P3-06-openapi-docs-and-contract.md`；`./gradlew check` 通過：97/97、JaCoCo 行 87.0%（分支 70.5%）。
+  **checkbox 由學習者自行勾選。** → **Phase 3 全部完成**；建議進 Phase 4 前跑 `phase-review`（Phase 2.5 結束時沒跑）。
+  導師應學習者要求（「檢查並補上缺失」）直接改了 controller：stats 補 403、`UrlController` 400 描述、`@ResponseStatus(OK)` 註解。
+  **重複犯的錯（建議進 weak-spots）：** **整合測試沒繼承 `IntegrationTestBase`——第三次**（P3-04、P3-05、P3-06）；
+  `AM`／IDE 自動 stage 空殼（`OpenApiConfig`、`ApiDocsIntegrationTest`）；IDE 補錯 import（`org.hibernate.annotations.Source`）。
+  新錯：單數 `@SecurityRequirement`、漏 `HttpMethod.GET`、「逐個加入」、「程式碼才是真實來源」、register 409 寫成 400、
+  漏 `@Valid` 帶來的 400 與 redirect 的 410、**紅燈實驗做完沒還原**（`SecurityConfig` 的 `if`、單數 import；commit 前 review 抓到）。
+  跳過「login 401 vs filter 401」、「401 範例怎麼修」→ 導師直接給答案。預測題常不寫預測、直接回報結果。
+  亮點：選 C 理由正確（預設安全）、自己看出 `/swagger-ui.html` 巧合擋下、從截圖發現全部有鎖頭、
+  規則測試未寫前先做紅燈並如實回報「沒有測試報錯」。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

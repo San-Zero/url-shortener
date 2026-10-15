@@ -162,6 +162,11 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
                 .andExpect(header().string("WWW-Authenticate", "Bearer"));
     }
 
+    @Test
+    void apiDocs_shouldReturn401_whenApiDocsSettingDisabled() throws Exception {
+        mockMvc.perform(get("/v3/api-docs")).andExpect(status().isUnauthorized());
+    }
+
     /**
      * 建立短網址並回傳 response body（帶 JWT，共用）
      */

@@ -2,12 +2,16 @@ package com.urlshortener.backend.interfaces.rest;
 
 import com.urlshortener.backend.application.dto.UrlStatsResponse;
 import com.urlshortener.backend.application.service.AnalyticsService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import java.security.Principal;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -20,10 +24,20 @@ public class AnalyticsController {
         this.analyticsService = analyticsService;
     }
 
+    @ResponseStatus(HttpStatus.OK) // 執行期本來就是 200；有 @ApiResponse 時不寫，springdoc 會把 200 從文件拿掉
+    @ApiResponse(
+            responseCode = "403",
+            description = "不是這個短網址的擁有者",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(
+            responseCode = "404",
+            description = "短網址不存在",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @Operation(summary = "取得短網址統計資料", description = "點擊紀錄採 best-effort 非同步寫入；每日統計 bucket 以 UTC 切分，範圍為包含今天在內的最近 7 天。")
     @GetMapping("/{code}/stats")
-    public ResponseEntity<UrlStatsResponse> getUrlStats(@PathVariable String code, Principal principal) {
+    public UrlStatsResponse getUrlStats(@PathVariable String code, Principal principal) {
         String email = principal.getName();
-        UrlStatsResponse response = analyticsService.getUrlStats(code, email);
-        return ResponseEntity.status(HttpStatus.OK).body(response);
+
+        return analyticsService.getUrlStats(code, email);
     }
 }

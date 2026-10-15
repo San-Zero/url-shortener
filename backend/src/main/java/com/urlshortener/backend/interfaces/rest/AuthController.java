@@ -7,12 +7,16 @@ import com.urlshortener.backend.application.dto.RegisterResponse;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.infrastructure.security.JwtTokenProvider;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -26,19 +30,39 @@ public class AuthController {
         this.jwtTokenProvider = jwtTokenProvider;
     }
 
+    @ResponseStatus(HttpStatus.CREATED)
+    @ApiResponse(
+            responseCode = "400",
+            description = "無效的請求，缺少必要欄位或格式錯誤",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(
+            responseCode = "409",
+            description = "帳號已存在",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @PostMapping("/register")
-    public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request) {
+    public RegisterResponse register(@Valid @RequestBody RegisterRequest request) {
         User user = userService.register(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(new RegisterResponse(user.getId(), user.getEmail()));
+
+        return new RegisterResponse(user.getId(), user.getEmail());
     }
 
+    @ResponseStatus(HttpStatus.OK) // 執行期本來就是 200；有 @ApiResponse 時不寫，springdoc 會把 200 從文件拿掉
+    @ApiResponse(
+            responseCode = "400",
+            description = "無效的請求，缺少必要欄位或格式錯誤",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(
+            responseCode = "401",
+            description = "帳號或密碼錯誤",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @PostMapping("/login")
-    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
+    public LoginResponse login(@Valid @RequestBody LoginRequest request) {
         User user = userService.login(request);
-
         String token = jwtTokenProvider.generateToken(user.getEmail(), user.getId());
 
         // TODO: refresh token先保留，這是進階主題
-        return ResponseEntity.status(HttpStatus.OK).body(new LoginResponse(token, ""));
+        return new LoginResponse(token, "");
     }
 }
