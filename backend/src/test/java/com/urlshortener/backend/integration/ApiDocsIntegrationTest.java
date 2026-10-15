@@ -1,0 +1,52 @@
+package com.urlshortener.backend.integration;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+@AutoConfigureMockMvc
+@TestPropertySource(properties = {"springdoc.api-docs.enabled=true"})
+public class ApiDocsIntegrationTest extends IntegrationTestBase {
+
+    @SuppressWarnings("SpringJavaInjectionPointsAutowiringInspection")
+    @Autowired
+    MockMvc mockMvc;
+
+    @Test
+    void apiDocs_shouldBePublicWhenEnabled() throws Exception {
+        mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
+    }
+
+    @Test
+    void protectedEndpoint_shouldInheritGlobalBearerAuth() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                // 規則還在：全域要求 bearerAuth
+                .andExpect(jsonPath("$.security[0].bearerAuth").exists())
+                // 受保護的 endpoint 沒有自己蓋掉規則（全域＋排除：只有公開的才標）
+                .andExpect(jsonPath("$.paths['/api/urls'].post.security").doesNotExist());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/api/auth/register, post", "/api/auth/login, post", "/{shortCode}, get"})
+    void publicEndpoint_shouldOptOutOfBearerAuth(String path, String method) throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(jsonPath("$.paths['%s'].%s.security", path, method).isArray())
+                .andExpect(jsonPath("$.paths['%s'].%s.security", path, method).isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/api/auth/login, post", "/api/urls/{code}/stats, get"})
+    void endpointWithApiResponse_shouldStillDocument200(String path, String method) throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(jsonPath("$.paths['%s'].%s.responses['200']", path, method)
+                        .exists());
+    }
+}
