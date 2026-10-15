@@ -261,7 +261,7 @@ src/main/java/com/urlshortener/
 - [x] **P3-03** Implement `AnalyticsController` — `GET /api/urls/{code}/stats`
 - [x] **P3-04** Add structured JSON logging with Logback + MDC (requestId, userId)
 - [x] **P3-05** Expose `/actuator/health` and `/actuator/metrics` endpoints
-- [ ] **P3-06** Integrate SpringDoc OpenAPI → Swagger UI at `/swagger-ui.html`
+- [x] **P3-06** Integrate SpringDoc OpenAPI → Swagger UI at `/swagger-ui.html`
 
 ### 🟩 Phase 4 — Polish & Production-Ready (Week 6)
 
