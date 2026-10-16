@@ -30,6 +30,18 @@
 - **Redirect 用 302 not 301：** 保留未來統計每次點擊的可能（301 會被瀏覽器快取、跳過 server）
 - **Alias 與 shortCode 共用查詢命名空間：** 建立時查兩欄（`existsByCustomAlias || existsByShortCode`），
   redirect 先查 `short_code` 再查 `custom_alias`
+- **命名空間不變式（P3.5-01，2026-10-16 定案，學習者選 A；commit `918921a`）：** 精確的寫法是「同一字串不可指向兩個**不同**的 URL」。
+  跨欄**沒有** DB constraint → **兩條寫入路徑都查另一欄**：建 alias 時查 `short_code`；產碼迴圈 `while (isTaken(code))`，
+  `isTaken = RESERVED.contains(code) || existsByCustomAlias(code)`。同一列自己撞自己（alias = 自己的 short_code）擋不到也無害。
+  **明文接受的剩餘 race：**「建立 alias V」與「序列剛好產生 V」同時進行 → READ COMMITTED 下兩邊都看不到對方 → 兩筆都 commit，
+  alias 擁有者受害（`short_code` 先查）。接受理由：需要時間（~5 ms 視窗）與值同時巧合、無法刻意觸發（攻擊者不知道受害者未送出的 alias）、
+  受害者第一次點就發現。**升級成登記表（方案 B：`codes(code PRIMARY KEY)`，兩路徑同交易寫入，注意 transaction poisoning → `ON CONFLICT DO NOTHING`）
+  的觸發條件：出現第三條寫入路徑（例如可修改 alias、P4-04 若釋放停用的 code），或偵測查詢找到碰撞。**
+  偵測查詢：`SELECT ... FROM urls a JOIN urls s ON s.short_code = a.custom_alias WHERE a.id <> s.id`（dev DB 2026-10-16：0 筆）。
+  未選 C（alias 須含非 Base62 字元＋`CHECK`）：犧牲命名自由且對既有 alias 是 breaking change。「改成先查 alias」不是修法（受害者換人）。
+  守門測試：`GeneratedCodeAliasCollisionIntegrationTest`（真序列：偷看 `n = nextId()`、alias = `Base62(n+2)`；**不可用 `setval` 往回撥**——
+  序列不 rollback＋共用容器 → 其他 class 撞 PK、依執行順序 flaky）＋`UrlServiceTest.generateShortUrl_shouldTakeNextId_whenEncodedCodeIsExistingAlias`
+  （stub 只能寫 `"go"`；`anyString()` → 迴圈永不停）
 - **Security filter 的註冊方式（2026-08-23 定案）：** 現況 `RateLimitFilter` 與 `JwtAuthenticationFilter`
   都是 `new` 出來的、不是 bean——這是最簡單的防雙重註冊做法，但**代價是拿不到 Spring lifecycle callback**
   （`@PostConstruct` / `@PreDestroy` / `DisposableBean` 全部不會觸發）。
@@ -114,9 +126,9 @@
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）與 `docs/code-review-2026-10-16.md`（標「§F@10-16」者））
 
-- 🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）：`UrlService` 只在建 alias 時查 `existsByShortCode`，產碼迴圈只查 `RESERVED`
-  → 序列走到 `Base62(386) = "go"` 時，陌生人的新 URL 拿到 short_code `go`，redirect 先查 `short_code` → alias `go` 靜默轉去陌生人的網址、擁有者看 stats 變 403。
-  P2-09 筆記 §6「讓同一字串不可能同時存在於兩欄」的宣稱是錯的（只推了一側）。原本記為「低機率 race」是低估——它是確定會發生的
+- ~~🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）~~ → **P3.5-01 已修（2026-10-16，commit `918921a`）**，決策見上方架構決策區「命名空間不變式」。
+  原問題：產碼迴圈只查 `RESERVED` → `Base62(386) = "go"` 搶走 alias `go`，redirect 先查 `short_code` → 靜默轉去陌生人的網址。
+  P2-09 筆記 §6 的錯誤宣稱已更正（刪除線保留＋更正段落）。教訓：**驗證不變式要列出所有寫入路徑**，不是問「我在哪裡檢查過」
 - 🔴 **`jwt.secret` fallback 是已 commit 的字串、`.env.example` 沒有 `JWT_SECRET`**（§F2@10-16 → **P3.5-02**，P4-02 之前必修）
 - 🟠 **登入／註冊沒有限流**（§F3@10-16 → **P3.5-03**）：BCrypt-12 本機實測 ≈ 267 ms CPU／次 → 每秒 50 次錯誤密碼 ≈ 13 核心；
   email 不存在時不跑 BCrypt → 時序可列舉帳號（但 register 409 本來就洩漏）。加限流時別和 `POST /api/urls` 共用 IP bucket
@@ -192,7 +204,8 @@
   讓 `short_code` 變 nullable），因 ② 無聲存在 5 個月；2026-09-30 以 `DROP SCHEMA public CASCADE` 重建 dev DB 清除
 - ⚠️ **（P2.5-05 課中發現）「`short_code` 與 `custom_alias` 共用命名空間」沒有任何 DB constraint 在守。**
   兩個 unique constraint 各管各的欄位。當時只看到「建 alias 時先查後寫」的 race、評為低機率——
-  **2026-10-16 phase review 發現另一側完全沒檢查（確定會發生），已升級為 §F1@10-16 → P3.5-01**（見本節第一條）
+  **2026-10-16 phase review 發現另一側完全沒檢查（確定會發生），已升級為 §F1@10-16 → P3.5-01**（見本節第一條）。
+  P3.5-01 後兩側都在應用層檢查，**仍然沒有 DB constraint**——同時寫入的 race 為明文接受（見架構決策區）
 - **§F8 決策（2026-10-01，P3-01 課中，學習者拍板）：** cache key 改 `url:v2:{code}`（舊 `url:{code}` 純字串交給 12h TTL 清掉，
   代價是部署後一次 cold cache）；value 改 JSON `{"id","originalUrl"}`，型別是 `RedisCacheService` 內的
   **private 巢狀 `record CachedUrl`**（不直接序列化 domain `Url`——domain 改名會悄悄變成 cache breaking change）；
@@ -536,6 +549,15 @@
 - **2026-10-16 phase review（Phase 2.5＋3）：** `docs/code-review-2026-10-16.md`，9 個 findings（🔴×2、🟠×3、🟡×3、🧭×1）
   → 新增 **Phase 3.5 Hardening Sprint（P3.5-01～08）**，前緣改為 **P3.5-01**（alias 被自動碼搶走）；P3.5-01／02 必須在 P4-02 之前完成，
   其餘可與 Phase 4 穿插。§F9 掛在 P4-04 開工第一件事
+- **P3.5-01 已完成實作**（授課 2026-10-16，單日完成；學習者自己 commit `918921a`（紅燈 integration test＋修法＋unit test 同一個 commit）；
+  筆記 `P3.5-01-generated-code-alias-collision.md`；`./gradlew check` 通過：99/99、JaCoCo 行 87.0%（分支 72.0%）；dev DB 偵測查詢 0 筆；
+  P2-09 §6 已由導師更正。**checkbox 由學習者自行勾選。**）導師應學習者要求在產碼迴圈上方加註解（只加註解，formatter 預覽確認）。
+  未回報：unit test 的紅燈實驗。
+  **重複犯的錯（建議進 weak-spots）：** **預測題持續跳過**（P3-06 起的模式，本課兩次）；回答「我不知道」→ 導師直接給答案（攻擊者分析、Fermi 估算）；
+  驗收題「為什麼查兩欄 ≠ 不可能相同」一開始看不懂題意——**問「舊做法為什麼不夠」時要給填空骨架**，學習者容易改答「新做法做了什麼」。
+  新錯：紅燈測試選 unit test、第一版紅燈紅在 `DuplicateAliasException`（B 傳了 `alias`）、「第一位不會是 A」（大小寫）、「兩個都不通過」（實為 `||`）、
+  SQL 逗號 join 只 SELECT 一邊、Javadoc「上一個測試」放在檔尾（已改）。暖身（P3-06）兩題都只答一半。
+  亮點：READ COMMITTED 時間軸、`n+2`、`setval` 往回撥的風險、自推「同列自撞無害」、自己抽 `isTaken`、紅燈預測正確
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
