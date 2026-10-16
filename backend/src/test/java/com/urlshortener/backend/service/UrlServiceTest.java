@@ -154,6 +154,32 @@ public class UrlServiceTest {
     }
 
     /**
+     * 驗「產生的 shortCode 撞到既有 alias 時會重新取 id」（P3.5-01）。
+     * 與 generateShortUrl_shouldTakeNextId_whenEncodedCodeIsReserved 成對：那個守 RESERVED 分支，這個守existsByCustomAlias 分支。
+     */
+    @Test
+    void generateShortUrl_shouldTakeNextId_whenEncodedCodeIsExistingAlias() {
+        // ── Arrange ──────────────────────────────
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
+
+        // encode(386) = "go"（已是別人的 alias）→ 觸發 while
+        // encode(387) = "gp"（沒 stub → 預設 false → 可用）
+        when(mockRepo.nextId()).thenReturn(386L, 387L);
+        when(mockRepo.existsByCustomAlias("go")).thenReturn(true);
+        when(mockRepo.save(any(Url.class))).thenReturn(new Url());
+
+        // ── Act ──────────────────────────────────
+        service.generateShortUrl(request, "test@test.com");
+
+        // ── Assert ───────────────────────────────
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockRepo).save(captor.capture());
+        assertThat(captor.getValue().getShortCode()).isEqualTo("gp");
+
+        verify(mockRepo, times(2)).nextId();
+    }
+
+    /**
      * 驗 §F8：cache 命中時回傳的 Url 帶有 id（P3-01 記錄 ClickEvent 需要 url_id），而且完全不碰 DB。
      * 只斷言回傳值不夠：「先查 DB、查不到再看 cache」的寫法也會綠燈 ——
      * 未 stub 的 repository 方法預設回 Optional.empty()，最後一樣落到 cache、回傳一樣的結果。
