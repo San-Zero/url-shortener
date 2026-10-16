@@ -2,8 +2,8 @@
 
 > **Tech Stack:** Java 21 + Spring Boot 3.x
 > **Role:** Backend Architect / Engineer
-> **Document Version:** v1.2 — added B-07 OAuth 2.0 social-login elective, learner-requested (2026-07-12). v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
-> **Status:** Phase 1–2 complete; hardening before Phase 3
+> **Document Version:** v1.3 — added Phase 3.5 Hardening Sprint after the 2026-10-16 phase review (`docs/code-review-2026-10-16.md`). v1.2 — added B-07 OAuth 2.0 social-login elective, learner-requested (2026-07-12). v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
+> **Status:** Phase 1–3 complete; hardening (Phase 3.5) before Phase 4
 
 ---
 
@@ -263,12 +263,26 @@ src/main/java/com/urlshortener/
 - [x] **P3-05** Expose `/actuator/health` and `/actuator/metrics` endpoints
 - [x] **P3-06** Integrate SpringDoc OpenAPI → Swagger UI at `/swagger-ui.html`
 
+### 🟪 Phase 3.5 — Hardening Sprint (2026-10-16 Phase Review Follow-up)
+
+> Findings, teaching angles, and acceptance criteria: `docs/code-review-2026-10-16.md` (§F1–F8; §F9 is attached to P4-04).
+> P3.5-01 and P3.5-02 come BEFORE P4-02 — P4-02 puts the app into compose, the first place a missing `JWT_SECRET` would go unnoticed. The rest may interleave with Phase 4.
+
+- [ ] **P3.5-01** Generated short codes never collide with existing aliases — today `UrlService` checks alias→short_code at alias creation only, so the sequence later hands an alias (e.g. `go` = Base62(386)) to a stranger and lookup order silently redirects the alias to the stranger's URL; red test first, pick a namespace guarantee, check existing rows, correct the P2-09 note §6 claim — review §F1
+- [ ] **P3.5-02** Remove the committed `JWT_SECRET` fallback: startup must fail without it; add `JWT_SECRET` to `.env.example`; give tests their own value (CI has no `.env`); explicit UTF-8 for the key bytes — review §F2
+- [ ] **P3.5-03** Rate-limit `POST /api/auth/login` and `/register` with buckets separate from `POST /api/urls` (BCrypt-12 ≈ 267 ms CPU per attempt → brute force + CPU amplification); record a decision on login timing enumeration — review §F3
+- [ ] **P3.5-04** `UserService.register`: catch `DataIntegrityViolationException` → `DuplicateEmailException` (concurrent duplicate registration is a 500 today); decide on email case-insensitivity — review §F4
+- [ ] **P3.5-05** `V3` migration: composite index `(url_id, clicked_at)` on `click_events`; before/after `EXPLAIN (ANALYZE, BUFFERS)` on seeded data in the learning note; pin the index with a test — review §F5
+- [ ] **P3.5-06** CI runs `./gradlew check` (coverage gate + `spotlessCheck` are not enforced in CI today); keep the job name `test` (required check) — review §F6
+- [ ] **P3.5-07** Unit tests under Mockito strict stubs (`MockitoExtension`); resolve every stale stub it surfaces — review §F7
+- [ ] **P3.5-08** `RedisCacheService.set`: < 1 s of remaining lifetime truncates to `EX 0` → Redis error → redirect 500; read the clock once, decide the sub-second policy, make time controllable in tests — review §F8
+
 ### 🟩 Phase 4 — Polish & Production-Ready (Week 6)
 
 - [ ] **P4-01** Write `Dockerfile` (multi-stage build, JRE 21 slim base)
 - [ ] **P4-02** Finalize `docker-compose.yml` with health checks and env config
 - [ ] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format — also unify the **filter-layer** error path (`AuthenticationEntryPoint` / `AccessDeniedHandler`), which `@RestControllerAdvice` cannot reach; move `ErrorResponse` out of `interfaces.rest` so `infrastructure.security` can share it without an inverted dependency (found 2026-08-12 during P2.5-01); **fix the `@ExceptionHandler(Exception.class)` catch-all that flattens Spring MVC framework exceptions to 500** — `NoResourceFoundException` (404), `HttpRequestMethodNotSupportedException` (405), `HttpMediaTypeNotSupportedException` (415), `MissingServletRequestParameterException` (400) all currently return 500; extend `ResponseEntityExceptionHandler` or honour `ErrorResponse.getStatusCode()` in the catch-all (found 2026-08-22 during P2.5-03 review)
-- [ ] **P4-04** Implement soft-delete for URLs (`is_active = false`)
+- [ ] **P4-04** Implement soft-delete for URLs (`is_active = false`) — first, pay the design debt in review 2026-10-16 §F9: `UrlService.findByShortCode` returns a half-empty `Url` on cache hit (`userId` null, `isActive` always true) → rename to `resolveForRedirect` + dedicated `RedirectTarget` record, introduce a cache port so `UrlService` stops importing `RedisCacheService`, add the ArchUnit rule; evict the cache on deactivation
 - [ ] **P4-05** Write README: architecture overview, setup guide, API reference
 - [ ] **P4-06** Deploy to a cloud VM (AWS EC2 or GCP Compute Engine) — stretch goal
 
@@ -281,7 +295,7 @@ src/main/java/com/urlshortener/
 - [ ] **B-05** Load-test the p99 < 50 ms redirect NFR with k6/wrk; read results via Actuator metrics
 - [ ] **B-06** Non-enumerable short codes (Feistel permutation over the ID before Base62)
 - [ ] **B-07** OAuth 2.0 social login (Google/GitHub) via Spring Security OAuth2 Client — provider callback → link/create local `User` → issue our own JWT (keeps existing stateless auth); teaching map in tutor `ROADMAP.md` — learner elective, added 2026-07-12
-- [ ] **B-08** Make Redis a soft dependency — `RedisCacheService.get`/`set` catch `DataAccessException` (connection failure, `RedisSystemException`, `QueryTimeoutException`) and degrade to DB (a failed `set` after a successful DB read must not 500); set a short `spring.data.redis.timeout` (default is 60 s: a hung Redis held every redirect for 60.0 s); counter + sampled WARN instead of one log line per request; keep `toJson`'s `IllegalStateException` fail-fast. Test the hung case with a paused Testcontainers Redis, not a stopped one. Found 2026-10-09 during P3-05 (stopped Redis → 500 in ~4 ms, paused Redis → 500 after 60 s); learner decision: Backlog, after P3-05
+- [ ] **B-08** Make Redis a soft dependency — `RedisCacheService.get`/`set` catch `DataAccessException` (connection failure, `RedisSystemException`, `QueryTimeoutException`) and degrade to DB (a failed `set` after a successful DB read must not 500); set a short `spring.data.redis.timeout` (default is 60 s: a hung Redis held every redirect for 60.0 s); counter + sampled WARN instead of one log line per request; keep `toJson`'s `IllegalStateException` fail-fast. Test the hung case with a paused Testcontainers Redis, not a stopped one. Found 2026-10-09 during P3-05 (stopped Redis → 500 in ~4 ms, paused Redis → 500 after 60 s); learner decision: Backlog, after P3-05. Do P3.5-08 first: once `DataAccessException` is caught, its `EX 0` error would be masked rather than fixed (review 2026-10-16 §F8)
 
 ---
 

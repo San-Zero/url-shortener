@@ -112,17 +112,28 @@
   P3-04 的 `JwtAuthenticationFilterTest` 改用**真的 `JwtTokenProvider`**＋真的舊格式 token（學習者自己的選擇，比導師建議的 mock 好）避開了它；
   便宜、確定、無 I/O 的協作者不需要 mock
 
-## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`）
+## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）與 `docs/code-review-2026-10-16.md`（標「§F@10-16」者））
 
-- `GET /api/urls/**` permitAll 與 P3 stats / P4 dashboard 相撞；redirect 該搬根路徑 → **P2.5-01（§F1）**
+- 🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）：`UrlService` 只在建 alias 時查 `existsByShortCode`，產碼迴圈只查 `RESERVED`
+  → 序列走到 `Base62(386) = "go"` 時，陌生人的新 URL 拿到 short_code `go`，redirect 先查 `short_code` → alias `go` 靜默轉去陌生人的網址、擁有者看 stats 變 403。
+  P2-09 筆記 §6「讓同一字串不可能同時存在於兩欄」的宣稱是錯的（只推了一側）。原本記為「低機率 race」是低估——它是確定會發生的
+- 🔴 **`jwt.secret` fallback 是已 commit 的字串、`.env.example` 沒有 `JWT_SECRET`**（§F2@10-16 → **P3.5-02**，P4-02 之前必修）
+- 🟠 **登入／註冊沒有限流**（§F3@10-16 → **P3.5-03**）：BCrypt-12 本機實測 ≈ 267 ms CPU／次 → 每秒 50 次錯誤密碼 ≈ 13 核心；
+  email 不存在時不跑 BCrypt → 時序可列舉帳號（但 register 409 本來就洩漏）。加限流時別和 `POST /api/urls` 共用 IP bucket
+- 🟠 **`UserService.register` 沒 catch `DataIntegrityViolationException`**（§F4@10-16 → **P3.5-04**）：連點註冊 → 500；email UNIQUE 區分大小寫
+- 🟠 **`click_events` 只有 `(url_id)` 索引**（§F5@10-16 → **P3.5-05**）：7 天查詢成本 ∝ 該 URL 全歷史點擊數；`MigrationIntegrationTest` 是空方法、沒釘任何索引
+- 🟡 **`RedisCacheService.set` 剩餘壽命 < 1 秒 → `EX 0`**（§F8@10-16 → **P3.5-08**）：`toSeconds()` 捨去，Redis 回 `ERR invalid expire time`
+  （拋棄式容器實測）→ redirect 500；`:40`／`:48` 兩次 `now()`。B-08 的 catch 會把它蓋掉而不是修好 → 先做 P3.5-08
+- ~~`GET /api/urls/**` permitAll 與 P3 stats / P4 dashboard 相撞~~ → **P2.5-01 已修**（2026-10-16 phase review 驗收）。
+  前綴版的同型問題仍在：`POST /api/auth/**` 整段公開，B-01 加需要身分的 auth 端點時要逐條列
 - ~~`application.yaml` 的 `logging:` 巢狀在 `spring:` 底下 → 整段靜默失效~~ → **P2.5-02 已修（2026-08-20）**。
   課中發現這是**兩層**靜默失效疊在一起：命名空間錯了之外，`org.hibernate.type.descriptor.sql.BasicBinder`
   是 **Hibernate 5** 的 logger 名，Boot 3.x（Hibernate 6）已改名為 **`org.hibernate.orm.jdbc.bind`**
   （結果取值則是 `org.hibernate.orm.jdbc.extract`）。修好外層後內層仍是死的，而且不會有任何徵兆。
   **驗證設定生效的手法（可重複使用）：看輸出的「形狀」——沒有時間戳前綴的行不是 logger 印的**
-- **`org.hibernate.orm.jdbc.bind: TRACE` 會印出查詢參數實際值（含 email 等 PII）**，目前留在主
-  `application.yaml` 並以 `# TODO:` 標記；**P4-02 拆 profile 時必須移出主設定檔**
-- `RateLimitFilter`：`getRemoteHost()`、子字串路徑比對、`@Component` Filter 雙重註冊 → **P2.5-03（§F3）**。
+- **`org.hibernate.orm.jdbc.bind: TRACE` 會印出查詢參數實際值（含 email 等 PII）**——~~留在主 `application.yaml`~~ →
+  P3-04 已移到 `application-dev.yaml`（2026-10-16 驗收）。正式設定檔永遠不可出現這個 logger
+- `RateLimitFilter`：`getRemoteHost()`、子字串路徑比對、`@Component` Filter 雙重註冊 → **P2.5-03（§F3）已修**（2026-10-16 驗收）。
   **2026-08-21 課中查證（Boot 3.5.11 / Security 6.5.8 / Tomcat 10.1.52 sources）：**
   ① **review §F3 有一處需修正**——`getRemoteHost()` 在 Boot 內嵌 Tomcat **不會**觸發反向 DNS
   （`Connector.enableLookups` 預設 `false`），現況與 `getRemoteAddr()` 回傳完全相同。改它的理由是
@@ -179,10 +190,9 @@
   ⑥ Hibernate `ddl-auto: validate` **不驗 nullability**，抓不到那類 drift。
   **歷史事件：** 學習者 dev DB 曾有一筆從未進 git 的幽靈 `V2__allow_nullable_short_code.sql`（2026-04-05 套用，
   讓 `short_code` 變 nullable），因 ② 無聲存在 5 個月；2026-09-30 以 `DROP SCHEMA public CASCADE` 重建 dev DB 清除
-- ⚠️ **新發現（P2.5-05 課中，尚未登記為任務）：「`short_code` 與 `custom_alias` 共用命名空間」沒有任何 DB constraint 在守。**
-  兩個 unique constraint 各管各的欄位；跨欄碰撞（申請的 alias 等於別人的 short_code）只靠 `UrlService:62` 的
-  `exists` 先查後寫，有 race。機率低（alias 須剛好等於序列同時產出的 code），但它是「沒有 constraint 執行的規則
-  只是註解」的活教材。待學習者決定是否登記 Backlog
+- ⚠️ **（P2.5-05 課中發現）「`short_code` 與 `custom_alias` 共用命名空間」沒有任何 DB constraint 在守。**
+  兩個 unique constraint 各管各的欄位。當時只看到「建 alias 時先查後寫」的 race、評為低機率——
+  **2026-10-16 phase review 發現另一側完全沒檢查（確定會發生），已升級為 §F1@10-16 → P3.5-01**（見本節第一條）
 - **§F8 決策（2026-10-01，P3-01 課中，學習者拍板）：** cache key 改 `url:v2:{code}`（舊 `url:{code}` 純字串交給 12h TTL 清掉，
   代價是部署後一次 cold cache）；value 改 JSON `{"id","originalUrl"}`，型別是 `RedisCacheService` 內的
   **private 巢狀 `record CachedUrl`**（不直接序列化 domain `Url`——domain 改名會悄悄變成 cache breaking change）；
@@ -201,11 +211,11 @@
   → 重啟會丟 queue 內點擊。`@RequestHeader("User-Agent")` 預設必填，缺 header 會經 catch-all 變 500 → 要 `required = false`。
   `click_events.id` 是 BIGSERIAL → `ClickEventEntity` 需要 `@GeneratedValue(IDENTITY)`（`UrlEntity` 沒有，別照抄）。
   測非同步用 Awaitility（`spring-boot-starter-test` 3.5.11 已帶 4.2.2）。未做：`UrlService` 直接依賴 `RedisCacheService`（反向依賴，cache port 待議）
-- ⚠️ **新發現（2026-08-20，P2.5-02 課中，尚未登記為任務）：**
+- ⚠️ **新發現（2026-08-20，P2.5-02 課中；2026-10-16 登記為 P3.5-02，§F2@10-16）：**
   `jwt.secret: ${JWT_SECRET:my-super-secret-key-for-dev-only-1234}` 的 fallback 是**已 commit 進 repo 的字串**。
   正式環境若忘記設 `JWT_SECRET`，服務會**安靜地**用這個公開的密鑰啟動 → 任何看得到 repo 的人都能偽造 token。
   這是本堂「靜默失效」模式的同類，但後果嚴重得多。**建議做法：正式環境不給 fallback，讓它啟動失敗**
-  （fail fast 勝過 fail silent）。待學習者決定是否登記為 P-task 或 Backlog。
+  （fail fast 勝過 fail silent）。
   ⚠️ **P2.5-06 補充：「不給 fallback」不保證 fail fast。** 見下一條
 - 🔴 **`@ConfigurationProperties` 遇到解析不了的 placeholder 會保留字面值、不報錯**（2026-09-30 P2.5-06 課中查證）：
   spring-boot 3.5.11 `PropertySourcesPlaceholdersResolver.java:51-53` 以 `ignoreUnresolvablePlaceholders = true` 建 helper；
@@ -343,14 +353,14 @@
   ⑦ Spring 測試交易也認得 `jakarta.transaction.Transactional`（spring-test 6.2.16 `TransactionalTestExecutionListener:161` →
   spring-tx `AnnotationTransactionAttributeSource:86-90`），所以 import 錯了**不會報錯**，只是跟專案慣例不一致。
   ⑧ Mockito mock interface 時 `default` 方法也被 mock 掉（不執行實作）——把規則放進 port 的 `default` 方法會讓既有 stub 失效
-- ⚠️ **待辦（2026-10-06，P3-02 課中，學習者決定「先記下來」，未登記為 P-task / Backlog）：單元測試改用 `@ExtendWith(MockitoExtension.class)` ＋ `@Mock`。**
+- ⚠️ **待辦（2026-10-06，P3-02 課中；2026-10-16 登記為 P3.5-07，§F7@10-16）：單元測試改用 `@ExtendWith(MockitoExtension.class)` ＋ `@Mock`。**
   現況所有單元測試都在 `setUp` 手動 `mock(...)` → **沒有 strict stubs**。後果：stub 了 service 不會問的參數（例如查 `"my-blog"` 卻 stub
   `findByShortCode("b")`），測試照樣綠——只因 `Optional` 預設回 `empty()`。這個錯誤學習者**犯過兩次**（P3-01 Step 1 驗收、P3-02 的
   `findByCodeIncludingExpired` alias fallback 測試），`UrlServiceTest:205-222` 的長註解就是在解釋它——**靠人眼不夠**。
   實測（scratch 副本，Mockito 隨 Boot 3.5.11）：`MockitoExtension` 預設 STRICT_STUBS，同一段 stub 立刻
   `PotentialStubbingProblem: Strict stubbing argument mismatch`；stub 完全沒被呼叫則是 `UnnecessaryStubbingException`。
-  切換時舊測試若藏有無效 stub 會一起浮出來（這正是目的）。適合在 P3 收尾或 phase-review 時決定是否做
-- ⚠️ **待辦（2026-10-07，P3-02 收尾後，學習者決定「登記成 TODO」，未登記為 P-task / Backlog）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
+  切換時舊測試若藏有無效 stub 會一起浮出來（這正是目的）
+- ⚠️ **待辦（2026-10-07，P3-02 收尾後；2026-10-16 掛到 P4-04 開工第一件事，§F9@10-16——P4-04 停用端點若用它查擁有者，cache 命中時 `userId == null` → 隨 cache 狀態忽好忽壞的 403）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
   現在的名字有三個問題：① 看不出 cache 命中時回傳的 `Url` **只有 `id`、`originalUrl`**（P3-02 主題 5 踩到的坑）、也看不出會擋過期；
   ② 也會用 alias 查，「ShortCode」名不副實（`UrlServiceTest` 已有參數改名 `code` 的 TODO）；③ 與 `UrlRepository.findByShortCode`
   同名但語意不同（後者只查 `short_code` 欄、不走 cache、回完整物件）。
@@ -400,7 +410,8 @@
   後果：`main` 不能直接 push；CI 因外部因素壞掉時要先暫停 ruleset 才能合併
 - **JaCoCo（2026-10-07，commit `4c9e077`）：** `test` 結束後自動產生報告（`build/reports/jacoco/test/html/index.html`）；
   80% 行覆蓋率門檻 `jacocoTestCoverageVerification` 掛在 **`check`**，`lombok.config` 讓 Lombok 產生的程式碼不計入。
-  ⚠️ **CI 只跑 `./gradlew test` → 門檻在 CI 不生效**，只有本機跑 `check`／`build` 才會擋。新增沒有測試的類別時提醒學習者跑 `check`
+  ⚠️ **CI 只跑 `./gradlew test` → 門檻（與 `spotlessCheck`）在 CI 不生效**，只有本機跑 `check`／`build` 才會擋 → **P3.5-06（§F6@10-16）**。
+  修好之前，新增沒有測試的類別時提醒學習者跑 `check`
 - **ArchUnit：** `archunit-junit5:1.5.1`（聚合包；只加 `archunit` 核心會缺 `@AnalyzeClasses`/`@ArchTest`，
   只有 api 沒 engine 會 0 測試綠燈）。engine 以 JUnit Platform 1.14.4 編譯，Boot 3.5.11 BOM 釘在 1.12.2，實測可跑。
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
@@ -434,7 +445,7 @@
   以為 `@Testcontainers` 是必要元件、ArchUnit 依賴加成核心 `archunit`、紅燈實驗用 `@Component`（分不出 meta 與否）、
   `because()` 重述規則、「spotless hook 在 commit 之後執行」。
   亮點：主動質疑「`contextLoads()` 到底在測什麼、有沒有必要」；正確判斷重複註冊「今天沒有任何東西會發現」
-- **Phase 2.5 全部完成**（P2.5-07 已勾）。`phase-review` 未跑——開課時提過，學習者直接回答暖身題進 P3-01
+- **Phase 2.5 全部完成**（P2.5-07 已勾）。當時 `phase-review` 未跑（學習者直接進 P3-01）；七個修復已在 2026-10-16 的 review 補驗收，全部 ✅
 - **P3-01 已完成**（授課 2026-10-01 – 10-05；commits `af3b5b7`、`82551f9`、`ad285c1`、`4dba8ff`、`0fbdfc0`、`bb467be`、
   `45554a8`、`e7eab10`；筆記 `P3-01-async-click-recording.md`；`./gradlew test` 48/48、`spotlessCheck` 通過；
   `bootRun` 手動驗證由學習者確認成功。**checkbox 由學習者自行勾選。** 文件已於 `69aed54` commit）。
@@ -513,7 +524,7 @@
   留給 B-08 的開場問題：timeout 太短的代價（Redis 偶爾 0.6 秒 vs timeout 0.5 秒）
 - **P3-06 已完成**（授課 2026-10-13 – 10-16；學習者自己 commit：`f7fde21`、`334493a`、`fe49daf`、`6593454`、`57b664f`；
   筆記 `P3-06-openapi-docs-and-contract.md`；`./gradlew check` 通過：97/97、JaCoCo 行 87.0%（分支 70.5%）。
-  **checkbox 由學習者自行勾選。** → **Phase 3 全部完成**；建議進 Phase 4 前跑 `phase-review`（Phase 2.5 結束時沒跑）。
+  **checkbox 由學習者自行勾選。** → **Phase 3 全部完成**。
   導師應學習者要求（「檢查並補上缺失」）直接改了 controller：stats 補 403、`UrlController` 400 描述、`@ResponseStatus(OK)` 註解。
   **重複犯的錯（建議進 weak-spots）：** **整合測試沒繼承 `IntegrationTestBase`——第三次**（P3-04、P3-05、P3-06）；
   `AM`／IDE 自動 stage 空殼（`OpenApiConfig`、`ApiDocsIntegrationTest`）；IDE 補錯 import（`org.hibernate.annotations.Source`）。
@@ -522,6 +533,9 @@
   跳過「login 401 vs filter 401」、「401 範例怎麼修」→ 導師直接給答案。預測題常不寫預測、直接回報結果。
   亮點：選 C 理由正確（預設安全）、自己看出 `/swagger-ui.html` 巧合擋下、從截圖發現全部有鎖頭、
   規則測試未寫前先做紅燈並如實回報「沒有測試報錯」。
+- **2026-10-16 phase review（Phase 2.5＋3）：** `docs/code-review-2026-10-16.md`，9 個 findings（🔴×2、🟠×3、🟡×3、🧭×1）
+  → 新增 **Phase 3.5 Hardening Sprint（P3.5-01～08）**，前緣改為 **P3.5-01**（alias 被自動碼搶走）；P3.5-01／02 必須在 P4-02 之前完成，
+  其餘可與 Phase 4 穿插。§F9 掛在 P4-04 開工第一件事
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
