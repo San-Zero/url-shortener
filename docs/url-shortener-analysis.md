@@ -269,7 +269,7 @@ src/main/java/com/urlshortener/
 > P3.5-01 and P3.5-02 come BEFORE P4-02 — P4-02 puts the app into compose, the first place a missing `JWT_SECRET` would go unnoticed. The rest may interleave with Phase 4.
 
 - [x] **P3.5-01** Generated short codes never collide with existing aliases — today `UrlService` checks alias→short_code at alias creation only, so the sequence later hands an alias (e.g. `go` = Base62(386)) to a stranger and lookup order silently redirects the alias to the stranger's URL; red test first, pick a namespace guarantee, check existing rows, correct the P2-09 note §6 claim — review §F1
-- [ ] **P3.5-02** Remove the committed `JWT_SECRET` fallback: startup must fail without it; add `JWT_SECRET` to `.env.example`; give tests their own value (CI has no `.env`); explicit UTF-8 for the key bytes — review §F2
+- [x] **P3.5-02** Remove the committed `JWT_SECRET` fallback: startup must fail without it; add `JWT_SECRET` to `.env.example`; give tests their own value (CI has no `.env`); explicit UTF-8 for the key bytes — review §F2
 - [ ] **P3.5-03** Rate-limit `POST /api/auth/login` and `/register` with buckets separate from `POST /api/urls` (BCrypt-12 ≈ 267 ms CPU per attempt → brute force + CPU amplification); record a decision on login timing enumeration — review §F3
 - [ ] **P3.5-04** `UserService.register`: catch `DataIntegrityViolationException` → `DuplicateEmailException` (concurrent duplicate registration is a 500 today); decide on email case-insensitivity — review §F4
 - [ ] **P3.5-05** `V3` migration: composite index `(url_id, clicked_at)` on `click_events`; before/after `EXPLAIN (ANALYZE, BUFFERS)` on seeded data in the learning note; pin the index with a test — review §F5

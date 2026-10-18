@@ -129,7 +129,8 @@
 - ~~🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）~~ → **P3.5-01 已修（2026-10-16，commit `918921a`）**，決策見上方架構決策區「命名空間不變式」。
   原問題：產碼迴圈只查 `RESERVED` → `Base62(386) = "go"` 搶走 alias `go`，redirect 先查 `short_code` → 靜默轉去陌生人的網址。
   P2-09 筆記 §6 的錯誤宣稱已更正（刪除線保留＋更正段落）。教訓：**驗證不變式要列出所有寫入路徑**，不是問「我在哪裡檢查過」
-- 🔴 **`jwt.secret` fallback 是已 commit 的字串、`.env.example` 沒有 `JWT_SECRET`**（§F2@10-16 → **P3.5-02**，P4-02 之前必修）
+- ~~🔴 **`jwt.secret` fallback 是已 commit 的字串、`.env.example` 沒有 `JWT_SECRET`**（§F2@10-16 → **P3.5-02**）~~ → **P3.5-02 已修（2026-10-18，commit `0de73d7`）**，
+  決策與實測見下方「P3.5-02 決策與實測」。舊字串仍在 git 歷史——**永遠不可用於任何真實環境**
 - 🟠 **登入／註冊沒有限流**（§F3@10-16 → **P3.5-03**）：BCrypt-12 本機實測 ≈ 267 ms CPU／次 → 每秒 50 次錯誤密碼 ≈ 13 核心；
   email 不存在時不跑 BCrypt → 時序可列舉帳號（但 register 409 本來就洩漏）。加限流時別和 `POST /api/urls` 共用 IP bucket
 - 🟠 **`UserService.register` 沒 catch `DataIntegrityViolationException`**（§F4@10-16 → **P3.5-04**）：連點註冊 → 500；email UNIQUE 區分大小寫
@@ -224,12 +225,8 @@
   → 重啟會丟 queue 內點擊。`@RequestHeader("User-Agent")` 預設必填，缺 header 會經 catch-all 變 500 → 要 `required = false`。
   `click_events.id` 是 BIGSERIAL → `ClickEventEntity` 需要 `@GeneratedValue(IDENTITY)`（`UrlEntity` 沒有，別照抄）。
   測非同步用 Awaitility（`spring-boot-starter-test` 3.5.11 已帶 4.2.2）。未做：`UrlService` 直接依賴 `RedisCacheService`（反向依賴，cache port 待議）
-- ⚠️ **新發現（2026-08-20，P2.5-02 課中；2026-10-16 登記為 P3.5-02，§F2@10-16）：**
-  `jwt.secret: ${JWT_SECRET:my-super-secret-key-for-dev-only-1234}` 的 fallback 是**已 commit 進 repo 的字串**。
-  正式環境若忘記設 `JWT_SECRET`，服務會**安靜地**用這個公開的密鑰啟動 → 任何看得到 repo 的人都能偽造 token。
-  這是本堂「靜默失效」模式的同類，但後果嚴重得多。**建議做法：正式環境不給 fallback，讓它啟動失敗**
-  （fail fast 勝過 fail silent）。
-  ⚠️ **P2.5-06 補充：「不給 fallback」不保證 fail fast。** 見下一條
+- ~~⚠️ **新發現（2026-08-20，P2.5-02 課中）：`jwt.secret` 的 fallback 是已 commit 進 repo 的字串**~~ → **P3.5-02 已修**（`0de73d7`，見下方「P3.5-02 決策與實測」）。
+  ⚠️ **P2.5-06 補充仍然有效：「不給 fallback」不保證 fail fast。** 見下一條
 - 🔴 **`@ConfigurationProperties` 遇到解析不了的 placeholder 會保留字面值、不報錯**（2026-09-30 P2.5-06 課中查證）：
   spring-boot 3.5.11 `PropertySourcesPlaceholdersResolver.java:51-53` 以 `ignoreUnresolvablePlaceholders = true` 建 helper；
   `@Value` 則會丟 `Could not resolve placeholder`。實例：datasource 沒設 `DB_USER` → PostgreSQL 收到帳號 `"${DB_USER}"`。
@@ -237,6 +234,29 @@
   `Keys.hmacShaKeyFor` 的 ≥256 bits 檢查（`Keys.java:59-80`）擋著——`${JWT_SECRET}` 13 bytes 會被擋，
   但 `${APP_SECURITY_JWT_SIGNING_SECRET}` 34 bytes 會通過 → 用 repo 裡的字串當簽章金鑰。
   `JwtTokenProvider` 目前用 `@Value`，**重構成 properties class 時務必加邊界檢查**
+- **P3.5-02 決策（2026-10-18 實作完成，commit `0de73d7`）：** `application.yaml` 為 `secret: ${JWT_SECRET}`（無 fallback；學習者沒加 why 註解）；
+  dev 的值放 `.env`（`openssl rand -base64 32` 的輸出值）；`.env.example` 的 `JWT_SECRET=` **留空**（看起來像真值的佔位字串＝另一把公開金鑰；
+  佔位值 ≥ 32 bytes 會靜默啟動）；**不**在 `application-dev.yaml` 放 dev secret（又是可用的 commit 金鑰＋誤開 dev profile 即 fail silent）；
+  測試值由 `IntegrationTestBase` 的 `@TestPropertySource(properties = "jwt.secret=test-only-secret-not-for-production-0123456789")` 提供；
+  `getBytes(StandardCharsets.UTF_8)`。原則（可達性）：危險與否看**正式環境的程式路徑走不走得到它**——測試值在 `src/test`，不進 `bootJar`。
+  **P4-02 必須接住：** compose 傳 `JWT_SECRET` 進 container 時別讓「沒設」變成「空字串」而換掉錯誤訊息——考慮 `${JWT_SECRET:?…}`（開場題已留在筆記 §9，未作答）
+- **P3.5-02 課中實測補充（2026-10-17～18）：**
+  ① **留空 ≠ 沒設**（spring-core 6.2.16 `StandardEnvironment`）：`JWT_SECRET=` 已 export → `${JWT_SECRET}` 解析成 `""`、**Spring 不報錯**，改由 jjwt `WeakKeyException: ... 0 bits` 擋下；
+  沒設才是 `Could not resolve placeholder`。環境變數 `JWT_SECRET` 也能**直接**滿足 `${jwt.secret}`（relaxed 對應）。
+  ② jjwt 0.12.6 `Keys.hmacShaKeyFor` **依長度選演算法**：≥ 32 bytes HS256、≥ 48 HS384、≥ 64 **HS512**（`signWith(key)` 跟著變，token 115 → 158 字元）；
+  `openssl rand -base64 48`（64 字元）會默默換成 HS512。簽／驗一次 5–7 µs 與長度無關；純 HMAC < 1 µs。
+  RFC 2104：金鑰長於 block size 先 hash（實測 `HMAC-SHA256(256-byte key) == HMAC-SHA256(SHA-256(key))`）→ 加長不加強度。
+  ③ Java 21：`LANG=C` 仍是 UTF-8（JEP 400）；只有 `-Dfile.encoding=COMPAT`＋`LANG=C` 變 US-ASCII（`"密鑰-secret"` 13 → 9 bytes）。
+  做這種實驗時字串要用 `\uXXXX` 跳脫——source-file 模式下原始碼本身也會被用 US-ASCII 讀壞
+- **P3.5-02 備課實測（2026-10-16，scratch 副本，`env -u JWT_SECRET`，yaml 改成 `${JWT_SECRET}`）：**
+  ① `@Value` 啟動失敗訊息是 `Could not resolve placeholder 'JWT_SECRET' in value "${JWT_SECRET}" <-- "${jwt.secret}"`（兩層都點名）→ 驗收第一條靠 `@Value` 即達成。
+  ② 拿掉 fallback → 99 個測試紅 34 個＝**全部 12 個整合測試 class**；3 個 `@WebMvcTest` 與 unit test（`ReflectionTestUtils` 自塞 secret）照綠。
+  ③ 測試 secret 放哪（三種實測）：**`IntegrationTestBase` 的 `@SpringBootTest(properties=…)` → 紅 9 個**＝剛好是自己再宣告 `@SpringBootTest` 的三個子類別
+  （`ActuatorIntegrationTest`、`RequestIdHeaderIntegrationTest`、`StructuredLoggingIntegrationTest`：最近的那個 annotation 勝出、屬性**不合併**）；
+  **base 加 `@TestPropertySource(properties=…)` → 全綠**（與子類別的 `@SpringBootTest(properties)` 疊加）；
+  **新建 `src/test/resources/application.yaml` → 紅 38 個**——同名檔在 test classpath 前面，**整個遮蔽 main 的 `application.yaml`**
+  （`Could not resolve placeholder 'cache.ttl-hours'`），連 `RedirectControllerTest`（WebMvcTest，讀 `app.short-code.pattern`）也紅。
+  未實測：Gradle `test { environment … }`、`src/test/resources/config/application.yaml`——學習者選到時先實測再背書
 - **`postgres` image 的 `POSTGRES_USER`/`POSTGRES_PASSWORD` 只在資料目錄為空時使用一次**
   （entrypoint `docker-entrypoint.sh:258-259,351,380`，看到 `PG_VERSION` 就 "Skipping initialization"）。
   只改 `.env` 再重建 container，新密碼被無聲忽略。要換：`ALTER USER` 或 `docker compose down -v`（刪資料）。
@@ -430,7 +450,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-16；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-18；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -558,6 +578,14 @@
   新錯：紅燈測試選 unit test、第一版紅燈紅在 `DuplicateAliasException`（B 傳了 `alias`）、「第一位不會是 A」（大小寫）、「兩個都不通過」（實為 `||`）、
   SQL 逗號 join 只 SELECT 一邊、Javadoc「上一個測試」放在檔尾（已改）。暖身（P3-06）兩題都只答一半。
   亮點：READ COMMITTED 時間軸、`n+2`、`setval` 往回撥的風險、自推「同列自撞無害」、自己抽 `isTaken`、紅燈預測正確
+- **P3.5-02 已完成實作**（授課 2026-10-16 – 10-18；學習者自己 commit `0de73d7`（4 個檔案同一個 commit，沒混入導師檔案）；
+  筆記 `P3.5-02-jwt-secret-fail-fast.md`；導師以 `env -u JWT_SECRET ./gradlew check` 重跑：99/99、spotless、JaCoCo 門檻通過；
+  學習者回報驗收 ②③④ 通過但**未貼輸出**；GitHub Actions 實跑待 push。**checkbox 由學習者自行勾選。**）
+  導師應學習者要求：替 `.env.example` 加註解（學習者之後自行刪短成兩行）、**收尾驗收兩題由導師代答並寫進筆記 §7**。
+  **重複犯的錯（建議進 weak-spots）：** **跳題／要求直接給答案的比例持續上升**（本課：暖身 1、`@ConfigurationProperties` 半題、測試 secret 三選項、UTF-8 第 2 題、收尾兩題）；
+  **答了另一個問題**（問「哪個最危險」答「該選哪個」——P3.5-01 同型）；忘了 P3-04 自己的 fail open 決策（以為偽造 token 需要 `userId`）；
+  P2.5-06 的字面值陷阱沒留住。→ 下一課的驗收題建議**一次只問一題、給填空骨架**，並在學習者要求代答前先給選擇題版本
+  亮點：三類測試紅綠預測全對；「服務在跑＝secret 一定是部署的」；「原本的 secret 會被打包進 jar」（可達性）；主動延伸問金鑰長度與速度
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

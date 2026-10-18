@@ -24,12 +24,13 @@ cp .env.example .env                  # once, from repo root; fill in values (.e
 docker compose up -d postgres redis   # from repo root; reads .env; app expects localhost:5432 / 6379
 ./gradlew test                        # unit + slice + integration
 ./gradlew test --tests "com.urlshortener.backend.service.UrlServiceTest"   # single class
-set -a; source ../.env; set +a; ./gradlew bootRun   # start on :8080; datasource reads DB_* env vars, no fallback
+set -a; source ../.env; set +a; ./gradlew bootRun   # start on :8080; reads DB_* and JWT_SECRET env vars, no fallback
 ```
 
 - Spring does not read `.env` itself — `bootRun` needs the `DB_*` vars exported (or set in the IDE run configuration). If they're missing, startup fails with `password authentication failed for user "${DB_USER}"`: `@ConfigurationProperties` passes unresolved placeholders through literally.
+- `jwt.secret: ${JWT_SECRET}` has no fallback on purpose (P3.5-02 — never add one back): unset → `Could not resolve placeholder 'JWT_SECRET'` (`@Value` fails fast); set-but-empty or < 32 bytes → jjwt `WeakKeyException`. Generate with `openssl rand -base64 32` and paste the output into `.env`.
 - Changing `DB_USER`/`DB_PASSWORD` in `.env` does not change an existing postgres volume's credentials (the image only applies them to an empty data dir).
-- Integration tests use Testcontainers (singleton containers started in `IntegrationTestBase`'s static block): they create their own postgres/redis via `@ServiceConnection`, so neither local compose nor `.env` is needed for tests — but a running Docker daemon is.
+- Integration tests use Testcontainers (singleton containers started in `IntegrationTestBase`'s static block): they create their own postgres/redis via `@ServiceConnection`, so neither local compose nor `.env` is needed for tests — but a running Docker daemon is. `jwt.secret` comes from `@TestPropertySource` on `IntegrationTestBase`: don't move it into `@SpringBootTest(properties)` (three subclasses redeclare `@SpringBootTest`, which drops the parent's properties), and never add `src/test/resources/application.yaml` (it shadows the main one).
 - Flyway migrations (`backend/src/main/resources/db/migration/`) are append-only: never edit an applied `V*` file; add a new version.
 - No linter is configured.
 
