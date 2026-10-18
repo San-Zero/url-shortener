@@ -2,12 +2,14 @@ package com.urlshortener.backend.integration;
 
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest
 @Testcontainers
+@TestPropertySource(properties = "jwt.secret=test-only-secret-not-for-production-0123456789")
 abstract class IntegrationTestBase {
 
     @ServiceConnection
