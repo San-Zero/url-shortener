@@ -17,7 +17,7 @@
   這是明確授權，只加註解、不改程式碼，並用 formatter 預覽（`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）
   確認註解不造成格式問題。卡住時偏好「直接給答案再解釋」勝過連續追問；實作要點習慣以「說明 Step N 的實作要點」逐步索取
   （P3-04 起的說法是「說說 Step N 的實作細節」）。P3-04 收尾時明確要求導師：替新測試加 class／方法 Javadoc、**分段 commit**
-  ——每次都是單次授權，不延伸到下一堂課
+  ——每次都是單次授權，不延伸到下一堂課。P3.5-03 起也會說「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -56,6 +56,21 @@
   **切換前應先做的事：把 bucket 管理抽成 `RateLimiter` port**（介面在 application/domain，
   `InMemory*` / `Redis*` 實作在 infrastructure，同 `UrlRepository` 模式）。這樣 filter 永遠只有一個依賴，
   「constructor 汙染」的問題根本不會發生，B-02 也變成換一個 bean 而已。
+- **認證端點限流與時序列舉（P3.5-03，2026-10-18 課中定案，學習者拍板；2026-10-22 實作完成，筆記 `P3.5-03-auth-rate-limiting.md`）：**
+  ① **一個 `RateLimitFilter` 帶 `List<Policy>`**（`login`、`register`、`generate-short-code` 三條，`findFirst` ＝ 優先序），
+  **bucket key ＝ `policy.name() + ":" + clientIp`**（決策 1 = B：各自獨立、key = IP）。不用三個 filter（非 bean 的 `OncePerRequestFilter`
+  共用 class-name attribute，matcher 重疊時後者靜默跳過）；不用 `HashMap`（查找是逐一 match，hash 用不到、失去順序）；
+  不把找到的 `Policy` 存欄位（singleton 被所有執行緒共用）。key 少了規則名 → 額度共用，而且**第一個請求決定 bucket 的設定**。
+  ② 額度（`RateLimitProperties`，`rate-limit.*`）：**login capacity 5、每分鐘補 1**（≈ 1445 次/天/IP、≈ 0.0045 核心）；
+  **register capacity 30、每 10 分鐘補 1**（30 人教室不用等；攻擊者第一天 174 個帳號；爆量 ≈ 8 核心秒）；`POST /api/urls` 10、每 6 秒補 1。
+  capacity 管爆量、refill 管長期。`@DefaultValue` **必須等於 YAML 的決策值**（第一版不一致 → 刪掉 YAML 一行就靜默放寬 10 倍）。
+  ③ **時序列舉：防（決策 4 = B）。** `UserService` 建構時 `passwordEncoder.encode("dummy")` 一次存 `final` 欄位；`login` 兩條路徑共用
+  **同一個** `matches`（`orElse(dummyPasswordHash)`）；`optionalUser.isEmpty() ||` 是承重的（dummy 明文公開 → 少了它是 500 vs 401 的列舉 oracle）。
+  學習者的理由（優於導師原本推薦的「不防」）：register 的 409 仍洩漏，但 login 額度約為 register 的 8 倍（1445 vs 174 次/天）→ login 是較快的列舉通道。
+  **caveats：** B 不消除列舉（409 仍在）；**B 依賴限流先上**——沒有限流，查無此人路徑就是不需帳號的 CPU 放大器（commit 順序：限流 → dummy hash）。
+  守門：`UserServiceTest.login_unknownEmail_throws_andStillRunsBcrypt`（時間差本身不測）。
+  ④ **明文接受：** 分散式攻擊（多 IP 打一個帳號；email key ＝ 帳號鎖定 DoS → CAPTCHA／MFA／WAF 的範疇）、弱密碼（每天 1445 次足夠試完常見清單 → 密碼政策）、
+  登入成功也扣 token、NAT 鄰居共用額度、多 instance 額度 × N（B-02）。**降低 BCrypt cost 不是解法**（攻擊者提高頻率吃回來，離線破解變快）
 - **唯一性競態處理模式：** 先 exists 檢查（friendly error）+ DB unique constraint 兜底
   （捕 `DataIntegrityViolationException` 轉 `DuplicateAliasException`）——這是本專案的標準做法
 - **點擊統計（P3-02，2026-10-07 定案，學習者拍板）：**
@@ -123,6 +138,9 @@
   否則 mock 回 `0L`、null 分支根本沒被執行、測試照綠。與 `Optional` 回 `empty()`、物件回 `null` 是三種不同預設。
   P3-04 的 `JwtAuthenticationFilterTest` 改用**真的 `JwtTokenProvider`**＋真的舊格式 token（學習者自己的選擇，比導師建議的 mock 好）避開了它；
   便宜、確定、無 I/O 的協作者不需要 mock
+- 🔴 **Mockito 地雷（P3.5-03）：`@InjectMocks` 在 `openMocks` 時就呼叫 constructor——早於測試方法裡的任何 `when`。**
+  constructor 裡呼叫了依賴（例：`UserService` 建構時 `passwordEncoder.encode(...)`）→ 拿到的是未 stub 的預設值（`null`）。
+  要測那個值的測試必須**先 stub、再自己 `new`**。這種錯在 mock 上常常照樣綠（mock 對 `null` 參數一樣回預設值），換成真物件才出事
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）與 `docs/code-review-2026-10-16.md`（標「§F@10-16」者））
 
@@ -131,8 +149,9 @@
   P2-09 筆記 §6 的錯誤宣稱已更正（刪除線保留＋更正段落）。教訓：**驗證不變式要列出所有寫入路徑**，不是問「我在哪裡檢查過」
 - ~~🔴 **`jwt.secret` fallback 是已 commit 的字串、`.env.example` 沒有 `JWT_SECRET`**（§F2@10-16 → **P3.5-02**）~~ → **P3.5-02 已修（2026-10-18，commit `0de73d7`）**，
   決策與實測見下方「P3.5-02 決策與實測」。舊字串仍在 git 歷史——**永遠不可用於任何真實環境**
-- 🟠 **登入／註冊沒有限流**（§F3@10-16 → **P3.5-03**）：BCrypt-12 本機實測 ≈ 267 ms CPU／次 → 每秒 50 次錯誤密碼 ≈ 13 核心；
-  email 不存在時不跑 BCrypt → 時序可列舉帳號（但 register 409 本來就洩漏）。加限流時別和 `POST /api/urls` 共用 IP bucket
+- ~~🟠 **登入／註冊沒有限流**（§F3@10-16 → **P3.5-03**）~~ → **P3.5-03 已修（2026-10-22，commits `694e8b8`、`063918d`）**，
+  決策見上方架構決策區「認證端點限流與時序列舉」，查證見下方「P3.5-03 課中查證」。
+  原問題：BCrypt-12 ≈ 267 ms CPU／次 → 每秒 50 次錯誤密碼 ≈ 13 核心；email 不存在時不跑 BCrypt → 時序可列舉帳號
 - 🟠 **`UserService.register` 沒 catch `DataIntegrityViolationException`**（§F4@10-16 → **P3.5-04**）：連點註冊 → 500；email UNIQUE 區分大小寫
 - 🟠 **`click_events` 只有 `(url_id)` 索引**（§F5@10-16 → **P3.5-05**）：7 天查詢成本 ∝ 該 URL 全歷史點擊數；`MigrationIntegrationTest` 是空方法、沒釘任何索引
 - 🟡 **`RedisCacheService.set` 剩餘壽命 < 1 秒 → `EX 0`**（§F8@10-16 → **P3.5-08**）：`toSeconds()` 捨去，Redis 回 `ERR invalid expire time`
@@ -257,6 +276,26 @@
   **新建 `src/test/resources/application.yaml` → 紅 38 個**——同名檔在 test classpath 前面，**整個遮蔽 main 的 `application.yaml`**
   （`Could not resolve placeholder 'cache.ttl-hours'`），連 `RedirectControllerTest`（WebMvcTest，讀 `app.short-code.pattern`）也紅。
   未實測：Gradle `test { environment … }`、`src/test/resources/config/application.yaml`——學習者選到時先實測再背書
+- **P3.5-03 課中查證（2026-10-18～22）：**
+  ① **`@ConfigurationProperties` 巢狀 record**（Boot 3.5.11）：`@EnableConfigurationProperties(X.class)` 的 X 沒有 `@ConfigurationProperties` →
+  `ConfigurationPropertiesBeanRegistrar:86` 啟動失敗 `No ConfigurationProperties annotation found on '...'`；`@Validated` 只在**頂層型別**生效
+  （`ConfigurationPropertiesBinder:155`）；巢狀參數加不帶值的 `@DefaultValue` → YAML 缺整段時仍建出物件（否則 `null` → 第一個請求 NPE）；
+  YAML 純數字綁到 `Duration` 時單位是 ms（`DurationStyle`）。
+  ② **HV 8.0.3 `@DurationMin` 不帶參數 ＝ 下限 0 且 `inclusive = true`** → 0 會通過；Bucket4j 要求正數 → 啟動成功、第一個請求才失敗（fail late）。
+  寫 `@DurationMin(millis = 1)`。`@Positive` 不支援 `Duration`；`@Valid` 放在 primitive 上被忽略（scratch 實測）。
+  ③ **非 bean 的 `OncePerRequestFilter` 多個 instance 共用「已處理」attribute 名**：沒有 bean name → 用 class name
+  （spring-web 6.2.16 `OncePerRequestFilter:168-171`、`GenericFilterBean:295-296`）→ 同一 class `new` 多次、matcher 重疊時，後面的 instance **靜默跳過**。
+  （與上方 P2.5-03 ② 的 bean-name 推論互補。）
+  ④ **`BCryptPasswordEncoder.matches`（spring-security-crypto 6.5.8 `:121-133`）對 `null`／空字串、或不像 BCrypt 的 hash 只 WARN 並 `return false`，不跑 BCrypt**
+  → dummy hash 寫死成假字串或是 `null`（例如 `@InjectMocks` 的坑）＝ 0 ms，時序防護無聲失效。dummy 必須由同一個 encoder 產生（cost 寫在 hash 裡）。
+  Spring 的做法：`DaoAuthenticationProvider`（spring-security-core 6.5.8）`USER_NOT_FOUND_PASSWORD` `:52`、lazy＋`volatile` `:63`／`:158`、
+  `mitigateAgainstTimingAttack` `:164-167`、換 encoder 時重置 `:181`。
+  ⑤ **整合測試共用一個 `RateLimitFilter`**：context 被快取 → 整個套件一個 filter、一個 map；MockMvc IP 固定 `127.0.0.1`；
+  `SecurityRoutingIntegrationTest` 的 `@BeforeEach` 每次登入（9 次執行）→ 用正式 capacity 5 時紅 4 個（`Status expected:<200> but was:<429>`）。
+  修法（學習者選 B）：`IntegrationTestBase` 的 `@TestPropertySource` 把三組 capacity 調成 50，原因只寫在那裡。**限流邏輯只由 `RateLimitFilterTest`（自己 `new` properties）守**；
+  新增會大量打 login／register／`POST /api/urls` 的整合測試時，記得總量 < 50
+  ⑥ **候選任務（未登記）：`RateLimitFilter:68` 的 `Retry-After` 用整數除法捨去** → 剩不到 1 秒時送 `Retry-After: 0`，client 立刻重試又 429。
+  應無條件進位。`4d28691` 起的舊碼；與 P3.5-08 的 `EX 0` 同型（秒數捨去成 0）
 - **`postgres` image 的 `POSTGRES_USER`/`POSTGRES_PASSWORD` 只在資料目錄為空時使用一次**
   （entrypoint `docker-entrypoint.sh:258-259,351,380`，看到 `PG_VERSION` 就 "Skipping initialization"）。
   只改 `.env` 再重建 container，新密碼被無聲忽略。要換：`ALTER USER` 或 `docker compose down -v`（刪資料）。
@@ -450,7 +489,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-18；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-22；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -586,6 +625,18 @@
   **答了另一個問題**（問「哪個最危險」答「該選哪個」——P3.5-01 同型）；忘了 P3-04 自己的 fail open 決策（以為偽造 token 需要 `userId`）；
   P2.5-06 的字面值陷阱沒留住。→ 下一課的驗收題建議**一次只問一題、給填空骨架**，並在學習者要求代答前先給選擇題版本
   亮點：三類測試紅綠預測全對；「服務在跑＝secret 一定是部署的」；「原本的 secret 會被打包進 jar」（可達性）；主動延伸問金鑰長度與速度
+- **P3.5-03 已完成實作**（授課 2026-10-18 – 10-22；學習者自己 commit：`694e8b8`（限流，6 個檔案）→ `063918d`（dummy hash，2 個檔案），
+  commit message 由導師應要求提供；筆記 `P3.5-03-auth-rate-limiting.md`；`./gradlew test` 103/103，學習者回報 `./gradlew check` 通過（JaCoCo 行 88.0%、分支 73.2%）。
+  **checkbox 由學習者自行勾選。**）導師應學習者要求只加註解：`IntegrationTestBase`、`SecurityRoutingIntegrationTest:135-136`、`UserService`、`UserServiceTest`（spotless 預覽 clean）。
+  review §F3 三條驗收全部 ✅（決策見架構決策區「認證端點限流與時序列舉」）。
+  **重複犯的錯（建議進 weak-spots）：** **算術單位錯**（login CPU 答 0.3 核心，實為 0.0045——P3-01 起第 N 次）；**跳題持續**（`OncePerRequestFilter` 回憶題、
+  「`Policy` 為什麼不存欄位」、commit 順序題）；properties 設定**兩輪 review 才改齊**（外層缺 `@ConfigurationProperties`、預設值與 YAML 不一致兩次、
+  `@DurationMin` 無下限、缺 `@Valid @DefaultValue`）；改程式時引入退步（`findAny().get()`）。
+  新錯：IP 與 IP＋email 對撒網攻擊的效果寫反、「被堵塞」（應為 CPU 飽和）、register 額度提議「capacity 低、refill 快」（角色顛倒）、
+  測試裡寫了編譯不過的斷言。兩題選擇題答對但標「不確定」（同一個 encoder、guard 的 500）。
+  亮點：**決策 4 的量化論證（1445 vs 174 次/天）推翻導師的「不防」建議**；自己質疑 `List` vs `HashMap`；問整合測試的修法會不會波及單元測試；
+  跑全套才發現 4 個紅並追問；紅燈預測正確；兩次 BCrypt ≈ 540 ms 推理正確；**單一 `matches` 呼叫的寫法優於導師 snippet**；新測試一次寫對。
+  導師失誤：一則 review 誤用英文回覆（學習者要求改回繁中）
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
