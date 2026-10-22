@@ -4,6 +4,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
@@ -83,5 +84,29 @@ public class UserServiceTest {
         when(passwordEncoder.matches("wrong_password", "hashed_pw")).thenReturn(false);
 
         assertThrows(InvalidCredentialsException.class, () -> userService.login(req));
+    }
+
+    /**
+     * 時序防護（P3.5-03）：email 不存在時也要跑一次 matches，而且用的是 encoder 產生的 dummy hash。
+     * 時間差本身不測（flaky），改測「該跑的 BCrypt 有跑、參數對」。
+     *
+     * <p>⚠️ 不能用欄位上的 userService：@InjectMocks 在 openMocks 時就呼叫 constructor，那時 encode 還沒 stub
+     * → dummyPasswordHash 是 null。mock 對 null 照樣回 false、測試照綠；但真的 BCryptPasswordEncoder 遇到 null
+     * 會直接 return false、不跑 BCrypt → 防護失效卻沒有紅燈。所以先 stub encode，再自己 new。
+     */
+    @Test
+    void login_unknownEmail_throws_andStillRunsBcrypt() {
+        when(passwordEncoder.encode(anyString())).thenReturn("dummy_hash");
+        UserService service = new UserService(userRepository, passwordEncoder);
+        when(userRepository.findByEmail("nobody@test.com")).thenReturn(Optional.empty());
+        // 刻意 stub 成 true（mock 預設是 false）：模擬有人拿 dummy 的明文來登入。
+        // 刪掉 UserService 的 optionalUser.isEmpty() 防護 → 這裡變成 NoSuchElementException → assertThrows 紅。
+        // 用預設的 false 的話，防護被刪也照樣綠。
+        when(passwordEncoder.matches("pw", "dummy_hash")).thenReturn(true);
+
+        assertThrows(InvalidCredentialsException.class, () -> service.login(new LoginRequest("nobody@test.com", "pw")));
+        // 確認有跑 BCrypt，而且 hash 是 encode 的產物：
+        //   改回 orElseThrow → matches 沒被呼叫 → 紅；改成寫死的假字串 → 參數對不上 → 紅。
+        verify(passwordEncoder).matches("pw", "dummy_hash");
     }
 }
