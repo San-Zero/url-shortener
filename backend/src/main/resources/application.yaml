@@ -55,9 +55,20 @@ cache:
   ttl-hours: 12
 
 rate-limit:
-  capacity: 10
-  refill-token: 1
-  refill-rate: 6000 # 6 seconds in milliseconds
+  login:
+    capacity: 5
+    refill-token: 1
+    refill-period: 1m
+
+  register:
+    capacity: 30
+    refill-token: 1
+    refill-period: 10m
+
+  generate-short-code:
+    capacity: 10
+    refill-token: 1
+    refill-period: 6s
 
 app:
   short-code:

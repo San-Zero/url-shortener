@@ -7,7 +7,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -19,22 +19,27 @@ import org.springframework.web.filter.OncePerRequestFilter;
 // 形成第二個進入點。本 filter 只由 SecurityConfig 以 new 建立，僅存在於 security filter chain 中。
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    private final long capacity;
+    private record Policy(String name, RequestMatcher matcher, RateLimitProperties.Limit limit) {}
 
-    private final long refillToken;
-
-    private final long refillRate;
+    private final List<Policy> policies;
 
     // TODO: replace by Redis
     private final ConcurrentHashMap<String, Bucket> cache = new ConcurrentHashMap<>();
 
-    private static final RequestMatcher RATE_LIMITED =
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls");
-
     public RateLimitFilter(RateLimitProperties rateLimitProperties) {
-        this.capacity = rateLimitProperties.capacity();
-        this.refillToken = rateLimitProperties.refillToken();
-        this.refillRate = rateLimitProperties.refillRate();
+        this.policies = List.of(
+                new Policy(
+                        "login",
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login"),
+                        rateLimitProperties.login()),
+                new Policy(
+                        "register",
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/register"),
+                        rateLimitProperties.register()),
+                new Policy(
+                        "generate-short-code",
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls"),
+                        rateLimitProperties.generateShortCode()));
     }
 
     @Override
@@ -47,8 +52,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
         //   並讓下面這個 map 無限成長。
         String clientIp = request.getRemoteAddr();
 
-        ConsumptionProbe cp =
-                cache.computeIfAbsent(clientIp, ip -> buildNewBucket()).tryConsumeAndReturnRemaining(1);
+        Policy policy = policies.stream()
+                .filter(p -> p.matcher().matches(request))
+                .findFirst()
+                .orElseThrow(
+                        () -> new IllegalStateException("No matching policy for request: " + request.getRequestURI()));
+
+        ConsumptionProbe cp = cache.computeIfAbsent(
+                        policy.name() + ":" + clientIp, key -> buildNewBucket(policy.limit()))
+                .tryConsumeAndReturnRemaining(1);
 
         if (cp.isConsumed()) {
             filterChain.doFilter(request, response);
@@ -61,13 +73,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) throws ServletException {
-        return !RATE_LIMITED.matches(request); // only filter POST requests to /api/urls
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return policies.stream().noneMatch(p -> p.matcher().matches(request));
     }
 
-    private Bucket buildNewBucket() {
+    private Bucket buildNewBucket(RateLimitProperties.Limit limit) {
         return Bucket.builder()
-                .addLimit(limit -> limit.capacity(capacity).refillGreedy(refillToken, Duration.ofMillis(refillRate)))
+                .addLimit(l -> l.capacity(limit.capacity()).refillGreedy(limit.refillToken(), limit.refillPeriod()))
                 .build();
     }
 }
