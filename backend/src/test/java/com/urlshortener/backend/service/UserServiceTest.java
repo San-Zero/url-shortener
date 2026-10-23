@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 public class UserServiceTest {
@@ -65,6 +66,24 @@ public class UserServiceTest {
     void register_duplicateEmail_throws() {
         RegisterRequest req = new RegisterRequest("test@test.com", "password123");
         when(userRepository.existsByEmail("test@test.com")).thenReturn(true);
+
+        assertThrows(DuplicateEmailException.class, () -> userService.register(req));
+    }
+
+    /**
+     * 並發註冊的輸家（P3.5-04）：pre-check 通過、INSERT 撞 UNIQUE → 409 不是 500。
+     * 例外是 mock 丟的，只證明翻譯邏輯；flush 時機（adapter 的 saveAndFlush）這裡測不到。
+     */
+    @Test
+    void register_uniqueViolationOnSave_throwsDuplicateEmail() {
+        RegisterRequest req = new RegisterRequest("test@test.com", "password123");
+
+        // pre-check 通過
+        when(userRepository.existsByEmail("test@test.com")).thenReturn(false);
+        // DB 說已經有了
+        when(userRepository.save(any()))
+                .thenThrow(new DataIntegrityViolationException(
+                        "duplicate key value violates unique constraint \"users_email_key\""));
 
         assertThrows(DuplicateEmailException.class, () -> userService.register(req));
     }

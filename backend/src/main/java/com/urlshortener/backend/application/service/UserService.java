@@ -8,6 +8,7 @@ import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
 import java.time.ZonedDateTime;
 import java.util.Optional;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,7 +43,14 @@ public class UserService {
                 .createdAt(ZonedDateTime.now())
                 .build();
 
-        return userRepository.save(user);
+        // existsByEmail 擋不住並發（雙方都看不到對方未 commit 的 INSERT）；真正的防線是 users.email 的 UNIQUE（P3.5-04）。
+        // 無條件翻成 409 的前提：INSERT 的現實失敗只剩 email 重複（過長已被 @Size 擋下）——users 加約束時要重新檢查。
+        // ⚠️ 只能丟例外離開：交易已 aborted，catch 裡查 DB 會失敗；吞掉則 commit 時 UnexpectedRollbackException → 500。
+        try {
+            return userRepository.save(user);
+        } catch (DataIntegrityViolationException e) {
+            throw new DuplicateEmailException("Email already in use: " + request.getEmail());
+        }
     }
 
     public User login(LoginRequest request) {
