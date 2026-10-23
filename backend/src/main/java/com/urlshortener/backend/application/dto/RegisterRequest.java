@@ -13,6 +13,8 @@ import lombok.NoArgsConstructor;
 public class RegisterRequest {
     @NotBlank
     @Email
+    // 對齊 VARCHAR(255)：@Email 最長放行 320 字元，過長的會在 INSERT 失敗、被誤標成 409（P3.5-04）
+    @Size(max = 255)
     private String email;
 
     @NotBlank
