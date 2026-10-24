@@ -89,6 +89,31 @@ public class UserServiceTest {
     }
 
     @Test
+    void register_normalizesEmailToLowerCase() {
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        User user = userService.register(new RegisterRequest("Alice@Example.com", "password123"));
+
+        verify(userRepository).existsByEmail("alice@example.com"); // 查重用小寫
+        assertThat(user.getEmail()).isEqualTo("alice@example.com"); // 存進去的也是小寫
+    }
+
+    @Test
+    void login_matchesEmailCaseInsensitively() {
+        User stored = User.builder()
+                .id(1L)
+                .email("alice@example.com")
+                .passwordHash("hashed_pw")
+                .build();
+        when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(stored));
+        when(passwordEncoder.matches("password123", "hashed_pw")).thenReturn(true);
+
+        User user = userService.login(new LoginRequest("ALICE@Example.com", "password123"));
+
+        assertThat(user.getId()).isEqualTo(1L);
+    }
+
+    @Test
     void login_wrongPassword_throws() {
         User stored = User.builder()
                 .id(1L)

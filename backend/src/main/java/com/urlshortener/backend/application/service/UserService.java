@@ -7,6 +7,7 @@ import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
 import java.time.ZonedDateTime;
+import java.util.Locale;
 import java.util.Optional;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -33,12 +34,13 @@ public class UserService {
 
     @Transactional
     public User register(RegisterRequest request) {
-        if (userRepository.existsByEmail(request.getEmail())) {
-            throw new DuplicateEmailException("Email already in use: " + request.getEmail());
+        String email = normalizeEmail(request.getEmail());
+        if (userRepository.existsByEmail(email)) {
+            throw new DuplicateEmailException("Email already in use: " + email);
         }
 
         User user = User.builder()
-                .email(request.getEmail())
+                .email(email)
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
                 .createdAt(ZonedDateTime.now())
                 .build();
@@ -49,12 +51,13 @@ public class UserService {
         try {
             return userRepository.save(user);
         } catch (DataIntegrityViolationException e) {
-            throw new DuplicateEmailException("Email already in use: " + request.getEmail());
+            throw new DuplicateEmailException("Email already in use: " + email);
         }
     }
 
     public User login(LoginRequest request) {
-        Optional<User> optionalUser = userRepository.findByEmail(request.getEmail());
+        String email = normalizeEmail(request.getEmail());
+        Optional<User> optionalUser = userRepository.findByEmail(email);
 
         // 防 user enumeration（P3.5-03 決策 4）：email 不存在時也跑一次完整的 BCrypt。
         // 否則「查無此人」幾乎立刻回 401、「密碼錯」要等一次 BCrypt → 靠回應時間就能分辨 email 有沒有註冊。
@@ -75,5 +78,9 @@ public class UserService {
         }
 
         return optionalUser.get();
+    }
+
+    private static String normalizeEmail(String email) {
+        return email.toLowerCase(Locale.ROOT);
     }
 }
