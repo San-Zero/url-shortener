@@ -17,7 +17,9 @@
   這是明確授權，只加註解、不改程式碼，並用 formatter 預覽（`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）
   確認註解不造成格式問題。卡住時偏好「直接給答案再解釋」勝過連續追問；實作要點習慣以「說明 Step N 的實作要點」逐步索取
   （P3-04 起的說法是「說說 Step N 的實作細節」）。P3-04 收尾時明確要求導師：替新測試加 class／方法 Javadoc、**分段 commit**
-  ——每次都是單次授權，不延伸到下一堂課。P3.5-03 起也會說「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）
+  ——每次都是單次授權，不延伸到下一堂課。P3.5-03 起也會說「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）。
+  **P3.5-04 回饋：導師加的註解太多**（一個 try/catch 配 8 行、同一件事在 service／adapter／test 各寫一遍）→ 註解要精簡：
+  每個事實只寫在「有人會在那裡做出危險改動」的那一處，只寫「為什麼／改了會壞什麼」，推理過程留給學習筆記；一個區塊約 1–3 行
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -72,7 +74,29 @@
   ④ **明文接受：** 分散式攻擊（多 IP 打一個帳號；email key ＝ 帳號鎖定 DoS → CAPTCHA／MFA／WAF 的範疇）、弱密碼（每天 1445 次足夠試完常見清單 → 密碼政策）、
   登入成功也扣 token、NAT 鄰居共用額度、多 instance 額度 × N（B-02）。**降低 BCrypt cost 不是解法**（攻擊者提高頻率吃回來，離線破解變快）
 - **唯一性競態處理模式：** 先 exists 檢查（friendly error）+ DB unique constraint 兜底
-  （捕 `DataIntegrityViolationException` 轉 `DuplicateAliasException`）——這是本專案的標準做法
+  （捕 `DataIntegrityViolationException` 轉 `DuplicateAliasException`；P3.5-04 起 `UserService.register` 同樣轉 `DuplicateEmailException`）——這是本專案的標準做法。
+  **前提：** INSERT 一定要在 try 裡送出（adapter 用 `saveAndFlush`），而且「現實上會撞的約束只剩那一個」（DTO 驗證對齊 schema）
+- **註冊唯一性與 email 大小寫（P3.5-04，2026-10-23 課中定案，學習者拍板；2026-10-24 實作完成，commits `8acbbdc`、`c90551e`、`7ef284a`，
+  筆記 `P3.5-04-registration-uniqueness-and-email-case.md`）：**
+  ① `register` 包 `save` → catch `DataIntegrityViolationException` → `DuplicateEmailException`（409）。**`DataIntegrityViolationException` 是家族不是「重複」**：
+  Spring 6.2.16 `HibernateJpaDialect:292-297` 把 Hibernate 的 `ConstraintViolationException`（UNIQUE/FK/NOT NULL/CHECK）**和 `DataException`**（如 `22001` 字串過長）
+  都翻成它。`@Email`（HV 8.0.3：local ≤ 64、domain ≤ 255 → 最長 320）對不上 `VARCHAR(255)` → 256–320 字元的 email 會被無條件 catch 誤標成 409「已被使用」
+  → **`RegisterRequest.email` 加 `@Size(max = 255)`**，之後 INSERT 的現實失敗只剩 email 唯一性，無條件翻譯才押得起（同 `UrlService` 的 `alias != null` 分支推理：只翻譯能解釋的例外；
+  該分支本身也是押寶——有 alias 時 FK／short_code 違反也會被標成 409，精確化＝看 constraint name，屬 P4-03）。
+  ② **flush 時機（選 A）：** `UserEntity` 是 `IDENTITY` → 交易中 `persist` 立刻 INSERT（Hibernate 6.6.42 `AbstractSaveEventListener:132-135`），所以 `save` 在 try 裡就會丟；
+  `UrlEntity` 手動給 id → Spring Data `isNew` 為 false → `merge` → INSERT 延到 commit（`register`／`generateShortUrl` return 之後，try 已結束）→ 所以要 `saveAndFlush`。
+  學習者選 **`JpaUserRepositoryAdapter.save` 改 `saveAndFlush` ＋ 註解**（不再依賴 id 策略；兩個 adapter 的 `save` 同契約：約束違反在呼叫當下丟出），不加整合測試。
+  ⚠️ 在 `IDENTITY` 下 `saveAndFlush` 與 `save` 行為完全相同 → 看起來多餘、易被「順手清掉」→ 註解是承重的。單元測試（mock port 丟例外）**測不到** flush 時機。
+  ③ **大小寫（選 B）：** service 正規化（`toLowerCase(Locale.ROOT)`——土耳其 locale 的 `I` → `ı`）＋ 新 migration 的 `lower(email)` unique index 兜底。
+  正規化放 **`UserService`**（不放 DTO：B-07 OAuth 的 email 不經過 `RegisterRequest`；不做 `Email` value object：改動面太大）。
+  不用 `CHECK (email = lower(email))`：忘了正規化的路徑會撞 CHECK → 被 ① 的 catch 誤標 409。不用 `findByEmailIgnoreCase`：Spring Data JPA 3.5.9 `JpaQueryCreator:362`
+  產生 `upper(...)`，用不到 `lower(email)` 的 expression index。Gmail 的 `.`／`+tag` 不折疊（單一供應商規則）。
+  migration 必須先把既有資料轉小寫（否則 service 改小寫查詢後，既有混合大小寫帳號登不進去），轉之前先跑
+  `SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1`（有重複 → UPDATE 撞 UNIQUE）。這個 migration 佔掉 `V3` → P3.5-05 順延 `V4`
+  ④ **實作（`V3__case_insensitive_email.sql`）：** `UPDATE ... WHERE email <> lower(email)` 先轉、再 `CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email))`；
+  保留 `users_email_key`（derived query 的 `email = ?` 只用得到它）。守門：`UserEmailUniquenessIntegrationTest`（繞過 service 直接存兩種大小寫，**斷言訊息含約束名**——
+  只斷言例外型別會被 NOT NULL 等家族成員騙綠）。**沒有測試釘住：** adapter 的 `saveAndFlush`、`@Size(max = 255)`、`Locale.ROOT`（學習者跳過可選測試）。
+  dev DB 2026-10-24：大小寫重複 0、混合大小寫 0，V3 待下次 `bootRun` 套用
 - **點擊統計（P3-02，2026-10-07 定案，學習者拍板）：**
   ① **以 UTC 切天**（選項 A；B 業務時區、C 請求帶 `?tz=` 的代價見筆記 §3）——SQL 明寫 `AT TIME ZONE 'UTC'`、
   邊界以 `Instant` 傳入、`AnalyticsService` 用注入的 `Clock`（`ClockConfig` → `Clock.systemUTC()`）並以
@@ -152,7 +176,9 @@
 - ~~🟠 **登入／註冊沒有限流**（§F3@10-16 → **P3.5-03**）~~ → **P3.5-03 已修（2026-10-22，commits `694e8b8`、`063918d`）**，
   決策見上方架構決策區「認證端點限流與時序列舉」，查證見下方「P3.5-03 課中查證」。
   原問題：BCrypt-12 ≈ 267 ms CPU／次 → 每秒 50 次錯誤密碼 ≈ 13 核心；email 不存在時不跑 BCrypt → 時序可列舉帳號
-- 🟠 **`UserService.register` 沒 catch `DataIntegrityViolationException`**（§F4@10-16 → **P3.5-04**）：連點註冊 → 500；email UNIQUE 區分大小寫
+- ~~🟠 **`UserService.register` 沒 catch `DataIntegrityViolationException`**（§F4@10-16 → **P3.5-04**）~~ → **P3.5-04 已修（2026-10-24，commits `8acbbdc`、`c90551e`、`7ef284a`）**，
+  決策見上方架構決策區「註冊唯一性與 email 大小寫」。原問題：連點註冊 → 500；email UNIQUE 區分大小寫。
+  課中發現、留給 **P4-03**：`UrlService` 的 `alias != null` 分支會把 FK／`short_code` 違反誤標成 409；`DuplicateEmailException` 沒帶 cause
 - 🟠 **`click_events` 只有 `(url_id)` 索引**（§F5@10-16 → **P3.5-05**）：7 天查詢成本 ∝ 該 URL 全歷史點擊數；`MigrationIntegrationTest` 是空方法、沒釘任何索引
 - 🟡 **`RedisCacheService.set` 剩餘壽命 < 1 秒 → `EX 0`**（§F8@10-16 → **P3.5-08**）：`toSeconds()` 捨去，Redis 回 `ERR invalid expire time`
   （拋棄式容器實測）→ redirect 500；`:40`／`:48` 兩次 `now()`。B-08 的 catch 會把它蓋掉而不是修好 → 先做 P3.5-08
@@ -290,6 +316,9 @@
   → dummy hash 寫死成假字串或是 `null`（例如 `@InjectMocks` 的坑）＝ 0 ms，時序防護無聲失效。dummy 必須由同一個 encoder 產生（cost 寫在 hash 裡）。
   Spring 的做法：`DaoAuthenticationProvider`（spring-security-core 6.5.8）`USER_NOT_FOUND_PASSWORD` `:52`、lazy＋`volatile` `:63`／`:158`、
   `mitigateAgainstTimingAttack` `:164-167`、換 encoder 時重置 `:181`。
+- **P3.5-04 課中查證（2026-10-22～24；主要版本與行號在架構決策區「註冊唯一性與 email 大小寫」）：**
+  spring-test 6.2.16 `TransactionalTestExecutionListener:161` → `AnnotationTransactionAttributeSource:68,90` 也解析 `jakarta.transaction.Transactional`
+  → IDE 選錯 import 的測試照樣 rollback（功能沒壞，專案慣例用 Spring 的）；`HibernateJpaDialect:293-294` 把約束名放進 `DataIntegrityViolationException` 訊息，測試可斷言
   ⑤ **整合測試共用一個 `RateLimitFilter`**：context 被快取 → 整個套件一個 filter、一個 map；MockMvc IP 固定 `127.0.0.1`；
   `SecurityRoutingIntegrationTest` 的 `@BeforeEach` 每次登入（9 次執行）→ 用正式 capacity 5 時紅 4 個（`Status expected:<200> but was:<429>`）。
   修法（學習者選 B）：`IntegrationTestBase` 的 `@TestPropertySource` 把三組 capacity 調成 50，原因只寫在那裡。**限流邏輯只由 `RateLimitFilterTest`（自己 `new` properties）守**；
@@ -489,7 +518,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-22；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-24；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -637,6 +666,15 @@
   亮點：**決策 4 的量化論證（1445 vs 174 次/天）推翻導師的「不防」建議**；自己質疑 `List` vs `HashMap`；問整合測試的修法會不會波及單元測試；
   跑全套才發現 4 個紅並追問；紅燈預測正確；兩次 BCrypt ≈ 540 ms 推理正確；**單一 `matches` 呼叫的寫法優於導師 snippet**；新測試一次寫對。
   導師失誤：一則 review 誤用英文回覆（學習者要求改回繁中）
+- **P3.5-04 已完成實作**（授課 2026-10-22 – 10-24；學習者自己 commit：`8acbbdc`（`@Size`）→ `c90551e`（catch＋`saveAndFlush`）→ `7ef284a`（大小寫＋V3＋整合測試，amend 一次），
+  commit message 由導師應要求提供；筆記 `P3.5-04-registration-uniqueness-and-email-case.md`；`./gradlew test` 107/107、`spotlessCheck` 通過（導師重跑）。
+  **checkbox 由學習者自行勾選。**）導師應學習者要求加註解，學習者反映太多後砍到 8 行（偏好已記在「學習者輪廓」）。review §F4 三條驗收全部 ✅。
+  **重複犯的錯（建議進 weak-spots）：** **答了另一個問題——第三次**（SEQUENCE 題答動機不答後果；P3.5-01、02 同型）；**驗收題講 what 不講 why**（P3-03 同型）；
+  **`AM`／IDE 自動 stage 空殼，這次是 migration**（空 V3 → Flyway 記成已套用；commit 前導師抓到）；IDE 選錯 `jakarta.transaction.Transactional`（P3-02 同一個）；flush 時機「不知道」。
+  新錯：catch 後「丟原本的例外」、把 `alias != null` 的押寶說成證明、選 A 的理由是「不准改 SEQUENCE」（修法 ≠ 禁令）、正規化先選 DTO（HTTP 入口 ≠ 後端入口）、`1l`。
+  跳過（可選）：`RegisterRequestValidationTest`、`Locale.ROOT` 釘選測試、`(message, cause)` 建構子。
+  亮點：自己推出 300 字元 email 被誤標 409 的後果；`alias == null` → 500 的理由自己講對；決策前先問業界做法、先釐清選項要防什麼；
+  主動指出註解太多；commit 順序與範圍都照「每個 commit 可部署」；三個紅燈都看過
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
