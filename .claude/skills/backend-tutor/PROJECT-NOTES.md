@@ -97,6 +97,19 @@
   保留 `users_email_key`（derived query 的 `email = ?` 只用得到它）。守門：`UserEmailUniquenessIntegrationTest`（繞過 service 直接存兩種大小寫，**斷言訊息含約束名**——
   只斷言例外型別會被 NOT NULL 等家族成員騙綠）。**沒有測試釘住：** adapter 的 `saveAndFlush`、`@Size(max = 255)`、`Locale.ROOT`（學習者跳過可選測試）。
   dev DB 2026-10-24：大小寫重複 0、混合大小寫 0，V3 待下次 `bootRun` 套用
+- **`click_events` 複合索引（P3.5-05，2026-10-25 課中定案，學習者拍板；同日實作完成，commit `02b31b1`，筆記 `P3.5-05-composite-index-and-explain.md`）：**
+  `V4` 建 `idx_click_events_url_id_clicked_at (url_id, clicked_at)`（等值欄在前、範圍欄在後）。守門：`MigrationIntegrationTest.clickEvents_shouldHaveIndexOnUrlIdThenClickedAt`
+  （`pg_indexes.indexdef` `endsWith("USING btree (url_id, clicked_at)")`——`indexdef` 是 `pg_get_indexdef` 重新產生的正規化 SQL，不是 migration 原文；
+  用 `anySatisfy`：`allSatisfy` 對空 list 空真通過，表名打錯會永遠綠；不在測試跑 EXPLAIN：空表上 planner 選 Seq Scan）。
+  ① **刪掉舊的 `idx_click_events_url_id`（選 A）**：leftmost prefix 接手 `countByUrlId` 與 FK `ON DELETE CASCADE`（內部即 `DELETE ... WHERE url_id = ?`）；
+  同一個 migration **先建後刪**；migration 註解寫明「CASCADE 靠這個索引的前綴」（危險改動＝日後改成 rollup 時把「統計專用」索引清掉）。
+  代價實測（拋棄式 PG 16，199 萬列）：舊索引 12 MB（PG 13+ B-tree 去重）→ 複合索引 60 MB；heap 99 MB。
+  ② **普通 `CREATE INDEX`＋`DROP INDEX`、不用 `CONCURRENTLY`（選 A）**：Flyway 在 Tomcat 收請求前執行＋單一 instance → 擋寫入時沒有人在寫；保留交易的全有全無。
+  Flyway 11.7.2 查證：`PostgreSQLParser:37,114` 自動把 `CREATE/DROP INDEX CONCURRENTLY` 標成非交易；同檔混用交易／非交易 statement → `ParserSqlScript:88-91`
+  丟 `Detected both transactional and non-transactional statements`（除非 `spring.flyway.mixed`）；全用 CONCURRENTLY → 整檔無交易、失敗留下 `INVALID` 索引要手動清。
+  **改用 `CONCURRENTLY` 的觸發條件：migration 執行時有舊 instance 仍在服務（rolling／blue-green deploy），或表大到建索引要數分鐘。**
+  實測 plan（同一份資料：熱門 URL 100 萬＋99 個 URL 各 1 萬）：before 熱門 → `Parallel Seq Scan`（12,750 buffers、44 ms），冷門 → `Index Scan` ＋ `Filter`（Rows Removed 9,807、6,319 buffers）；
+  after 兩者皆 `Index Only Scan`、`Heap Fetches: 0`（熱門 81 buffers／4.5 ms，冷門 5 buffers／0.08 ms）。讀 plan 地雷：`Parallel` 節點的 rows 是**每個 worker** 的數字，要乘 `loops`
 - **點擊統計（P3-02，2026-10-07 定案，學習者拍板）：**
   ① **以 UTC 切天**（選項 A；B 業務時區、C 請求帶 `?tz=` 的代價見筆記 §3）——SQL 明寫 `AT TIME ZONE 'UTC'`、
   邊界以 `Instant` 傳入、`AnalyticsService` 用注入的 `Clock`（`ClockConfig` → `Clock.systemUTC()`）並以
@@ -179,7 +192,8 @@
 - ~~🟠 **`UserService.register` 沒 catch `DataIntegrityViolationException`**（§F4@10-16 → **P3.5-04**）~~ → **P3.5-04 已修（2026-10-24，commits `8acbbdc`、`c90551e`、`7ef284a`）**，
   決策見上方架構決策區「註冊唯一性與 email 大小寫」。原問題：連點註冊 → 500；email UNIQUE 區分大小寫。
   課中發現、留給 **P4-03**：`UrlService` 的 `alias != null` 分支會把 FK／`short_code` 違反誤標成 409；`DuplicateEmailException` 沒帶 cause
-- 🟠 **`click_events` 只有 `(url_id)` 索引**（§F5@10-16 → **P3.5-05**）：7 天查詢成本 ∝ 該 URL 全歷史點擊數；`MigrationIntegrationTest` 是空方法、沒釘任何索引
+- ~~🟠 **`click_events` 只有 `(url_id)` 索引**（§F5@10-16 → **P3.5-05**）~~ → **P3.5-05 已修（2026-10-25，commit `02b31b1`）**，決策見架構決策區「`click_events` 複合索引」。
+  原問題：7 天查詢成本 ∝ 該 URL 全歷史點擊數；`MigrationIntegrationTest` 是空方法。仍未做：釘住 P2.5-05「`short_code` 只剩一個索引」（可選）
 - 🟡 **`RedisCacheService.set` 剩餘壽命 < 1 秒 → `EX 0`**（§F8@10-16 → **P3.5-08**）：`toSeconds()` 捨去，Redis 回 `ERR invalid expire time`
   （拋棄式容器實測）→ redirect 500；`:40`／`:48` 兩次 `now()`。B-08 的 catch 會把它蓋掉而不是修好 → 先做 P3.5-08
 - ~~`GET /api/urls/**` permitAll 與 P3 stats / P4 dashboard 相撞~~ → **P2.5-01 已修**（2026-10-16 phase review 驗收）。
@@ -237,8 +251,8 @@
   但 `UrlServiceTest:140` 有一處 `new Url()` 當測試道具
 - ~~`short_code` 的 UNIQUE constraint 已隱含 index，`idx_urls_short_code` 是重複索引~~ →
   **P2.5-05 已修（2026-09-30，commit `065c340`，`V2__drop_duplicate_short_code_index.sql`）**。
-  ⚠️ `idx_click_events_url_id` **不是**重複索引——PostgreSQL 不會自動為 FOREIGN KEY 建 index（MySQL InnoDB 會），
-  P3-02 的依 `url_id` 聚合與 `ON DELETE CASCADE` 都靠它
+  ⚠️ PostgreSQL 不會自動為 FOREIGN KEY 建 index（MySQL InnoDB 會）——`click_events.url_id` 的 `ON DELETE CASCADE` 與依 `url_id` 聚合
+  原本靠 `idx_click_events_url_id`；**P3.5-05 起改靠 `idx_click_events_url_id_clicked_at` 的前綴**（V4 已刪舊索引，見架構決策區）
 - **Flyway 地雷（P2.5-05 課中以 11.7.2 sources 查證，細節見筆記 §5–§8）：**
   ① 決定是否執行**只看版本號**，checksum 只做驗證；② DB 有紀錄但本地無檔的 migration，版本 > 本地最新 → `FUTURE`
   （`BaseAppliedMigration:225-234`），預設 `ignoreMigrationPatterns = *:future`（`FlywayModel:70`）→ **無聲忽略**；
