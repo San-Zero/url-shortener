@@ -2,7 +2,6 @@ package com.urlshortener.backend.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -26,6 +25,9 @@ import java.util.Optional;
 import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 /**
  * P3-02 AnalyticsService 的單元測試。分兩組：
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.Test;
  * <p>拒絕的測試比放行的測試重要：存取控制的漏洞幾乎都是「該拒絕的沒拒絕」（OWASP Top 10 2021 A01 Broken Access Control）。
  * isOwnedBy 各種 null 組合（含最危險的 null/null）在 UrlTest 測，這裡只測 service 把它接對了。
  */
+@ExtendWith(MockitoExtension.class)
 public class AnalyticsServiceTest {
 
     private static final String CODE = "abc";
@@ -52,22 +55,26 @@ public class AnalyticsServiceTest {
     private static final long OTHER_ID = 20L; // 「別人」：連結屬於他，但來查的是 OWNER
 
     // 共用骨架：只放「建立物件」，stub 留在各測試裡（同 UrlServiceTest 的規則）
+    @Mock
     ClickEventRepository clickEventRepository;
+
     Clock clock;
+
+    @Mock
     UrlService urlService;
+
+    @Mock
     UserRepository userRepository;
+
     AnalyticsService analyticsService;
 
     @BeforeEach
     void setUp() {
-        clickEventRepository = mock(ClickEventRepository.class);
         // ⚠️ 時間點刻意選在「台北 10/5 07:30 = UTC 10/4 23:30」：同一個瞬間，兩個時區的日期不同。
         //    只有台北 00:00–08:00 這段時間看得出時區 bug —— 白天寫測試、白天跑 CI 都會是綠的，所以要用 Clock 固定下來。
         // ⚠️ clock 故意帶 Asia/Taipei（不是 UTC）：service 只能拿 clock 的「時間點」，時區必須自己明寫 UTC。
         //    若 service 誤寫成 LocalDate.now(clock)，今天會變成台北的 10/5 → 測試紅。守的是「以 UTC 切天」這條規則。
         clock = Clock.fixed(Instant.parse("2026-10-04T23:30:00Z"), ZoneId.of("Asia/Taipei"));
-        urlService = mock(UrlService.class);
-        userRepository = mock(UserRepository.class);
         analyticsService = new AnalyticsService(clickEventRepository, clock, urlService, userRepository);
     }
 

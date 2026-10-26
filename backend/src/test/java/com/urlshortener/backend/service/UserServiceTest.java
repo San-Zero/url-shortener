@@ -18,12 +18,13 @@ import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.InjectMocks;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+@ExtendWith(MockitoExtension.class)
 public class UserServiceTest {
 
     @Mock
@@ -32,12 +33,11 @@ public class UserServiceTest {
     @Mock
     PasswordEncoder passwordEncoder;
 
-    @InjectMocks
     UserService userService;
 
     @BeforeEach
     void setUp() {
-        MockitoAnnotations.openMocks(this);
+        userService = new UserService(userRepository, passwordEncoder);
     }
 
     @Test
@@ -134,7 +134,7 @@ public class UserServiceTest {
      * 時序防護（P3.5-03）：email 不存在時也要跑一次 matches，而且用的是 encoder 產生的 dummy hash。
      * 時間差本身不測（flaky），改測「該跑的 BCrypt 有跑、參數對」。
      *
-     * <p>⚠️ 不能用欄位上的 userService：@InjectMocks 在 openMocks 時就呼叫 constructor，那時 encode 還沒 stub
+     * <p>⚠️ 不能用欄位上的 userService：它在 setUp 就呼叫了 constructor，那時 encode 還沒 stub
      * → dummyPasswordHash 是 null。mock 對 null 照樣回 false、測試照綠；但真的 BCryptPasswordEncoder 遇到 null
      * 會直接 return false、不跑 BCrypt → 防護失效卻沒有紅燈。所以先 stub encode，再自己 new。
      */
