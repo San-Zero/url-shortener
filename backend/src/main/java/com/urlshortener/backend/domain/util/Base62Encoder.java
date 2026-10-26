@@ -14,7 +14,7 @@ public class Base62Encoder {
      * @throws IllegalArgumentException if id is zero or negative
      */
     public static String encode(long id) {
-        if (id <= 0) throw new IllegalArgumentException("id must be positive");
+                    if (id <= 0) throw new IllegalArgumentException("id must be positive");
 
         StringBuilder sb = new StringBuilder();
         while (id > 0) {
