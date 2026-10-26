@@ -514,10 +514,18 @@
 - 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern + `@ServiceConnection`，需要本機 Docker，**不需要 `.env`**）。
   這句話在 2026-10-01 刪掉 `BackendApplicationTests`（`abfad28`）之後才真正成立——它是純 `@SpringBootTest`，
   靠本機 compose 的 5432 ＋ 已載入的 `DB_*` 才會過，CI 第一次跑就抓到
-- **CI（P2.5-07，2026-10-01）：** `.github/workflows/ci.yml`，`ubuntu-latest` + `actions/checkout@v7` +
-  `actions/setup-java@v6`（`temurin` / `21` / `cache: gradle`）→ `./gradlew test`（`working-directory: backend`），約 2.5 分鐘。
+- **CI（P2.5-07，2026-10-01；P3.5-06 改跑 `check`，2026-10-26，commit `da537d7`）：** `.github/workflows/ci.yml`，`ubuntu-latest` + `actions/checkout@v7` +
+  `actions/setup-java@v6`（`temurin` / `21` / `cache: gradle`）→ step `Run checks`：`./gradlew check`（`working-directory: backend`）。
+  **job 名維持 `test`＝ required check 的名字**：ruleset 按名字等，改 job 名 → PR 永遠 `Expected — Waiting for status to be reported`（bypass list 空 → 誰都不能合併），
+  要改名必須同時改 ruleset。step 名可隨意改。熱 cache 實測：`check` 99s vs `test` 95s（+4s）；本機 `--profile` 新增 task 合計 1.8s
+  （`spotlessJava` 1.26s > `jacocoTestCoverageVerification` 0.58s；覆蓋率的記錄成本早在 `test` 期間付了）。
+  執行順序 `test` → `jacocoTestCoverageVerification` → `spotless*`：格式錯誤要等測試跑完才紅（紅燈實驗 PR #8 實證）。
   runner 設 `CI=true` → `installGitHooks` 顯示 SKIPPED（log 已證實）。PR 事件 checkout 的是 `refs/pull/N/merge`
-  （run 列表的 `headSha` 會誤導）。CI **不含** `spotlessCheck`（要改跑 `check` 才有）。
+  （run 列表的 `headSha` 會誤導）。
+  🔴 **Actions cache 地雷（2026-10-26 實測）：** ① 超過 7 天沒被存取的 cache 會被清掉（10/15 → 10/26 → miss：`Run tests` 163s vs 熱 95s，含重新下載 Gradle 本體）；
+  ② cache 有 scope：run 只讀得到自己 ref（PR 是 `refs/pull/N/merge`）與 base branch（`main`）的 cache——PR #8 讀不到 PR #7 存的（`gh cache list --json ref` 可查）。
+  → 比較 CI 時間前先確認兩邊 cache 狀態一致（log 的 `Cache hit for:`／`cache is not found`）；不一致時用 `gh run rerun <id>` 在熱 cache 下重跑基準。
+  `ubuntu-latest` 自 2026-10-19 起陸續改指 Ubuntu 26（run annotation）；10/26 的 run 仍是 `ubuntu-24.04`——行為或時間突變時先看 log 的 `Image:`／`Version:`
   **`main` 有 ruleset `protect main branch`（id `24262736`，2026-10-01 學習者建立）**：只能經 PR（approvals 0）、
   allowed merge methods 只有 **Merge**、required check `test`、禁 force push 與刪除、bypass list 空、**不**要求 linear history。
   驗證方式：`gh api repos/San-Zero/url-shortener/rules/branches/main`（建立 ≠ 生效，要查套用到分支的規則）。
@@ -525,8 +533,8 @@
   後果：`main` 不能直接 push；CI 因外部因素壞掉時要先暫停 ruleset 才能合併
 - **JaCoCo（2026-10-07，commit `4c9e077`）：** `test` 結束後自動產生報告（`build/reports/jacoco/test/html/index.html`）；
   80% 行覆蓋率門檻 `jacocoTestCoverageVerification` 掛在 **`check`**，`lombok.config` 讓 Lombok 產生的程式碼不計入。
-  ⚠️ **CI 只跑 `./gradlew test` → 門檻（與 `spotlessCheck`）在 CI 不生效**，只有本機跑 `check`／`build` 才會擋 → **P3.5-06（§F6@10-16）**。
-  修好之前，新增沒有測試的類別時提醒學習者跑 `check`
+  ~~CI 只跑 `./gradlew test` → 門檻（與 `spotlessCheck`）在 CI 不生效~~ → **P3.5-06（§F6@10-16）已修（2026-10-26，`da537d7`）**：CI 跑 `check`，
+  門檻與格式都由 required check `test` 擋下合併（格式的紅燈實驗已做；覆蓋率門檻沒做紅燈實驗，同一機制）
 - **ArchUnit：** `archunit-junit5:1.5.1`（聚合包；只加 `archunit` 核心會缺 `@AnalyzeClasses`/`@ArchTest`，
   只有 api 沒 engine 會 0 測試綠燈）。engine 以 JUnit Platform 1.14.4 編譯，Boot 3.5.11 BOM 釘在 1.12.2，實測可跑。
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
@@ -689,6 +697,17 @@
   跳過（可選）：`RegisterRequestValidationTest`、`Locale.ROOT` 釘選測試、`(message, cause)` 建構子。
   亮點：自己推出 300 字元 email 被誤標 409 的後果；`alias == null` → 500 的理由自己講對；決策前先問業界做法、先釐清選項要防什麼；
   主動指出註解太多；commit 順序與範圍都照「每個 commit 可部署」；三個紅燈都看過
+- **P3.5-06 已完成實作**（2026-10-26；學習者自己 commit `da537d7`（`ci.yml` 改跑 `check`、step 改名 `Run checks`、job 名不動），commit message 由導師提供；
+  `dev` 推上 GitHub 並開 **draft PR #7 `dev → main`**（P3.5-01–05 首次在 CI 上跑，綠燈——P3.5-02 的「實跑待 push」結案；Phase 3.5 做完再轉 ready 合併）。
+  **checkbox 由學習者自行勾選。**）review §F6 三條驗收：① 紅燈實驗 PR #8（`--no-verify` 破壞 `Base62Encoder` 縮排）→ `:spotlessJavaCheck FAILED`、
+  `mergeStateStatus: BLOCKED`，PR 已關、branch 已刪；② +4s（見上方環境注意「CI」）；③ 學習者講出「`--no-verify` 跳過」與「hook 只跑 `spotlessApply`、不跑測試／覆蓋率」。
+  筆記 `P3.5-06-ci-quality-gates.md`。未做（可選）：覆蓋率門檻的紅燈實驗。**決策 A（學習者拍板）：不做 fail fast（`spotlessCheck check`）、不加 `--continue`**——
+  hook 已擋掉絕大多數格式錯誤；兩種順序在「第一個失敗就停」下都只看得到一個問題，想一次看全部要的是 `--continue`。
+  答錯並已修正的點（quiz-me 素材）：**FK 方向又弄混（P3.5-05 剛教過）**——刪 URL 時 CASCADE 的查找答成「靠 `urls_pkey`」（應為 `click_events` 上的 `(url_id)` 前綴）；
+  **答了另一個問題——第四次**（暖身 Q1 講過程不講後果）；以為「不准合併」還沒有（ruleset 早已 required `test`）而提議另開 job（非 required → 紅了也能合併）；
+  預測「格式錯誤一開始就跳錯、test 不會跑」（格式 ≠ 編譯錯誤）；以為覆蓋率門檻最貴；「hook 沒有檢查格式」（apply 是修正、check 是驗證）；驗收第 3 題先只答一半。
+  亮點：**自己跑 `--profile`，用數據回答「會多多少時間」**；實驗步驟一次做對、清理完整。
+  導師失誤：第一次 cache miss 只用「7 天清除」解釋，漏了 scope（PR #8 才發現並更正）；「如果結果是 163→158 你要怎麼記錄」這種假設題學習者看不懂——改問具體的
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

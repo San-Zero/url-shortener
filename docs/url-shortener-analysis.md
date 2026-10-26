@@ -273,7 +273,7 @@ src/main/java/com/urlshortener/
 - [x] **P3.5-03** Rate-limit `POST /api/auth/login` and `/register` with buckets separate from `POST /api/urls` (BCrypt-12 ≈ 267 ms CPU per attempt → brute force + CPU amplification); record a decision on login timing enumeration — review §F3
 - [x] **P3.5-04** `UserService.register`: catch `DataIntegrityViolationException` → `DuplicateEmailException` (concurrent duplicate registration is a 500 today); decide on email case-insensitivity — review §F4
 - [x] **P3.5-05** `V4` migration (`V3` was taken by P3.5-04): composite index `(url_id, clicked_at)` on `click_events`; before/after `EXPLAIN (ANALYZE, BUFFERS)` on seeded data in the learning note; pin the index with a test — review §F5
-- [ ] **P3.5-06** CI runs `./gradlew check` (coverage gate + `spotlessCheck` are not enforced in CI today); keep the job name `test` (required check) — review §F6
+- [x] **P3.5-06** CI runs `./gradlew check` (coverage gate + `spotlessCheck` are not enforced in CI today); keep the job name `test` (required check) — review §F6
 - [ ] **P3.5-07** Unit tests under Mockito strict stubs (`MockitoExtension`); resolve every stale stub it surfaces — review §F7
 - [ ] **P3.5-08** `RedisCacheService.set`: < 1 s of remaining lifetime truncates to `EX 0` → Redis error → redirect 500; read the clock once, decide the sub-second policy, make time controllable in tests — review §F8
 
