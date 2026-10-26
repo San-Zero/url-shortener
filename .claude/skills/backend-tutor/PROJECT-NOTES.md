@@ -178,6 +178,17 @@
 - 🔴 **Mockito 地雷（P3.5-03）：`@InjectMocks` 在 `openMocks` 時就呼叫 constructor——早於測試方法裡的任何 `when`。**
   constructor 裡呼叫了依賴（例：`UserService` 建構時 `passwordEncoder.encode(...)`）→ 拿到的是未 stub 的預設值（`null`）。
   要測那個值的測試必須**先 stub、再自己 `new`**。這種錯在 mock 上常常照樣綠（mock 對 `null` 參數一樣回預設值），換成真物件才出事
+  （P3.5-07 起 `UserServiceTest` 改在 `setUp` 手動 `new`——時間點一樣早於 `when`，地雷仍在）
+- 🔴 **Mockito 地雷（P3.5-07 查證，mockito-core／mockito-junit-jupiter 5.17.0，原始碼＋scratch 實測）：**
+  ① **strict 來自 session，不是 `@Mock`**：`MockitoExtension.beforeEach` 早於 `@BeforeEach`、`startMocking()` 註冊 `UniversalTestListener` →
+  session 期間 `mock(...)` 建的 mock 也是 strict；`MockitoAnnotations.openMocks` **不開 session → 不是 strict**（實測：錯 stub 照綠）。
+  選 `@Mock` 的理由是忘了 extension 時欄位 `null` → NPE（大聲），`mock()` 則默默退回 lenient
+  ② `PotentialStubbingProblem` 只在「找不到相符 stub，且有**同名、還沒用過**、寫在**別的原始檔**的 stub」時於呼叫當下丟出
+  （`DefaultStubbingLookupListener.potentialArgMismatches`）→ 先命中 `"go"` 再問 `"gp"` 不會誤報；
+  `UnnecessaryStubbingException` 在 `afterEach`（`finishMocking`）才丟，`setUp` 裡的 stub 也算——`RedisCacheService.set` 的過期分支只呼叫 `delete`、不碰 `opsForValue()`
+  ③ strict 抓「寫錯／沒用到」的 stub，抓不到「忘了寫」的 stub——包裝型別回 `0L` 的地雷在 strict 下仍在
+  ④ `@InjectMocks` 的 constructor injection 對找不到 mock 的參數**塞 `null`、不報錯**（`ConstructorInjection.SimpleArgumentResolver`）→ 真 `Clock`／`ObjectMapper` 給不了
+  ⑤ controller 的 `@MockitoBean` 不是 strict：spring-test 6.2.16 沒有設定 `@MockitoBean` strictness 的 annotation（jar 內容已查）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）與 `docs/code-review-2026-10-16.md`（標「§F@10-16」者））
 
@@ -468,13 +479,10 @@
   ⑦ Spring 測試交易也認得 `jakarta.transaction.Transactional`（spring-test 6.2.16 `TransactionalTestExecutionListener:161` →
   spring-tx `AnnotationTransactionAttributeSource:86-90`），所以 import 錯了**不會報錯**，只是跟專案慣例不一致。
   ⑧ Mockito mock interface 時 `default` 方法也被 mock 掉（不執行實作）——把規則放進 port 的 `default` 方法會讓既有 stub 失效
-- ⚠️ **待辦（2026-10-06，P3-02 課中；2026-10-16 登記為 P3.5-07，§F7@10-16）：單元測試改用 `@ExtendWith(MockitoExtension.class)` ＋ `@Mock`。**
-  現況所有單元測試都在 `setUp` 手動 `mock(...)` → **沒有 strict stubs**。後果：stub 了 service 不會問的參數（例如查 `"my-blog"` 卻 stub
-  `findByShortCode("b")`），測試照樣綠——只因 `Optional` 預設回 `empty()`。這個錯誤學習者**犯過兩次**（P3-01 Step 1 驗收、P3-02 的
-  `findByCodeIncludingExpired` alias fallback 測試），`UrlServiceTest:205-222` 的長註解就是在解釋它——**靠人眼不夠**。
-  實測（scratch 副本，Mockito 隨 Boot 3.5.11）：`MockitoExtension` 預設 STRICT_STUBS，同一段 stub 立刻
-  `PotentialStubbingProblem: Strict stubbing argument mismatch`；stub 完全沒被呼叫則是 `UnnecessaryStubbingException`。
-  切換時舊測試若藏有無效 stub 會一起浮出來（這正是目的）
+- ~~⚠️ **待辦：單元測試改用 `@ExtendWith(MockitoExtension.class)` ＋ `@Mock`**（§F7@10-16 → P3.5-07）~~ → **P3.5-07 已修（2026-10-26，commit `27adb0d`）**。
+  原問題：手動 `mock(...)`／`openMocks` 沒有 strict stubs → stub 錯參數（`findByShortCode("b")`）因 `Optional.empty()` 預設值而假綠，學習者犯過兩次。
+  **單元測試慣例（自 P3.5-07）：** `@ExtendWith(MockitoExtension.class)`＋`@Mock` 欄位；被測物在 `@BeforeEach` **手動 `new`**（不用 `@InjectMocks`）；
+  `setUp` 不放 `when(...)`；`lenient()` 只用在說得出理由的單行。切換時浮出的無效 stub：0 個。Mockito 行為細節見上方「Mockito 地雷（P3.5-07）」
 - ⚠️ **待辦（2026-10-07，P3-02 收尾後；2026-10-16 掛到 P4-04 開工第一件事，§F9@10-16——P4-04 停用端點若用它查擁有者，cache 命中時 `userId == null` → 隨 cache 狀態忽好忽壞的 403）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
   現在的名字有三個問題：① 看不出 cache 命中時回傳的 `Url` **只有 `id`、`originalUrl`**（P3-02 主題 5 踩到的坑）、也看不出會擋過期；
   ② 也會用 alias 查，「ShortCode」名不副實（`UrlServiceTest` 已有參數改名 `code` 的 TODO）；③ 與 `UrlRepository.findByShortCode`
@@ -708,6 +716,15 @@
   預測「格式錯誤一開始就跳錯、test 不會跑」（格式 ≠ 編譯錯誤）；以為覆蓋率門檻最貴；「hook 沒有檢查格式」（apply 是修正、check 是驗證）；驗收第 3 題先只答一半。
   亮點：**自己跑 `--profile`，用數據回答「會多多少時間」**；實驗步驟一次做對、清理完整。
   導師失誤：第一次 cache miss 只用「7 天清除」解釋，漏了 scope（PR #8 才發現並更正）；「如果結果是 163→158 你要怎麼記錄」這種假設題學習者看不懂——改問具體的
+- **P3.5-07 已完成實作**（授課 2026-10-26，單日完成；學習者自己 commit `27adb0d`（5 個測試檔），commit message 由導師提供；
+  `:137` Javadoc 由導師應要求改寫（單次授權）；`./gradlew check` 107/107（導師重跑）。**checkbox 由學習者自行勾選。**）
+  筆記 `P3.5-07-mockito-strict-stubs.md`。review §F7 三條驗收全部 ✅（紅燈實驗學習者親手做；浮出 0 個無效 stub）。
+  **review §F7 的位置清單漏了 `UserServiceTest`**（`@Mock`＋`openMocks`，看似 strict 實則不是）。決策：一律手動 `new`；`opsForValue()` stub 搬出 `setUp`（選項 a）。
+  未做（可選）：`UrlServiceTest:231-251` 的 20 行「為什麼是 my-blog 不是 b」註解可縮短（工具已會擋）。
+  答錯並已修正的點（quiz-me 素材）：**答了另一個問題——第五次**（預測題只答「為什麼不生效」不答「回傳什麼、紅或綠」；暖身 Q2 答流程不答「故意弄壞」）；
+  「Mockito 分辨不出參數寫錯」；A／B（`mock()` vs `@Mock`）不知道差別（直接給答案）；「`UserServiceTest` 是 strict」（`openMocks` ≠ session）；
+  `@InjectMocks` 給「空的 Clock」（實為 `null`）；檢查說成「測試」；兩次沒預測就跑。
+  亮點：**`Optional.empty()` 這次答得精確（P3-02 錯過）**；驗收兩題（編譯錯誤、`@Mock` 為 null）一次答對；正確預測 `setUp` stub 的 `UnnecessaryStubbingException`
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
