@@ -263,7 +263,12 @@ PROJECT-NOTES 的 🔴 Mockito 地雷（未 stub 的包裝型別回 `0L` 而非 
 `ttl = 0` → `Duration.ofSeconds(0)` → spring-data-redis 3.5.9 送出 `SET key value EX 0`
 （`ValueOperations:102-106` → `LettuceConverters.toSetArgs:571` → lettuce 6.6.0 `SetArgs:389-390`）→
 Redis 回 `ERR invalid expire time in 'set' command`（拋棄式 `redis:7-alpine` 容器實測）→ 例外經 catch-all → redirect 回 **500**，而不是 302。
-另外 `:40` 與 `:48` 各呼叫一次 `now()`：兩次之間剛好過期 → 負數 TTL，同樣出錯。
+另外 `:40` 與 `:48` 各呼叫一次 `now()`：~~兩次之間剛好過期 → 負數 TTL，同樣出錯。~~
+
+> **更正（2026-10-26，P3.5-08 備課實測）：** 兩次之間剛好過期**不會出錯，而是更糟**。`Duration.toSeconds()` 對負值往下取整（−1 µs、−0.3 s 都 → `-1`），
+> 而 spring-data-redis 3.5.9 的 `Expiration.isPersistent()` 就是 `expirationTime == -1`（`Expiration:203-205`）→ `LettuceConverters.toSetArgs:557` 不加 `EX`
+> → 送出沒有 TTL 的 `SET key value`（實測 `getExpire = -1`）→ cache 命中路徑不檢查過期 → **已過期連結永遠 302**，沒有任何例外（B-08 的 catch 也看不到）。
+> 細節與其他值的實測表見 `docs/learning/P3.5-08-sub-second-ttl-and-clock.md` §3。P3.5-08 已修（`e2433f6`：只讀一次時鐘＋剩不到 1 秒不寫 cache）。
 
 影響窗口小（每個有期限的連結一生中 1 秒、且要剛好 cache miss），所以是 🟡；但它是「邊界算術」的乾淨教材，而且 **B-08 做完後它會被 `catch DataAccessException` 蓋掉，而不是被修好**。
 

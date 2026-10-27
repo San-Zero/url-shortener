@@ -19,7 +19,10 @@
   （P3-04 起的說法是「說說 Step N 的實作細節」）。P3-04 收尾時明確要求導師：替新測試加 class／方法 Javadoc、**分段 commit**
   ——每次都是單次授權，不延伸到下一堂課。P3.5-03 起也會說「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）。
   **P3.5-04 回饋：導師加的註解太多**（一個 try/catch 配 8 行、同一件事在 service／adapter／test 各寫一遍）→ 註解要精簡：
-  每個事實只寫在「有人會在那裡做出危險改動」的那一處，只寫「為什麼／改了會壞什麼」，推理過程留給學習筆記；一個區塊約 1–3 行
+  每個事實只寫在「有人會在那裡做出危險改動」的那一處，只寫「為什麼／改了會壞什麼」，推理過程留給學習筆記；一個區塊約 1–3 行。
+  P3.5-08 起學習者會自己檢查註解是否讀得懂（「這行註解可能要換一個方式說明」）——被否決的做法要講具體（意圖＋後果），不要用讀者看不到的詞（如「不進位」）
+- **教法提醒（P3.5-08）：** 連續追問同一主題、情境一多（真實時鐘 vs fixed、修前 vs 修後）學習者會混在一起 →「這個章節有點亂」。
+  做法：術語第一次出現就定義；情境切換時明說「這題換成 X 情境」；卡住兩次後畫一次「整條線」＋「我們走到哪了」表，再拆成兩格小題
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -205,8 +208,24 @@
   課中發現、留給 **P4-03**：`UrlService` 的 `alias != null` 分支會把 FK／`short_code` 違反誤標成 409；`DuplicateEmailException` 沒帶 cause
 - ~~🟠 **`click_events` 只有 `(url_id)` 索引**（§F5@10-16 → **P3.5-05**）~~ → **P3.5-05 已修（2026-10-25，commit `02b31b1`）**，決策見架構決策區「`click_events` 複合索引」。
   原問題：7 天查詢成本 ∝ 該 URL 全歷史點擊數；`MigrationIntegrationTest` 是空方法。仍未做：釘住 P2.5-05「`short_code` 只剩一個索引」（可選）
-- 🟡 **`RedisCacheService.set` 剩餘壽命 < 1 秒 → `EX 0`**（§F8@10-16 → **P3.5-08**）：`toSeconds()` 捨去，Redis 回 `ERR invalid expire time`
-  （拋棄式容器實測）→ redirect 500；`:40`／`:48` 兩次 `now()`。B-08 的 catch 會把它蓋掉而不是修好 → 先做 P3.5-08
+- ~~🟡 **`RedisCacheService.set` 剩餘壽命 < 1 秒 → `EX 0`**（§F8@10-16 → **P3.5-08**）~~ → **P3.5-08 已修（2026-10-27，commits `0dde24a`、`e2433f6`、`a951fb7`）**。
+  原問題：`toSeconds()` 捨去，Redis 回 `ERR invalid expire time`→ redirect 500；`:40`／`:48` 兩次 `now()`。B-08 的 catch 會把它蓋掉而不是修好
+  🔴 **更正 review §F8「兩次 `now()` 之間過期 → 負數 TTL，同樣出錯」——錯，實際更糟（2026-10-26 備課，scratch 副本打本機 compose Redis 實測；review 文件已就地更正）：**
+  `Duration.toSeconds()` 對負值是**往下取整**（`-1µs`、`-0.3s` 都 → `-1`）→ `Duration.ofSeconds(-1)` → spring-data-redis 3.5.9 `ValueOperations:102-106`（`hasMillis` 為 false）
+  → `Expiration.from(-1, SECONDS)`，而 `Expiration.isPersistent()` 就是 `expirationTime == -1`（`Expiration:203-205`）→ `LettuceConverters.toSetArgs:557` 不加 `EX`
+  → **`SET key value` 沒有 TTL＝永久 key**（實測 `getExpire = -1`）→ cache 命中路徑不檢查過期 → **已過期連結永遠 302，不是 410**，而且沒有任何例外（B-08 的 catch 也看不到）。
+  其餘實測：`EX 0`、`-2s`、`-300ms`（→ `PX -300`）、`500µs`（`toMillis` 0 → `EX 0`）全部 `RedisSystemException`；`400ms` → `PX 400` 正常。
+  → **改用毫秒精度不能取代 guard**（< 1 ms 仍是 `EX 0`）
+  **P3.5-08 決策（2026-10-27 課中，學習者選 A）：剩餘壽命 < 1 秒 → 不寫 cache**（不選 B 進位：cache 比 URL 多活 < 1 秒＝刻意的 302-after-expiry；
+  不選 C 毫秒：仍需 guard、只多換到最後一秒的命中）。不變式：**寫入的 TTL ≥ 1 秒且 ≤ 剩餘壽命，否則不寫**。時鐘只讀一次（`else` 內 remaining ≥ 0 → `-1` 消失）；
+  `Clock` 用 constructor 注入（`ClockConfig` 既有 bean）。guard 檢查 `ttl`（送給 Redis 的值）不檢查 `remainingSeconds`。
+  **兩行承重註解**（`RedisCacheService:39`、`:58-59`）：`now` 那行擋「inline 回去」；`if` 內兩句分別擋「刪掉 `if`」與「湊成最少 1 秒」——別當成冗餘清掉。
+  **測試：** `RedisCacheServiceTest` 三個——剩 0.6 秒 `verifyNoInteractions`（修前紅在 NPE：未 stub 的 `opsForValue()` 回 `null`，紅的原因是對的）、
+  剛好 1 秒 `EX 1`（防修過頭）、**stepping clock**（`@Mock Clock` 連續回傳兩個 `Instant`，守「只讀一次」——fixed clock 測不到；⚠️ 它 stub 了 `getZone()`，
+  `set()` 改用 `clock.instant()` 時要拿掉那行 stub，否則 `UnnecessaryStubbingException`）；`RedisCacheServiceIntegrationTest` 兩個（自己 `new` 被測物＋fixed clock，
+  **不覆寫 `Clock` bean**——會另起 context 且波及 `AnalyticsService`；Redis 用自己的真實時鐘倒數 → `getExpire` 斷言 1–1000 ms，實測 998）
+  **候選任務（未登記）：`cache.ttl-hours: 0` → 無期限分支 `Duration.ofHours(0)` 一樣送 `EX 0`**（設定值無驗證；與 `Retry-After` 捨去同家族）。
+  `Url.isExpired()` 仍直接 `ZonedDateTime.now()`——`set()` 自己再檢查，不依賴它，刻意不動
 - ~~`GET /api/urls/**` permitAll 與 P3 stats / P4 dashboard 相撞~~ → **P2.5-01 已修**（2026-10-16 phase review 驗收）。
   前綴版的同型問題仍在：`POST /api/auth/**` 整段公開，B-01 加需要身分的 auth 端點時要逐條列
 - ~~`application.yaml` 的 `logging:` 巢狀在 `spring:` 底下 → 整段靜默失效~~ → **P2.5-02 已修（2026-08-20）**。
@@ -548,7 +567,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-24；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-10-27；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -725,6 +744,14 @@
   「Mockito 分辨不出參數寫錯」；A／B（`mock()` vs `@Mock`）不知道差別（直接給答案）；「`UserServiceTest` 是 strict」（`openMocks` ≠ session）；
   `@InjectMocks` 給「空的 Clock」（實為 `null`）；檢查說成「測試」；兩次沒預測就跑。
   亮點：**`Optional.empty()` 這次答得精確（P3-02 錯過）**；驗收兩題（編譯錯誤、`@Mock` 為 null）一次答對；正確預測 `setUp` stub 的 `UnnecessaryStubbingException`
+- **P3.5-08 已完成實作**（授課 2026-10-26 – 10-27；學習者自己 commit：`0dde24a`（refactor：注入 `Clock`）→ `e2433f6`（fix＋3 個單元測試，amend 一次改註解）→
+  `a951fb7`（整合測試），commit message 由導師提供；筆記 `P3.5-08-sub-second-ttl-and-clock.md`；`./gradlew check` 112/112（導師重跑）。
+  **checkbox 由學習者自行勾選——勾完 Phase 3.5 全部完成**，建議跑 `phase-review`、draft PR #7 轉 ready。）review §F8 兩條驗收 ✅；review 本身的錯誤（`-1` → 永久 key）已就地更正。
+  **重複犯的錯（建議進 weak-spots）：** **`AM`／IDE 自動 stage 空殼——又一次**（整合測試 index 是空 class，commit 前導師抓到）；**講 what 不講 why**（確認題漏「因為是 mock」、註解第一版只唸 `if`）；
+  **`Duration` 負數往下取整**（選 0）；「永久 302 比 500 好」（大聲 vs 安靜——P3.5-07 剛教過同原則）；「Step 1 後 bug 2 消失」（`systemUTC` 會走）；
+  `isBefore` 為 false 的邊界寫反（`<` 而非 `≥`）；mock 題四格全錯（混淆情境＋不知道 `EX` 是什麼）。
+  亮點：**預測題全部先寫再跑、全對**（Step 2 的 NPE、Step 4 的 `Caused by`）——P3-06 起的跳過模式本課沒出現；自己選 A 且理由正確；**主動質疑註解措辭**（「不進位」讀者看不懂）。
+  **導師失誤：** `EX 0` 一路使用卻沒先定義（學習者問「`EX 0` 是什麼？」）→ 外部系統的指令／參數第一次出現時就給定義＋可自己跑的實例（`redis-cli`）
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
