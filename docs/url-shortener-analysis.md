@@ -2,8 +2,8 @@
 
 > **Tech Stack:** Java 21 + Spring Boot 3.x
 > **Role:** Backend Architect / Engineer
-> **Document Version:** v1.3 — added Phase 3.5 Hardening Sprint after the 2026-10-16 phase review (`docs/code-review-2026-10-16.md`). v1.2 — added B-07 OAuth 2.0 social-login elective, learner-requested (2026-07-12). v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
-> **Status:** Phase 1–3 complete; hardening (Phase 3.5) before Phase 4
+> **Document Version:** v1.4 — added Phase 3.6 Follow-ups after the 2026-10-27 phase review (`docs/code-review-2026-10-27.md`). v1.3 — added Phase 3.5 Hardening Sprint after the 2026-10-16 phase review (`docs/code-review-2026-10-16.md`). v1.2 — added B-07 OAuth 2.0 social-login elective, learner-requested (2026-07-12). v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
+> **Status:** Phase 1–3.5 complete; three small follow-ups (Phase 3.6) may interleave with Phase 4
 
 ---
 
@@ -277,6 +277,15 @@ src/main/java/com/urlshortener/
 - [x] **P3.5-07** Unit tests under Mockito strict stubs (`MockitoExtension`); resolve every stale stub it surfaces — review §F7
 - [x] **P3.5-08** `RedisCacheService.set`: < 1 s of remaining lifetime truncates to `EX 0` → Redis error → redirect 500; read the clock once, decide the sub-second policy, make time controllable in tests — review §F8
 
+### 🟪 Phase 3.6 — Follow-ups (2026-10-27 Phase Review)
+
+> Findings, teaching angles, and acceptance criteria: `docs/code-review-2026-10-27.md` (§F1–F3). All three are the same families Phase 3.5 just taught (length units, rounding direction, fail-fast config).
+> Suggested order: P3.6-01 → P3.6-03 (before P4-02, which moves config into the environment) → P3.6-02 (any time).
+
+- [ ] **P3.6-01** Register: a password over 72 UTF-8 bytes passes `@Size(max = 72)` (it counts chars) and makes BCrypt throw → 500 (25 Chinese characters = 75 bytes); reject it as 400 at validation with a clear message, keep 72 bytes accepted — review §F1
+- [ ] **P3.6-02** `RateLimitFilter` `Retry-After` floors nanoseconds to seconds → `0` in the last second and 1 s short otherwise; round up, never below 1, test the conversion boundaries — review §F2
+- [ ] **P3.6-03** Validate the cache TTL at startup: `cache.ttl-hours: 0` boots fine, then every cache miss for a non-expiring URL sends `EX 0` → 500 (P3.5-08's guard covers only the expiring branch); move to a validated `@ConfigurationProperties` (`Duration`, min 1 s) — review §F3
+
 ### 🟩 Phase 4 — Polish & Production-Ready (Week 6)
 
 - [ ] **P4-01** Write `Dockerfile` (multi-stage build, JRE 21 slim base)
@@ -289,7 +298,7 @@ src/main/java/com/urlshortener/
 ### 🗄️ Backlog — post-Phase-4 electives (B-01…B-06 from the 2026-07-08 review)
 
 - [ ] **B-01** Refresh token flow (access 15 min + refresh 7 d) — `LoginResponse.refreshToken` is currently a stub
-- [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map)
+- [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map). Buckets need an expiry: the in-memory map is never evicted, and under IPv6 one client can own a whole /64 → unbounded keys even without trusting XFF (review 2026-10-27, other observations)
 - [ ] **B-03** Scheduled purge job for expired URLs (`@Scheduled`)
 - [ ] **B-04** Dashboard pagination (`GET /api/urls` + `Pageable`)
 - [ ] **B-05** Load-test the p99 < 50 ms redirect NFR with k6/wrk; read results via Actuator metrics

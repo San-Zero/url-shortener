@@ -193,7 +193,16 @@
   ④ `@InjectMocks` 的 constructor injection 對找不到 mock 的參數**塞 `null`、不報錯**（`ConstructorInjection.SimpleArgumentResolver`）→ 真 `Clock`／`ObjectMapper` 給不了
   ⑤ controller 的 `@MockitoBean` 不是 strict：spring-test 6.2.16 沒有設定 `@MockitoBean` strictness 的 annotation（jar 內容已查）
 
-## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）與 `docs/code-review-2026-10-16.md`（標「§F@10-16」者））
+## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
+
+- 🟠 **註冊密碼 > 72 UTF-8 bytes → 500**（§F1@10-27 → **P3.6-01**）：`RegisterRequest:21` `@Size(max = 72)` 數 UTF-16 字元，spring-security-crypto 6.5.8 `BCrypt:590,615-616`
+  以 UTF-8 bytes 計、`encode` 丟 `IllegalArgumentException("password cannot be more than 72 bytes")` → catch-all 500（且不 log）。scratch 實測：`"密"×24`（72 bytes）201、`×25`（75 bytes）500。
+  `login` 不受影響（`matches` 走 `for_check`，`:615` 只檢查新密碼）。P2-01（`c4fc483`）起就存在；與 P3.5-04 的 `@Email`／`VARCHAR(255)` 同家族（那次單位剛好一致）
+- 🟡 **`Retry-After` 往下取整**（§F2@10-27 → **P3.6-02**；原為 P3.5-04 ⑥ 的候選）：`RateLimitFilter:68` `/ 1000_000_000` → 剩 0.59 s 時送 `0`（Bucket4j 實測）、其他時候少 1 秒。
+  與 P3.5-08 TTL **取整方向相反**（TTL 往下＝安全、`Retry-After` 往上＝安全）。`RateLimitFilterTest:51-52` 只在耗盡當下斷言 `isPositive`，看不到邊界
+- 🟡 **`cache.ttl-hours` 無驗證**（§F3@10-27 → **P3.6-03**；原為 P3.5-08 的候選）：`0` 啟動成功 → 無期限分支 `RedisCacheService:46` `Duration.ofHours(0)` → `EX 0` → cache miss 全 500；
+  P3.5-08 的 guard（`:57`）只在有期限的分支。修法方向：`@ConfigurationProperties`＋`Duration`＋`@DurationMin(seconds = 1)`（P3.5-03 模式），建議 P4-02 前做
+- 🧭 **`RateLimitFilter` 的 map 永不清除**（review 10-27 其他觀察 → 併入 **B-02**）：key ＝ 規則名 × IP；IPv6 下一個 client 擁有整個 /64，不靠 XFF 也能製造無限 key
 
 - ~~🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）~~ → **P3.5-01 已修（2026-10-16，commit `918921a`）**，決策見上方架構決策區「命名空間不變式」。
   原問題：產碼迴圈只查 `RESERVED` → `Base62(386) = "go"` 搶走 alias `go`，redirect 先查 `short_code` → 靜默轉去陌生人的網址。
@@ -224,7 +233,7 @@
   剛好 1 秒 `EX 1`（防修過頭）、**stepping clock**（`@Mock Clock` 連續回傳兩個 `Instant`，守「只讀一次」——fixed clock 測不到；⚠️ 它 stub 了 `getZone()`，
   `set()` 改用 `clock.instant()` 時要拿掉那行 stub，否則 `UnnecessaryStubbingException`）；`RedisCacheServiceIntegrationTest` 兩個（自己 `new` 被測物＋fixed clock，
   **不覆寫 `Clock` bean**——會另起 context 且波及 `AnalyticsService`；Redis 用自己的真實時鐘倒數 → `getExpire` 斷言 1–1000 ms，實測 998）
-  **候選任務（未登記）：`cache.ttl-hours: 0` → 無期限分支 `Duration.ofHours(0)` 一樣送 `EX 0`**（設定值無驗證；與 `Retry-After` 捨去同家族）。
+  ~~候選任務（未登記）~~ → **已登記為 P3.6-03（§F3@10-27）：`cache.ttl-hours: 0` → 無期限分支 `Duration.ofHours(0)` 一樣送 `EX 0`**（設定值無驗證；與 `Retry-After` 捨去同家族）。
   `Url.isExpired()` 仍直接 `ZonedDateTime.now()`——`set()` 自己再檢查，不依賴它，刻意不動
 - ~~`GET /api/urls/**` permitAll 與 P3 stats / P4 dashboard 相撞~~ → **P2.5-01 已修**（2026-10-16 phase review 驗收）。
   前綴版的同型問題仍在：`POST /api/auth/**` 整段公開，B-01 加需要身分的 auth 端點時要逐條列
@@ -367,7 +376,7 @@
   `SecurityRoutingIntegrationTest` 的 `@BeforeEach` 每次登入（9 次執行）→ 用正式 capacity 5 時紅 4 個（`Status expected:<200> but was:<429>`）。
   修法（學習者選 B）：`IntegrationTestBase` 的 `@TestPropertySource` 把三組 capacity 調成 50，原因只寫在那裡。**限流邏輯只由 `RateLimitFilterTest`（自己 `new` properties）守**；
   新增會大量打 login／register／`POST /api/urls` 的整合測試時，記得總量 < 50
-  ⑥ **候選任務（未登記）：`RateLimitFilter:68` 的 `Retry-After` 用整數除法捨去** → 剩不到 1 秒時送 `Retry-After: 0`，client 立刻重試又 429。
+  ⑥ ~~候選任務（未登記）~~ → **已登記為 P3.6-02（§F2@10-27）**：`RateLimitFilter:68` 的 `Retry-After` 用整數除法捨去 → 剩不到 1 秒時送 `Retry-After: 0`，client 立刻重試又 429。
   應無條件進位。`4d28691` 起的舊碼；與 P3.5-08 的 `EX 0` 同型（秒數捨去成 0）
 - **`postgres` image 的 `POSTGRES_USER`/`POSTGRES_PASSWORD` 只在資料目錄為空時使用一次**
   （entrypoint `docker-entrypoint.sh:258-259,351,380`，看到 `PG_VERSION` 就 "Skipping initialization"）。
@@ -752,6 +761,10 @@
   `isBefore` 為 false 的邊界寫反（`<` 而非 `≥`）；mock 題四格全錯（混淆情境＋不知道 `EX` 是什麼）。
   亮點：**預測題全部先寫再跑、全對**（Step 2 的 NPE、Step 4 的 `Caused by`）——P3-06 起的跳過模式本課沒出現；自己選 A 且理由正確；**主動質疑註解措辭**（「不進位」讀者看不懂）。
   **導師失誤：** `EX 0` 一路使用卻沒先定義（學習者問「`EX 0` 是什麼？」）→ 外部系統的指令／參數第一次出現時就給定義＋可自己跑的實例（`redis-cli`）
+- **2026-10-27 phase review（Phase 3.5）：** `docs/code-review-2026-10-27.md`，3 個 findings（🟠×1、🟡×2）＋其他觀察；**Phase 3.5 八個修復全部 ✅**（逐條驗收表在報告文末）。
+  → 新增 **Phase 3.6 Follow-ups（P3.6-01～03）**，前緣改為 **P3.6-01**（密碼 bytes vs 字元）；建議順序 P3.6-01 → P3.6-03（P4-02 前）→ P3.6-02。
+  三個 findings 都是 Phase 3.5 剛教過的家族（長度單位、取整方向、設定 fail fast）——開場可用「P3.5-0X 的哪個觀念能套到這裡？」連結。
+  review 本身也記錄了 10-16 §F8 的錯誤：review findings 是假說，教之前要驗證
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

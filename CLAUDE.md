@@ -12,7 +12,7 @@ A URL-shortener backend the owner is building **to learn backend engineering**. 
 
 - `.claude/skills/backend-tutor/PROJECT-NOTES.md` — learner profile, settled architecture decisions, known traps. Read first in any session touching the backend.
 - `docs/url-shortener-analysis.md` — the roadmap. Progress = its `- [ ]` checkboxes; the first unchecked task is the frontier. Never tick a checkbox for the user（教過 ≠ 做完）.
-- `docs/code-review-2026-10-16.md` (latest; Phase 2.5 + 3) and `docs/code-review-2026-07-08.md` — known defects with teaching notes and acceptance criteria. Several current "bugs" are intentional pending tasks (P3.5-01…08; P4-04 §F9) — do not silently fix them.
+- `docs/code-review-2026-10-27.md` (latest; Phase 3.5), `docs/code-review-2026-10-16.md` (Phase 2.5 + 3) and `docs/code-review-2026-07-08.md` — known defects with teaching notes and acceptance criteria. Several current "bugs" are intentional pending tasks (P3.6-01…03; P4-04 §F9) — do not silently fix them.
 - Learning notes: `docs/learning/P{phase}-{task}-{slug}.md` (template in the tutor SKILL.md).
 
 ## Commands
