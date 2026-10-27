@@ -6,6 +6,8 @@ import jakarta.servlet.ServletException;
 import java.io.IOException;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -79,6 +81,22 @@ public class RateLimitFilterTest {
         // 另一個 IP 應該還能通過
         MockFilterChain otherIpChain = send("/api/auth/login", OTHER_IP, new MockHttpServletResponse());
         assertThat(otherIpChain.getRequest()).isNotNull();
+    }
+
+    @ParameterizedTest(name = "{0} ns → {1} s")
+    @CsvSource(textBlock = """
+          0,          1
+          1,          1
+          1000000000, 1
+          1000000001, 2
+          """)
+    void toRetryAfterSeconds_shouldRoundUpWithMinimumOfOne(long nanos, long expectedSeconds) {
+        assertThat(RateLimitFilter.toRetryAfterSeconds(nanos)).isEqualTo(expectedSeconds);
+    }
+
+    @Test
+    void toRetryAfterSeconds_shouldNotOverflow_whenWaitIsLongMaxValue() {
+        assertThat(RateLimitFilter.toRetryAfterSeconds(Long.MAX_VALUE)).isEqualTo(9_223_372_037L);
     }
 
     private static MockHttpServletRequest req(String method, String uri) {

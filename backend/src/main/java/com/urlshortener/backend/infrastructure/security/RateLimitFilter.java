@@ -65,9 +65,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (cp.isConsumed()) {
             filterChain.doFilter(request, response);
         } else {
-            long secondsToWaitForRefill = cp.getNanosToWaitForRefill() / 1000_000_000;
+            long retryAfterSeconds = toRetryAfterSeconds(cp.getNanosToWaitForRefill());
+
             response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-            response.setHeader("Retry-After", String.valueOf(secondsToWaitForRefill));
+            response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
             response.getWriter().write("Too many requests. Please try again later.");
         }
     }
@@ -81,5 +82,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
         return Bucket.builder()
                 .addLimit(l -> l.capacity(limit.capacity()).refillGreedy(limit.refillToken(), limit.refillPeriod()))
                 .build();
+    }
+
+    // Retry-After 是「至少等多久」→ 往上取整（與 RedisCacheService 的 TTL 相反）；
+    // Bucket4j 被拒絕時也可能回 0 ns，所以下限 1，避免送出 Retry-After: 0
+    static long toRetryAfterSeconds(long nanos) {
+        return Math.max(1, Math.ceilDiv(nanos, 1_000_000_000));
     }
 }
