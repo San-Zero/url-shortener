@@ -26,6 +26,9 @@
 - **教法提醒（P3.6-01）：** ① 卡住時會提「縮小允許的輸入」來繞開問題（不會寫 message → 只收 ASCII）——用驗收標準＋使用者代價拉回，讓它變成有意識的政策選擇；
   ② 常見「前提對、結論反」（bytes ≥ `length()` → 卻說 `max` 還需要）——把前提寫成一行推論給他看；③ 政策題會用技術理由回答——先問「它保護誰」；
   ④ 步驟表與文字說明必須一致（本課 Step 2／3 的「轉綠」矛盾造成因果混淆）
+- **教法提醒（P3.6-02）：** ① 把單向保證當雙向（「consumed → 0」推成「未 consumed → 非 0」），第一次解釋後仍追問——一則回覆只放「一行推論＋具體 trace 表」，
+  原始碼與實測留到下一則；② 問「差別」會答成「原因」（兩種紅 → 答「private 不能存取」）——用「A 證明了什麼／B 證明了什麼」的對照框架問；
+  ③ 通則題會先只描述眼前這一側——給填空句即可一般化。正面：政策題這次從「誰付代價」回答（P3.6-01 ③ 已改善）；會直接追問沒聽懂的結論
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -203,8 +206,15 @@
   **定案：** `password` ＝ `@NotBlank`＋`@BcryptPassword`（72 UTF-8 bytes、`<=`、`getBytes(UTF_8)` 與 BCrypt 同換算；72 寫死在有名字的 constraint）＋`@Size(min = 8)`（政策，字元）。
   **不要把 `max` 加回 `@Size`**：被 bytes 涵蓋、只會造成同欄位雙觸發（→ P3.6-04）。**接受 Unicode**（學習者否決 ASCII-only：違反驗收標準與 NIST）。
   守門測試：`UserPasswordLengthIntegrationTest`（72 bytes → 201、75 bytes → 400，皆有前提斷言；整合測試才會執行真 BCrypt）
-- 🟡 **`Retry-After` 往下取整**（§F2@10-27 → **P3.6-02**；原為 P3.5-04 ⑥ 的候選）：`RateLimitFilter:68` `/ 1000_000_000` → 剩 0.59 s 時送 `0`（Bucket4j 實測）、其他時候少 1 秒。
-  與 P3.5-08 TTL **取整方向相反**（TTL 往下＝安全、`Retry-After` 往上＝安全）。`RateLimitFilterTest:51-52` 只在耗盡當下斷言 `isPositive`，看不到邊界
+- ~~🟡 **`Retry-After` 往下取整**（§F2@10-27 → **P3.6-02**）~~ → **P3.6-02 已修（2026-10-27，commit `2762573`，筆記 `P3.6-02-retry-after-rounding.md`）**。
+  原問題：`/ 1000_000_000` 往 0 截斷 → 剩 0.59 s 送 `0`、59.4 s 送 59。與 P3.5-08 TTL **取整方向相反**（TTL「最多」→ 往下、`Retry-After`「至少」→ 往上）。
+  **定案：** package-private `static toRetryAfterSeconds(long nanos)` ＝ `Math.max(1, Math.ceilDiv(nanos, 1_000_000_000))`。
+  **不要拿掉 `max`：** Bucket4j 8.14.0 被拒絕時也可能回 **0 ns**——Javadoc 只保證 consumed → 0；greedy refill 的等待時間本身是整數除法
+  （`BucketState64BitsInteger:564` `divided / refillPeriodTokens`）→ `refillToken ≥ 2` 時、真實等待 < 1 ns 會捨成 0（scratch 以自訂 `TimeMeter` 實測：
+  capacity 2、每 1_000_000_001 ns 補 2、t=0 用光、t=5e8 再要 → `isConsumed=false nanosToWait=0`）。`RateLimitProperties` 的 `refillToken` 只有 `@Positive`，2 是合法設定。
+  另：`:533-534` 要求 token > capacity 時回 `Long.MAX_VALUE` → 不要手寫 `(n + 999_999_999) / 1e9`（溢位）。
+  守門測試：`RateLimitFilterTest` `@CsvSource`（0／1／1e9／1e9+1）＋MAX 溢位測試（換算）、`login_shouldReturn429…`（接線，要留著）。
+  ⚠️ **`@CsvSource` 裡數字不能寫底線**：JUnit 用 `Long::decode`（junit-platform-commons 1.12.2 `StringToNumberConverter:29`）
 - 🟡 **`cache.ttl-hours` 無驗證**（§F3@10-27 → **P3.6-03**；原為 P3.5-08 的候選）：`0` 啟動成功 → 無期限分支 `RedisCacheService:46` `Duration.ofHours(0)` → `EX 0` → cache miss 全 500；
   P3.5-08 的 guard（`:57`）只在有期限的分支。修法方向：`@ConfigurationProperties`＋`Duration`＋`@DurationMin(seconds = 1)`（P3.5-03 模式），建議 P4-02 前做
 - 🧭 **`RateLimitFilter` 的 map 永不清除**（review 10-27 其他觀察 → 併入 **B-02**）：key ＝ 規則名 × IP；IPv6 下一個 client 擁有整個 /64，不靠 XFF 也能製造無限 key
@@ -392,7 +402,7 @@
   修法（學習者選 B）：`IntegrationTestBase` 的 `@TestPropertySource` 把三組 capacity 調成 50，原因只寫在那裡。**限流邏輯只由 `RateLimitFilterTest`（自己 `new` properties）守**；
   新增會大量打 login／register／`POST /api/urls` 的整合測試時，記得總量 < 50
   ⑥ ~~候選任務（未登記）~~ → **已登記為 P3.6-02（§F2@10-27）**：`RateLimitFilter:68` 的 `Retry-After` 用整數除法捨去 → 剩不到 1 秒時送 `Retry-After: 0`，client 立刻重試又 429。
-  應無條件進位。`4d28691` 起的舊碼；與 P3.5-08 的 `EX 0` 同型（秒數捨去成 0）
+  應無條件進位。`4d28691` 起的舊碼；與 P3.5-08 的 `EX 0` 同型（秒數捨去成 0）→ **P3.6-02 已修（`2762573`）**
 - **`postgres` image 的 `POSTGRES_USER`/`POSTGRES_PASSWORD` 只在資料目錄為空時使用一次**
   （entrypoint `docker-entrypoint.sh:258-259,351,380`，看到 `PG_VERSION` 就 "Skipping initialization"）。
   只改 `.env` 再重建 container，新密碼被無聲忽略。要換：`ALTER USER` 或 `docker compose down -v`（刪資料）。
@@ -780,6 +790,13 @@
   → 新增 **Phase 3.6 Follow-ups（P3.6-01～03）**，前緣改為 **P3.6-01**（密碼 bytes vs 字元）；建議順序 P3.6-01 → P3.6-03（P4-02 前）→ P3.6-02。
   三個 findings 都是 Phase 3.5 剛教過的家族（長度單位、取整方向、設定 fail fast）——開場可用「P3.5-0X 的哪個觀念能套到這裡？」連結。
   review 本身也記錄了 10-16 §F8 的錯誤：review findings 是假說，教之前要驗證
+- **P3.6-01 已完成**（2026-10-27，`27c4ca6`，筆記 `P3.6-01-password-length-units.md`）。
+- **P3.6-02 已完成實作**（2026-10-27 一堂課完成；學習者跳過建議順序先做 02、要求跳過暖身；學習者自己 commit `2762573`，message 由導師提供；
+  筆記 `P3.6-02-retry-after-rounding.md`；`./gradlew test spotlessCheck` 119/119（導師重跑）；修前紅由導師在 scratch 副本改回 `/` 驗證：4 條紅）。
+  **checkbox 未包含在 `2762573`——由學習者自行勾選。** review §F2 三條驗收 ✅。
+  答錯點（建議進 weak-spots）：`long` 除法答 0.59；**單向保證當雙向**（追問兩次）；`ceilDiv` 回 0 的條件；「兩種紅」答原因不答差別。
+  亮點：取整方向一次選對且從「誰付代價」論證；預測紅燈全對；主動加註解（採用導師稿）。
+  **導師失誤：** Bucket4j 0 ns 的解釋一次塞太多（→ 教法提醒 P3.6-02 ①）；課中把 `:564` 說成 `:565`（筆記已更正）
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
