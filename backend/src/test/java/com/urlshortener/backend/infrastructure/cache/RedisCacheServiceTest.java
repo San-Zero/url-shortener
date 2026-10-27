@@ -8,7 +8,10 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urlshortener.backend.domain.model.Url;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,7 +39,8 @@ public class RedisCacheServiceTest {
     @BeforeEach
     void setUp() {
         ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json().build();
-        redisCacheService = new RedisCacheService(redisTemplate, objectMapper, 12L);
+        Clock clock = Clock.fixed(Instant.parse("2026-01-01T11:59:59.400Z"), ZoneOffset.UTC);
+        redisCacheService = new RedisCacheService(redisTemplate, objectMapper, clock, 12L);
     }
 
     @Test

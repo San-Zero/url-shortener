@@ -3,6 +3,7 @@ package com.urlshortener.backend.infrastructure.cache;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urlshortener.backend.domain.model.Url;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Optional;
@@ -20,14 +21,17 @@ public class RedisCacheService {
 
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
     private final long defaultExpiration;
 
     public RedisCacheService(
             StringRedisTemplate stringRedisTemplate,
             ObjectMapper objectMapper,
+            Clock clock,
             @Value("${cache.ttl-hours}") long defaultExpiration) {
         this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
+        this.clock = clock;
         this.defaultExpiration = defaultExpiration;
     }
 
@@ -37,15 +41,15 @@ public class RedisCacheService {
             stringRedisTemplate
                     .opsForValue()
                     .set(URL_CACHE_PREFIX + shortCode, toJson(url), Duration.ofHours(defaultExpiration));
-        } else if (url.getExpiresAt().isBefore(ZonedDateTime.now())) {
+        } else if (url.getExpiresAt().isBefore(ZonedDateTime.now(clock))) {
             // If the expiration time is in the past, do not cache the URL
             stringRedisTemplate.delete(URL_CACHE_PREFIX + shortCode);
         } else {
             // Calculate the remaining time until expiration and set the cache with the minimum of the remaining time
             // and the default expiration time
             long defaultSeconds = Duration.ofHours(defaultExpiration).toSeconds();
-            long remainingSeconds =
-                    Duration.between(ZonedDateTime.now(), url.getExpiresAt()).toSeconds();
+            long remainingSeconds = Duration.between(ZonedDateTime.now(clock), url.getExpiresAt())
+                    .toSeconds();
             long ttl = Math.min(remainingSeconds, defaultSeconds);
 
             stringRedisTemplate.opsForValue().set(URL_CACHE_PREFIX + shortCode, toJson(url), Duration.ofSeconds(ttl));
