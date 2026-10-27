@@ -1,5 +1,6 @@
 package com.urlshortener.backend.application.dto;
 
+import com.urlshortener.backend.application.dto.validation.BcryptPassword;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -18,6 +19,7 @@ public class RegisterRequest {
     private String email;
 
     @NotBlank
-    @Size(min = 8, max = 72)
+    @BcryptPassword
+    @Size(min = 8)
     private String password;
 }

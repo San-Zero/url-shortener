@@ -35,7 +35,7 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
     SpringDataUserRepository userRepo;
 
     private static final String EMAIL = "test@example.com";
-    private static final String PASSWORD = "password"; // RegisterRequest 要求 8–72 字元
+    private static final String PASSWORD = "password"; // RegisterRequest 要求至少 8 字元、至多 72 UTF-8 bytes
 
     private String token;
 
