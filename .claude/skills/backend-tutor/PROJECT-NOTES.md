@@ -23,6 +23,9 @@
   P3.5-08 起學習者會自己檢查註解是否讀得懂（「這行註解可能要換一個方式說明」）——被否決的做法要講具體（意圖＋後果），不要用讀者看不到的詞（如「不進位」）
 - **教法提醒（P3.5-08）：** 連續追問同一主題、情境一多（真實時鐘 vs fixed、修前 vs 修後）學習者會混在一起 →「這個章節有點亂」。
   做法：術語第一次出現就定義；情境切換時明說「這題換成 X 情境」；卡住兩次後畫一次「整條線」＋「我們走到哪了」表，再拆成兩格小題
+- **教法提醒（P3.6-01）：** ① 卡住時會提「縮小允許的輸入」來繞開問題（不會寫 message → 只收 ASCII）——用驗收標準＋使用者代價拉回，讓它變成有意識的政策選擇；
+  ② 常見「前提對、結論反」（bytes ≥ `length()` → 卻說 `max` 還需要）——把前提寫成一行推論給他看；③ 政策題會用技術理由回答——先問「它保護誰」；
+  ④ 步驟表與文字說明必須一致（本課 Step 2／3 的「轉綠」矛盾造成因果混淆）
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -195,14 +198,26 @@
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
-- 🟠 **註冊密碼 > 72 UTF-8 bytes → 500**（§F1@10-27 → **P3.6-01**）：`RegisterRequest:21` `@Size(max = 72)` 數 UTF-16 字元，spring-security-crypto 6.5.8 `BCrypt:590,615-616`
-  以 UTF-8 bytes 計、`encode` 丟 `IllegalArgumentException("password cannot be more than 72 bytes")` → catch-all 500（且不 log）。scratch 實測：`"密"×24`（72 bytes）201、`×25`（75 bytes）500。
-  `login` 不受影響（`matches` 走 `for_check`，`:615` 只檢查新密碼）。P2-01（`c4fc483`）起就存在；與 P3.5-04 的 `@Email`／`VARCHAR(255)` 同家族（那次單位剛好一致）
+- ~~🟠 **註冊密碼 > 72 UTF-8 bytes → 500**（§F1@10-27 → **P3.6-01**）~~ → **P3.6-01 已修（2026-10-27，commit `27c4ca6`，筆記 `P3.6-01-password-length-units.md`）**。
+  原問題：`@Size(max = 72)` 數 UTF-16 `char`，BCrypt（spring-security-crypto 6.5.8 `BCrypt:590,615-616`）數 UTF-8 bytes → `encode` 丟 `IllegalArgumentException` → catch-all 500。
+  **定案：** `password` ＝ `@NotBlank`＋`@BcryptPassword`（72 UTF-8 bytes、`<=`、`getBytes(UTF_8)` 與 BCrypt 同換算；72 寫死在有名字的 constraint）＋`@Size(min = 8)`（政策，字元）。
+  **不要把 `max` 加回 `@Size`**：被 bytes 涵蓋、只會造成同欄位雙觸發（→ P3.6-04）。**接受 Unicode**（學習者否決 ASCII-only：違反驗收標準與 NIST）。
+  守門測試：`UserPasswordLengthIntegrationTest`（72 bytes → 201、75 bytes → 400，皆有前提斷言；整合測試才會執行真 BCrypt）
 - 🟡 **`Retry-After` 往下取整**（§F2@10-27 → **P3.6-02**；原為 P3.5-04 ⑥ 的候選）：`RateLimitFilter:68` `/ 1000_000_000` → 剩 0.59 s 時送 `0`（Bucket4j 實測）、其他時候少 1 秒。
   與 P3.5-08 TTL **取整方向相反**（TTL 往下＝安全、`Retry-After` 往上＝安全）。`RateLimitFilterTest:51-52` 只在耗盡當下斷言 `isPositive`，看不到邊界
 - 🟡 **`cache.ttl-hours` 無驗證**（§F3@10-27 → **P3.6-03**；原為 P3.5-08 的候選）：`0` 啟動成功 → 無期限分支 `RedisCacheService:46` `Duration.ofHours(0)` → `EX 0` → cache miss 全 500；
   P3.5-08 的 guard（`:57`）只在有期限的分支。修法方向：`@ConfigurationProperties`＋`Duration`＋`@DurationMin(seconds = 1)`（P3.5-03 模式），建議 P4-02 前做
 - 🧭 **`RateLimitFilter` 的 map 永不清除**（review 10-27 其他觀察 → 併入 **B-02**）：key ＝ 規則名 × IP；IPv6 下一個 client 擁有整個 /64，不靠 XFF 也能製造無限 key
+- 🟠 **同一欄位兩條驗證錯誤 → 401 空 body**（2026-10-27 P3.6-01 課中發現 → **P3.6-04**）：`GlobalExceptionHandler:139` `Collectors.toMap` 沒有 merge function →
+  `IllegalStateException: Duplicate key password` → handler 本身失敗（`ExceptionHandlerExceptionResolver` WARN「Failure in @ExceptionHandler」）→
+  `DefaultHandlerExceptionResolver` `sendError(400)` → Tomcat error dispatch 到 `/error` → `anyRequest().authenticated()` → **401、空 body**。
+  scratch 實測（`RANDOM_PORT`＋真 HTTP）：register 密碼 `""`、`"   "`（`@NotBlank`＋`@Size(min=8)` 同時觸發）→ 401；`"short"`、84×`a` → 400。
+  **MockMvc 看不到 401**（不做 error dispatch，只會看到 400 空 body）。⚠️ P3.6-01 若保留 `@Size(max = 72)` 又加 bytes constraint，
+  73+ 個 ASCII 也會雙觸發 → 同一條路
+- 🟡 **密碼下限數的是 UTF-16 `char`**（2026-10-27 P3.6-01 課中發現，學習者選擇修 → **P3.6-05**，排在 P3.6-04 之後）：`@Size(min = 8)` 對 BMP 外字元算 2——
+  `"😀"×7`（`length()` 14）、家庭 emoji 👨‍👩‍👧（看起來 1 個、5 code points、`length()` 8）都能註冊；NIST SP 800-63B §5.1.1.2 以 code point 計。
+  修法：**另一個** policy constraint（`codePointCount`，帶參數如 `@MinCodePoints(8)`），**不要**塞進 `@BcryptPassword`——
+  72 屬於下游（寫死在有名字的 constraint）、8 屬於政策（參數化）；下限**不可**改成 bytes（「密碼學」3 字 = 9 bytes）
 
 - ~~🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）~~ → **P3.5-01 已修（2026-10-16，commit `918921a`）**，決策見上方架構決策區「命名空間不變式」。
   原問題：產碼迴圈只查 `RESERVED` → `Base62(386) = "go"` 搶走 alias `go`，redirect 先查 `short_code` → 靜默轉去陌生人的網址。

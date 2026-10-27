@@ -280,11 +280,13 @@ src/main/java/com/urlshortener/
 ### 🟪 Phase 3.6 — Follow-ups (2026-10-27 Phase Review)
 
 > Findings, teaching angles, and acceptance criteria: `docs/code-review-2026-10-27.md` (§F1–F3). All three are the same families Phase 3.5 just taught (length units, rounding direction, fail-fast config).
-> Suggested order: P3.6-01 → P3.6-03 (before P4-02, which moves config into the environment) → P3.6-02 (any time).
+> Suggested order: P3.6-01 → P3.6-04 → P3.6-05 (same register endpoint; 05 needs 04) → P3.6-03 (before P4-02, which moves config into the environment) → P3.6-02 (any time). P3.6-04/05 were found during the P3.6-01 session.
 
-- [ ] **P3.6-01** Register: a password over 72 UTF-8 bytes passes `@Size(max = 72)` (it counts chars) and makes BCrypt throw → 500 (25 Chinese characters = 75 bytes); reject it as 400 at validation with a clear message, keep 72 bytes accepted — review §F1
+- [x] **P3.6-01** Register: a password over 72 UTF-8 bytes passes `@Size(max = 72)` (it counts chars) and makes BCrypt throw → 500 (25 Chinese characters = 75 bytes); reject it as 400 at validation with a clear message, keep 72 bytes accepted — review §F1
 - [ ] **P3.6-02** `RateLimitFilter` `Retry-After` floors nanoseconds to seconds → `0` in the last second and 1 s short otherwise; round up, never below 1, test the conversion boundaries — review §F2
 - [ ] **P3.6-03** Validate the cache TTL at startup: `cache.ttl-hours: 0` boots fine, then every cache miss for a non-expiring URL sends `EX 0` → 500 (P3.5-08's guard covers only the expiring branch); move to a validated `@ConfigurationProperties` (`Duration`, min 1 s) — review §F3
+- [ ] **P3.6-04** Two constraint violations on one field (register password `""` or `"   "`: `@NotBlank` + `@Size(min = 8)`) make `GlobalExceptionHandler.extractFieldErrors` throw `Duplicate key` (`Collectors.toMap` without a merge function) → the handler itself fails → error dispatch to `/error` (not permitted) → **401 with an empty body**; return 400 with the field's messages, choose the `fields` shape deliberately (public error contract), test over real HTTP (MockMvc does no error dispatch and shows 400) — found in the P3.6-01 session 2026-10-27, details in `PROJECT-NOTES.md`
+- [ ] **P3.6-05** Password minimum length counts UTF-16 `char`s (`@Size(min = 8)`), so characters outside the BMP count twice: `"😀".repeat(7)` (`length()` 14) and the family emoji 👨‍👩‍👧 (1 visible symbol, 5 code points, `length()` 8) both register; NIST SP 800-63B §5.1.1.2 counts each Unicode code point as one character. Replace `@Size(min = 8)` with a separate policy constraint that counts code points (e.g. `@MinCodePoints(8)`) — not inside `@BcryptPassword` (technical limit vs policy); do it after P3.6-04 (`""` would trip `@NotBlank` and the new constraint together) — decided in the P3.6-01 session 2026-10-27
 
 ### 🟩 Phase 4 — Polish & Production-Ready (Week 6)
 
