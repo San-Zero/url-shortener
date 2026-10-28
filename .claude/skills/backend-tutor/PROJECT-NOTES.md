@@ -33,6 +33,11 @@
   ② 「前提對、結論反」再現（default ≥ 1 → 「③ guard 可刪」）→ 一行推論＋trace 表一次就懂（P3.6-02 ① 的做法有效）；
   ③ 新工具（`ApplicationContextRunner`）第一次出現時，說明要直接細到「骨架 → 一個案例 → 檢查點 → 其餘案例」，否則會要求「再細一點」；
   ④ 會提前做後面的步驟（Step 4 前先改 YAML）→ 步驟表要標「這步之前不要動 X」。正面：短答、自己做手動驗證、註解精簡已內化；要求跳過暖身
+- **教法提醒（P3.6-04）：** ① 開放題（「還要額外做什麼」「誰付代價」）兩次答「我不知道」；二選一／附選項表的題目全部一次答對 → 開放題前先給選項或填空；
+  ② 「前提對、結論反」第三次出現（MockMvc 回的不是 401 → 答「紅」）→ 一行推論＋trace 表依然一次就懂；③ 答案對、理由錯（`@ExceptionHandler(ISE)` 不行，因為「範圍太廣」）→
+  用他熟的 Java `try/catch` 類比一次釐清；④ **縮寫第一次出現就寫全名**——導師用「HV」沒定義還寫進註解，學習者回問「HV 是什麼」；
+  ⑤ 測試初稿會混案例（empty／blank 名稱互換、第二案例混入 email 期望值、`JsonNode.get` 當路徑）→ 先給術語定義（empty vs blank）再給骨架。
+  正面：每個「暫時刪掉 → 確認紅 → 改回來」檢查點都自己跑；契約決策自己做（推翻導師建議 B，選 C 並接受宣告 breaking change）
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -233,16 +238,28 @@
   課中第一版 `long ttl` 的三個失敗案例在只有 `hasFailed()` 時會**綠**（`NumberFormatException`），第二行才抓到）。
   ⚠️ `new CacheProperties(...)` 直接建構**不經驗證**（只有綁定時才驗）——目前只有測試這樣做
 - 🧭 **`RateLimitFilter` 的 map 永不清除**（review 10-27 其他觀察 → 併入 **B-02**）：key ＝ 規則名 × IP；IPv6 下一個 client 擁有整個 /64，不靠 XFF 也能製造無限 key
-- 🟠 **同一欄位兩條驗證錯誤 → 401 空 body**（2026-10-27 P3.6-01 課中發現 → **P3.6-04**）：`GlobalExceptionHandler:139` `Collectors.toMap` 沒有 merge function →
-  `IllegalStateException: Duplicate key password` → handler 本身失敗（`ExceptionHandlerExceptionResolver` WARN「Failure in @ExceptionHandler」）→
-  `DefaultHandlerExceptionResolver` `sendError(400)` → Tomcat error dispatch 到 `/error` → `anyRequest().authenticated()` → **401、空 body**。
-  scratch 實測（`RANDOM_PORT`＋真 HTTP）：register 密碼 `""`、`"   "`（`@NotBlank`＋`@Size(min=8)` 同時觸發）→ 401；`"short"`、84×`a` → 400。
-  **MockMvc 看不到 401**（不做 error dispatch，只會看到 400 空 body）。⚠️ P3.6-01 若保留 `@Size(max = 72)` 又加 bytes constraint，
-  73+ 個 ASCII 也會雙觸發 → 同一條路
+- ~~🟠 **同一欄位兩條驗證錯誤 → 401 空 body**（P3.6-01 課中發現 → **P3.6-04**）~~ → **P3.6-04 已修（2026-10-28，commit `a7ad218`，筆記 `P3.6-04-multi-violation-error-contract.md`）**。
+  原問題：`extractFieldErrors` 的 `toMap` 沒 merge function → handler 本身丟 `Duplicate key` → **Spring 不替 handler 丟的例外找任何 handler**
+  （spring-webmvc 6.2.16 `ExceptionHandlerExceptionResolver:473-483`：WARN 後 `return null`，回頭預設處理原例外）→ `sendError(400)` → `/error` 未 permit → **401、空 body**。
+  **不只 password**：email `" "`（`@NotBlank`＋`@Email`）、300 字元（`@Email`＋`@Size`）同樣雙觸發（scratch 實測）。
+  **錯誤契約定案（學習者選 C，推翻導師建議的 B「接成字串」；理由：`frontend/` 是空的，沒有 client 時改契約最便宜）：**
+  `ErrorResponse.fields` ＝ `Map<String, List<String>>`，**一律陣列**（不做「1 條字串／多條陣列」）；陣列依訊息字母序（`sorted` 在 `groupingBy` 之前即可，`groupingBy` 依序入組）；
+  `Comparator.nullsLast`（`getDefaultMessage()` 是 `@Nullable`——handler 內 NPE 會重演 401）。以 `fix(api)!:`＋`BREAKING CHANGE:` footer 宣告。
+  **改 `fields` 形狀的觸發條件：** 出現真正的 client 後，任何形狀變更都要走 additive（另加欄位）或版本化，不能再直接改。
+  **查證：** HV 8.0.3 violation 存在 `HashSet`（`AbstractValidationContext:415`），`hashCode` 含 `identityHashCode(rootBean)`（`ConstraintViolationImpl:315`）→
+  同一請求順序隨機（1000 次：428／572；同一支程式重跑結果相同 → 測試裡可能一直剛好綠）。
+  守門測試：`ValidationErrorIntegrationTest`（`RANDOM_PORT`，password `""`／`" "`、email `" "`；狀態碼放第一個斷言）、
+  `GlobalExceptionHandlerTest`（純 JUnit；反向加入 `FieldError` 守排序、`null` 訊息守 `nullsLast`；`new MethodArgumentNotValidException(null, …)`——
+  `MethodParameter` 只有 `getMessage()` 用到（spring-web 6.2.16 `:93-96`），**handler 若改成 log `ex.getMessage()` 這兩個測試會 NPE**）、
+  `UserPasswordLengthIntegrationTest`（`hasItem(containsString("72 bytes"))`，不用 `[0]`：綁死排序）。
+  🔴 **測試地雷：MockMvc 不做 error dispatch → 這類 bug 在 MockMvc 是「400 空 body」，只斷言 `status().isBadRequest()` 修前修後都綠**；
+  斷言 body 或用 `RANDOM_PORT` 才抓得到。Jackson `JsonNode.get("a/b")` 是查名字叫 `a/b` 的欄位（回 `null`），路徑要用 `at("/a/b")`
 - 🟡 **密碼下限數的是 UTF-16 `char`**（2026-10-27 P3.6-01 課中發現，學習者選擇修 → **P3.6-05**，排在 P3.6-04 之後）：`@Size(min = 8)` 對 BMP 外字元算 2——
   `"😀"×7`（`length()` 14）、家庭 emoji 👨‍👩‍👧（看起來 1 個、5 code points、`length()` 8）都能註冊；NIST SP 800-63B §5.1.1.2 以 code point 計。
   修法：**另一個** policy constraint（`codePointCount`，帶參數如 `@MinCodePoints(8)`），**不要**塞進 `@BcryptPassword`——
-  72 屬於下游（寫死在有名字的 constraint）、8 屬於政策（參數化）；下限**不可**改成 bytes（「密碼學」3 字 = 9 bytes）
+  72 屬於下游（寫死在有名字的 constraint）、8 屬於政策（參數化）；下限**不可**改成 bytes（「密碼學」3 字 = 9 bytes）。
+  前置 P3.6-04 已完成（雙觸發現在回兩條訊息的陣列）。⚠️ `ValidationErrorIntegrationTest` 兩個 password 案例斷言了 HV 的 `size must be between 8 and 2147483647`
+  → 換掉 `@Size(min = 8)` 時要跟著改（新 constraint 的訊息、字母序可能變）
 
 - ~~🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）~~ → **P3.5-01 已修（2026-10-16，commit `918921a`）**，決策見上方架構決策區「命名空間不變式」。
   原問題：產碼迴圈只查 `RESERVED` → `Base62(386) = "go"` 搶走 alias `go`，redirect 先查 `short_code` → 靜默轉去陌生人的網址。
