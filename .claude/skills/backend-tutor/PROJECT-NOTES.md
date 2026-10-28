@@ -29,6 +29,10 @@
 - **教法提醒（P3.6-02）：** ① 把單向保證當雙向（「consumed → 0」推成「未 consumed → 非 0」），第一次解釋後仍追問——一則回覆只放「一行推論＋具體 trace 表」，
   原始碼與實測留到下一則；② 問「差別」會答成「原因」（兩種紅 → 答「private 不能存取」）——用「A 證明了什麼／B 證明了什麼」的對照框架問；
   ③ 通則題會先只描述眼前這一側——給填空句即可一般化。正面：政策題這次從「誰付代價」回答（P3.6-01 ③ 已改善）；會直接追問沒聽懂的結論
+- **教法提醒（P3.6-03）：** ① 兩小題的問句常只答第一題（「什麼時候發現」答了、`JWT_SECRET` 對照跳過）→ 一則只問一題，或明說「兩題都要答」；
+  ② 「前提對、結論反」再現（default ≥ 1 → 「③ guard 可刪」）→ 一行推論＋trace 表一次就懂（P3.6-02 ① 的做法有效）；
+  ③ 新工具（`ApplicationContextRunner`）第一次出現時，說明要直接細到「骨架 → 一個案例 → 檢查點 → 其餘案例」，否則會要求「再細一點」；
+  ④ 會提前做後面的步驟（Step 4 前先改 YAML）→ 步驟表要標「這步之前不要動 X」。正面：短答、自己做手動驗證、註解精簡已內化；要求跳過暖身
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -37,7 +41,9 @@
 - **六角架構：** `domain`（model + port，零 Spring 依賴）→ `application`（service + dto）→
   `infrastructure`（JPA adapter、Redis、security）→ `interfaces`（REST controller）
 - **快取：** write-on-read（cache-aside），key 為 `url:v2:{code}`（P3-01 起；`{code}` 是使用者傳入的 short code 或 alias），
-  value 為 JSON `{"id","originalUrl"}`，TTL = min(URL 剩餘壽命, 預設 12h)。決策細節見下方「§F8 決策」
+  value 為 JSON `{"id","originalUrl"}`，TTL = min(URL 剩餘壽命, `cache.ttl` 預設 12h)。決策細節見下方「§F8 決策」。
+  P3.6-03 起 `cache.ttl` 由 `CacheProperties`（`Duration`、`@DurationMin(seconds = 1)`）在啟動時驗證——下限是 1 **秒**因為有期限分支用 `toSeconds()`；
+  有期限分支的 `if (ttl < 1)` 仍要留（守的是執行期的剩餘壽命，不是設定值）
 - **Redirect 用 302 not 301：** 保留未來統計每次點擊的可能（301 會被瀏覽器快取、跳過 server）
 - **Alias 與 shortCode 共用查詢命名空間：** 建立時查兩欄（`existsByCustomAlias || existsByShortCode`），
   redirect 先查 `short_code` 再查 `custom_alias`
@@ -215,8 +221,17 @@
   另：`:533-534` 要求 token > capacity 時回 `Long.MAX_VALUE` → 不要手寫 `(n + 999_999_999) / 1e9`（溢位）。
   守門測試：`RateLimitFilterTest` `@CsvSource`（0／1／1e9／1e9+1）＋MAX 溢位測試（換算）、`login_shouldReturn429…`（接線，要留著）。
   ⚠️ **`@CsvSource` 裡數字不能寫底線**：JUnit 用 `Long::decode`（junit-platform-commons 1.12.2 `StringToNumberConverter:29`）
-- 🟡 **`cache.ttl-hours` 無驗證**（§F3@10-27 → **P3.6-03**；原為 P3.5-08 的候選）：`0` 啟動成功 → 無期限分支 `RedisCacheService:46` `Duration.ofHours(0)` → `EX 0` → cache miss 全 500；
-  P3.5-08 的 guard（`:57`）只在有期限的分支。修法方向：`@ConfigurationProperties`＋`Duration`＋`@DurationMin(seconds = 1)`（P3.5-03 模式），建議 P4-02 前做
+- ~~🟡 **`cache.ttl-hours` 無驗證**（§F3@10-27 → **P3.6-03**）~~ → **P3.6-03 已修（2026-10-28，commit `2f6591d`，筆記 `P3.6-03-cache-ttl-startup-validation.md`）**。
+  原問題：`0` 啟動成功 → 無期限分支 `Duration.ofHours(0)` → `EX 0` → cache miss 全 500；有期限分支 `min(remaining, 0)` → guard → 安靜地永不 cache。
+  **定案：** `CacheProperties` record（`@Validated`、prefix `cache`、`@DurationMin(seconds = 1) @DefaultValue("12h") Duration ttl`＋一行註解「不是 `millis = 1`」），
+  由 `infrastructure/config/CacheConfig` 註冊（**不要**放 `SecurityConfig`：那裡只放它自己用的 `RateLimitProperties`）。
+  **key 改名 `cache.ttl-hours` → `cache.ttl: 12h`**（學習者選 A；不選 `@DurationUnit(HOURS)`：`ttl-hours: 30m` 也合法、名字會說謊）。
+  **實測（scratch，Boot 3.5.11）：** `0s`／`-1s`／`999ms`／`12`（純數字 = 12 ms）→ 啟動失敗；`1s`、`12h` 成功；沒設 → `PT12H`；
+  **舊 key `cache.ttl-hours=0` → 安靜忽略**（`ignoreUnknownFields = true`）→ `PT12H`；**`cache.ttl=`（空字串）→ 安靜退回 `PT12H`**（P4-02：compose 的「沒設 → 空字串」對這個值不會報錯，與 `JWT_SECRET=` 被 jjwt 擋下不同）；
+  啟動報告 `Property: cache.ttl`／`Origin: System Environment Property "CACHE_TTL"`（relaxed binding 已驗證）。
+  守門測試：`CachePropertiesTest`（`ApplicationContextRunner`，**不讀 YAML**；失敗案例兩行斷言 `hasFailed()`＋`getFailure().rootCause().hasMessageContaining("cache.ttl")`——
+  課中第一版 `long ttl` 的三個失敗案例在只有 `hasFailed()` 時會**綠**（`NumberFormatException`），第二行才抓到）。
+  ⚠️ `new CacheProperties(...)` 直接建構**不經驗證**（只有綁定時才驗）——目前只有測試這樣做
 - 🧭 **`RateLimitFilter` 的 map 永不清除**（review 10-27 其他觀察 → 併入 **B-02**）：key ＝ 規則名 × IP；IPv6 下一個 client 擁有整個 /64，不靠 XFF 也能製造無限 key
 - 🟠 **同一欄位兩條驗證錯誤 → 401 空 body**（2026-10-27 P3.6-01 課中發現 → **P3.6-04**）：`GlobalExceptionHandler:139` `Collectors.toMap` 沒有 merge function →
   `IllegalStateException: Duplicate key password` → handler 本身失敗（`ExceptionHandlerExceptionResolver` WARN「Failure in @ExceptionHandler」）→
@@ -258,7 +273,7 @@
   剛好 1 秒 `EX 1`（防修過頭）、**stepping clock**（`@Mock Clock` 連續回傳兩個 `Instant`，守「只讀一次」——fixed clock 測不到；⚠️ 它 stub 了 `getZone()`，
   `set()` 改用 `clock.instant()` 時要拿掉那行 stub，否則 `UnnecessaryStubbingException`）；`RedisCacheServiceIntegrationTest` 兩個（自己 `new` 被測物＋fixed clock，
   **不覆寫 `Clock` bean**——會另起 context 且波及 `AnalyticsService`；Redis 用自己的真實時鐘倒數 → `getExpire` 斷言 1–1000 ms，實測 998）
-  ~~候選任務（未登記）~~ → **已登記為 P3.6-03（§F3@10-27）：`cache.ttl-hours: 0` → 無期限分支 `Duration.ofHours(0)` 一樣送 `EX 0`**（設定值無驗證；與 `Retry-After` 捨去同家族）。
+  ~~候選任務（未登記）~~ → **已登記為 P3.6-03（§F3@10-27）：`cache.ttl-hours: 0` → 無期限分支 `Duration.ofHours(0)` 一樣送 `EX 0`**（設定值無驗證；與 `Retry-After` 捨去同家族）→ **P3.6-03 已修（`2f6591d`）**。
   `Url.isExpired()` 仍直接 `ZonedDateTime.now()`——`set()` 自己再檢查，不依賴它，刻意不動
 - ~~`GET /api/urls/**` permitAll 與 P3 stats / P4 dashboard 相撞~~ → **P2.5-01 已修**（2026-10-16 phase review 驗收）。
   前綴版的同型問題仍在：`POST /api/auth/**` 整段公開，B-01 加需要身分的 auth 端點時要逐條列
