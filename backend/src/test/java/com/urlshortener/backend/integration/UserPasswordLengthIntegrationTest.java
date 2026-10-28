@@ -2,6 +2,7 @@ package com.urlshortener.backend.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -46,6 +47,6 @@ public class UserPasswordLengthIntegrationTest extends IntegrationTestBase {
                                                  """.formatted(password)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.fields.password", containsString("72 bytes")));
+                .andExpect(jsonPath("$.fields.password", hasItem(containsString("72 bytes"))));
     }
 }

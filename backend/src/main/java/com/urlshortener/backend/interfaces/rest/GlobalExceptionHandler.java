@@ -7,6 +7,8 @@ import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.context.support.DefaultMessageSourceResolvable;
@@ -23,7 +25,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidationError(MethodArgumentNotValidException ex) {
-        Map<String, String> fields = extractFieldErrors(ex);
+        Map<String, List<String>> fields = extractFieldErrors(ex);
 
         ErrorResponse body = ErrorResponse.builder()
                 .status(HttpStatus.BAD_REQUEST.value())
@@ -134,8 +136,15 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
     }
 
-    private Map<String, String> extractFieldErrors(MethodArgumentNotValidException ex) {
+    private Map<String, List<String>> extractFieldErrors(MethodArgumentNotValidException ex) {
         return ex.getBindingResult().getFieldErrors().stream()
-                .collect(Collectors.toMap(FieldError::getField, DefaultMessageSourceResolvable::getDefaultMessage));
+                // 排序：Hibernate Validator 回傳的錯誤順序每次不同。nullsLast：getDefaultMessage() 是 @Nullable，
+                // 這裡丟出的例外不會被任何 handler 接住，client 會收到 401 空 body（P3.6-04）
+                .sorted(Comparator.comparing(
+                        DefaultMessageSourceResolvable::getDefaultMessage,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .collect(Collectors.groupingBy(
+                        FieldError::getField,
+                        Collectors.mapping(DefaultMessageSourceResolvable::getDefaultMessage, Collectors.toList())));
     }
 }
