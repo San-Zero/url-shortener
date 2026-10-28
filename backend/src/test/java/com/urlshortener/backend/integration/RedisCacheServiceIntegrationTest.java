@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urlshortener.backend.domain.model.Url;
+import com.urlshortener.backend.infrastructure.cache.CacheProperties;
 import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -28,7 +30,8 @@ public class RedisCacheServiceIntegrationTest extends IntegrationTestBase {
 
     @Test
     void set_shouldNotThrow_whenLessThanOneSecondRemains() {
-        RedisCacheService service = new RedisCacheService(redisTemplate, objectMapper, clock, 12L);
+        RedisCacheService service =
+                new RedisCacheService(redisTemplate, objectMapper, clock, new CacheProperties(Duration.ofHours(12)));
         String code = "ttl-" + UUID.randomUUID();
         Url url = Url.builder()
                 .id(42L)
@@ -42,7 +45,8 @@ public class RedisCacheServiceIntegrationTest extends IntegrationTestBase {
 
     @Test
     void set_shouldCache_whenExactlyOneSecondRemains() {
-        RedisCacheService service = new RedisCacheService(redisTemplate, objectMapper, clock, 12L);
+        RedisCacheService service =
+                new RedisCacheService(redisTemplate, objectMapper, clock, new CacheProperties(Duration.ofHours(12)));
         String code = "ttl-" + UUID.randomUUID();
         Url url = Url.builder()
                 .id(42L)

@@ -52,7 +52,7 @@ jwt:
   expiration: 900000 # 15 minutes in milliseconds
 
 cache:
-  ttl-hours: 12
+  ttl: 12h
 
 rate-limit:
   login:

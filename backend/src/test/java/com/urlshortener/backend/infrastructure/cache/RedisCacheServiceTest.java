@@ -45,7 +45,8 @@ public class RedisCacheServiceTest {
     void setUp() {
         ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json().build();
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T11:59:59.400Z"), ZoneOffset.UTC);
-        redisCacheService = new RedisCacheService(redisTemplate, objectMapper, clock, 12L);
+        redisCacheService =
+                new RedisCacheService(redisTemplate, objectMapper, clock, new CacheProperties(Duration.ofHours(12)));
     }
 
     @Test
@@ -95,7 +96,10 @@ public class RedisCacheServiceTest {
                 .thenReturn(Instant.parse("2026-01-01T11:59:59.999999Z"), Instant.parse("2026-01-01T12:00:00.000001Z"));
         when(steppingClock.getZone()).thenReturn(ZoneOffset.UTC);
         RedisCacheService service = new RedisCacheService(
-                redisTemplate, Jackson2ObjectMapperBuilder.json().build(), steppingClock, 12L);
+                redisTemplate,
+                Jackson2ObjectMapperBuilder.json().build(),
+                steppingClock,
+                new CacheProperties(Duration.ofHours(12)));
         Url url = Url.builder()
                 .id(42L)
                 .originalUrl("https://example.com")

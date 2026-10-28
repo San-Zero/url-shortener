@@ -8,7 +8,6 @@ import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -22,17 +21,17 @@ public class RedisCacheService {
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
     private final Clock clock;
-    private final long defaultExpiration;
+    private final CacheProperties cacheProperties;
 
     public RedisCacheService(
             StringRedisTemplate stringRedisTemplate,
             ObjectMapper objectMapper,
             Clock clock,
-            @Value("${cache.ttl-hours}") long defaultExpiration) {
+            CacheProperties cacheProperties) {
         this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
         this.clock = clock;
-        this.defaultExpiration = defaultExpiration;
+        this.cacheProperties = cacheProperties;
     }
 
     public void set(String shortCode, Url url) {
@@ -41,16 +40,14 @@ public class RedisCacheService {
 
         if (url.getExpiresAt() == null) {
             // If the expiration time is not set, use the default expiration time
-            stringRedisTemplate
-                    .opsForValue()
-                    .set(URL_CACHE_PREFIX + shortCode, toJson(url), Duration.ofHours(defaultExpiration));
+            stringRedisTemplate.opsForValue().set(URL_CACHE_PREFIX + shortCode, toJson(url), cacheProperties.ttl());
         } else if (url.getExpiresAt().isBefore(now)) {
             // If the expiration time is in the past, do not cache the URL
             stringRedisTemplate.delete(URL_CACHE_PREFIX + shortCode);
         } else {
             // Calculate the remaining time until expiration and set the cache with the minimum of the remaining time
             // and the default expiration time
-            long defaultSeconds = Duration.ofHours(defaultExpiration).toSeconds();
+            long defaultSeconds = cacheProperties.ttl().toSeconds();
             long remainingSeconds = Duration.between(now, url.getExpiresAt()).toSeconds();
             long ttl = Math.min(remainingSeconds, defaultSeconds);
 
