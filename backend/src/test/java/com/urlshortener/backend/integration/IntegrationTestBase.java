@@ -2,12 +2,26 @@ package com.urlshortener.backend.integration;
 
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest
 @Testcontainers
+// rate-limit：整合測試刻意把三組 capacity 調大（refill 維持正式值）。
+//   所有子類別共用一個 Spring context → 共用「一個」RateLimitFilter（bucket 存在它的 in-memory map），
+//   而 MockMvc 的 IP 固定是 127.0.0.1 → 整個測試套件的請求都落在同一組 bucket。
+//   SecurityRoutingIntegrationTest 的 @BeforeEach 每次執行都登入一次 → 用正式額度時，
+//   幾次之後 setUp 就拿到 429（P3.5-03 實測：9 次執行紅 4 個，紅的是最後執行的那幾個）。
+//   限流邏輯由 RateLimitFilterTest 負責（它自己 new properties，不讀這裡）；這裡只需要「整個套件用不完」。
+@TestPropertySource(
+        properties = {
+            "jwt.secret=test-only-secret-not-for-production-0123456789",
+            "rate-limit.login.capacity=50",
+            "rate-limit.register.capacity=50",
+            "rate-limit.generate-short-code.capacity=50"
+        })
 abstract class IntegrationTestBase {
 
     @ServiceConnection

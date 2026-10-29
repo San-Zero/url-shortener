@@ -4,6 +4,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
@@ -17,11 +18,13 @@ import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.InjectMocks;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+@ExtendWith(MockitoExtension.class)
 public class UserServiceTest {
 
     @Mock
@@ -30,12 +33,11 @@ public class UserServiceTest {
     @Mock
     PasswordEncoder passwordEncoder;
 
-    @InjectMocks
     UserService userService;
 
     @BeforeEach
     void setUp() {
-        MockitoAnnotations.openMocks(this);
+        userService = new UserService(userRepository, passwordEncoder);
     }
 
     @Test
@@ -68,6 +70,49 @@ public class UserServiceTest {
         assertThrows(DuplicateEmailException.class, () -> userService.register(req));
     }
 
+    /**
+     * 並發註冊的輸家（P3.5-04）：pre-check 通過、INSERT 撞 UNIQUE → 409 不是 500。
+     * 例外是 mock 丟的，只證明翻譯邏輯；flush 時機（adapter 的 saveAndFlush）這裡測不到。
+     */
+    @Test
+    void register_uniqueViolationOnSave_throwsDuplicateEmail() {
+        RegisterRequest req = new RegisterRequest("test@test.com", "password123");
+
+        // pre-check 通過
+        when(userRepository.existsByEmail("test@test.com")).thenReturn(false);
+        // DB 說已經有了
+        when(userRepository.save(any()))
+                .thenThrow(new DataIntegrityViolationException(
+                        "duplicate key value violates unique constraint \"users_email_key\""));
+
+        assertThrows(DuplicateEmailException.class, () -> userService.register(req));
+    }
+
+    @Test
+    void register_normalizesEmailToLowerCase() {
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        User user = userService.register(new RegisterRequest("Alice@Example.com", "password123"));
+
+        verify(userRepository).existsByEmail("alice@example.com"); // 查重用小寫
+        assertThat(user.getEmail()).isEqualTo("alice@example.com"); // 存進去的也是小寫
+    }
+
+    @Test
+    void login_matchesEmailCaseInsensitively() {
+        User stored = User.builder()
+                .id(1L)
+                .email("alice@example.com")
+                .passwordHash("hashed_pw")
+                .build();
+        when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(stored));
+        when(passwordEncoder.matches("password123", "hashed_pw")).thenReturn(true);
+
+        User user = userService.login(new LoginRequest("ALICE@Example.com", "password123"));
+
+        assertThat(user.getId()).isEqualTo(1L);
+    }
+
     @Test
     void login_wrongPassword_throws() {
         User stored = User.builder()
@@ -83,5 +128,29 @@ public class UserServiceTest {
         when(passwordEncoder.matches("wrong_password", "hashed_pw")).thenReturn(false);
 
         assertThrows(InvalidCredentialsException.class, () -> userService.login(req));
+    }
+
+    /**
+     * 時序防護（P3.5-03）：email 不存在時也要跑一次 matches，而且用的是 encoder 產生的 dummy hash。
+     * 時間差本身不測（flaky），改測「該跑的 BCrypt 有跑、參數對」。
+     *
+     * <p>⚠️ 不能用欄位上的 userService：它在 setUp 就呼叫了 constructor，那時 encode 還沒 stub
+     * → dummyPasswordHash 是 null。mock 對 null 照樣回 false、測試照綠；但真的 BCryptPasswordEncoder 遇到 null
+     * 會直接 return false、不跑 BCrypt → 防護失效卻沒有紅燈。所以先 stub encode，再自己 new。
+     */
+    @Test
+    void login_unknownEmail_throws_andStillRunsBcrypt() {
+        when(passwordEncoder.encode(anyString())).thenReturn("dummy_hash");
+        UserService service = new UserService(userRepository, passwordEncoder);
+        when(userRepository.findByEmail("nobody@test.com")).thenReturn(Optional.empty());
+        // 刻意 stub 成 true（mock 預設是 false）：模擬有人拿 dummy 的明文來登入。
+        // 刪掉 UserService 的 optionalUser.isEmpty() 防護 → 這裡變成 NoSuchElementException → assertThrows 紅。
+        // 用預設的 false 的話，防護被刪也照樣綠。
+        when(passwordEncoder.matches("pw", "dummy_hash")).thenReturn(true);
+
+        assertThrows(InvalidCredentialsException.class, () -> service.login(new LoginRequest("nobody@test.com", "pw")));
+        // 確認有跑 BCrypt，而且 hash 是 encode 的產物：
+        //   改回 orElseThrow → matches 沒被呼叫 → 紅；改成寫死的假字串 → 參數對不上 → 紅。
+        verify(passwordEncoder).matches("pw", "dummy_hash");
     }
 }

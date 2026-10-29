@@ -68,7 +68,17 @@ public class UrlService {
         long id = urlRepository.nextId();
         String shortCode = Base62Encoder.encode(id);
 
-        while (RESERVED.contains(shortCode)) {
+        // 跳過不能用的 code：保留字，以及「已經是某人 alias」的字串。
+        // 不變式：同一個字串不可以指向兩個不同的 URL。short_code 與 custom_alias 各自 UNIQUE，跨欄沒有 DB constraint，
+        //   所以兩條寫入路徑都要查「另一欄」：建 alias 時查 short_code（上方的 alias 檢查），產碼時查 custom_alias（這裡）。
+        //   只守一側時，序列走到 Base62(386) = "go" 就會搶走既有的 alias "go"——redirect 先查 short_code，
+        //   alias 會靜默地轉去陌生人的網址。由 GeneratedCodeAliasCollisionIntegrationTest 釘住。
+        // ⚠️ 剩下的 race 是刻意接受的：「建立 alias V」與「序列剛好產生 V」同時進行時，READ COMMITTED 下
+        //   雙方都看不到對方還沒 commit 的 INSERT → 兩筆都成功。這需要時間與值同時巧合、無法被刻意觸發，
+        //   而且受害的 alias 擁有者第一次點就會發現。升級成 DB 登記表的時機：出現第三條寫入路徑，
+        //   或偵測查詢（urls self-join）找到碰撞。決策見 docs/code-review-2026-10-16.md §F1 與 PROJECT-NOTES。
+        // 同一列自己撞自己（alias = 自己的 short_code）擋不到——這列還沒 INSERT。無害：兩個字串指向同一列。
+        while (isTaken(shortCode)) {
             id = urlRepository.nextId();
             shortCode = Base62Encoder.encode(id);
         }
@@ -120,5 +130,9 @@ public class UrlService {
         });
 
         return storedUrlOptional;
+    }
+
+    private boolean isTaken(String code) {
+        return RESERVED.contains(code) || urlRepository.existsByCustomAlias(code);
     }
 }

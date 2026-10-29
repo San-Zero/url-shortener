@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -23,25 +22,32 @@ import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
+@ExtendWith(MockitoExtension.class)
 public class UrlServiceTest {
 
     // 共用骨架：只放「建立物件」，不要把 when(...) 搬進來
     // —— 共用 stub 會讓不同測試共享你看不見的前提
+    @Mock
     UrlRepository mockRepo;
+
+    @Mock
     UserRepository mockUserRepository;
+
+    @Mock
     RedisCacheService mockRedisCacheService;
+
     UrlService service;
 
     @BeforeEach
     void setUp() {
         // 每個測試前都重新建立 → 測試之間不共享狀態
-        mockRepo = mock(UrlRepository.class);
-        mockUserRepository = mock(UserRepository.class);
-        mockRedisCacheService = mock(RedisCacheService.class);
         service = new UrlService(mockRepo, mockUserRepository, mockRedisCacheService);
     }
 
@@ -151,6 +157,32 @@ public class UrlServiceTest {
         assertThat(captor.getValue().getShortCode()).isEqualTo("erros"); // 用的是第二個 id
 
         verify(mockRepo, times(2)).nextId(); // ⚠️ 靈魂：證明它真的重新取了一次
+    }
+
+    /**
+     * 驗「產生的 shortCode 撞到既有 alias 時會重新取 id」（P3.5-01）。
+     * 與 generateShortUrl_shouldTakeNextId_whenEncodedCodeIsReserved 成對：那個守 RESERVED 分支，這個守existsByCustomAlias 分支。
+     */
+    @Test
+    void generateShortUrl_shouldTakeNextId_whenEncodedCodeIsExistingAlias() {
+        // ── Arrange ──────────────────────────────
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
+
+        // encode(386) = "go"（已是別人的 alias）→ 觸發 while
+        // encode(387) = "gp"（沒 stub → 預設 false → 可用）
+        when(mockRepo.nextId()).thenReturn(386L, 387L);
+        when(mockRepo.existsByCustomAlias("go")).thenReturn(true);
+        when(mockRepo.save(any(Url.class))).thenReturn(new Url());
+
+        // ── Act ──────────────────────────────────
+        service.generateShortUrl(request, "test@test.com");
+
+        // ── Assert ───────────────────────────────
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockRepo).save(captor.capture());
+        assertThat(captor.getValue().getShortCode()).isEqualTo("gp");
+
+        verify(mockRepo, times(2)).nextId();
     }
 
     /**

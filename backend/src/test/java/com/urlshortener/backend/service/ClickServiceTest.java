@@ -1,7 +1,6 @@
 package com.urlshortener.backend.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import com.urlshortener.backend.application.service.ClickService;
@@ -10,16 +9,21 @@ import com.urlshortener.backend.domain.port.ClickEventRepository;
 import java.time.ZonedDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
+@ExtendWith(MockitoExtension.class)
 public class ClickServiceTest {
 
+    @Mock
     ClickEventRepository mockClickEventRepository;
+
     ClickService clickService;
 
     @BeforeEach
     void setUp() {
-        mockClickEventRepository = mock(ClickEventRepository.class);
         clickService = new ClickService(mockClickEventRepository);
     }
 

@@ -35,7 +35,7 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
     SpringDataUserRepository userRepo;
 
     private static final String EMAIL = "test@example.com";
-    private static final String PASSWORD = "password"; // RegisterRequest 要求 8–72 字元
+    private static final String PASSWORD = "password"; // RegisterRequest 要求至少 8 字元、至多 72 UTF-8 bytes
 
     private String token;
 
@@ -132,8 +132,8 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
      */
     @Test
     void getUrlStats_shouldReturn200WithStats() throws Exception {
-        // ⚠️ createUrl 會消耗限流額度：同一個 Spring context 共用一個 RateLimitFilter，
-        //    MockMvc 的 IP 固定是 127.0.0.1、容量 10 → 新增測試別大量建立連結，否則會隨機出現 429
+        // createUrl 會消耗 POST /api/urls 的限流額度（同一個 Spring context 共用一個 RateLimitFilter）；
+        //    整合測試的額度已在 IntegrationTestBase 調大
         String body = createUrl("{\"originalUrl\": \"https://example.com\"}");
         String shortCode = JsonPath.read(body, "$.shortCode");
 

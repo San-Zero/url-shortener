@@ -259,7 +259,14 @@ try {
 - **合併（alias 直接當 short_code）**：redirect 解析簡單，但自動碼 `Base62(id)` 可能撞到早被搶走的 alias，害**無辜使用者**建立普通短網址時失敗
 - **物理分欄（本專案，schema 既有）**：`short_code` 與 `custom_alias` 各自 UNIQUE，自動碼 `"d"` 與 alias `"d"` 住不同欄、不打架——但 redirect `/d` 會**歧義**（兩欄都可能有 `"d"`）
 - **消歧義 = 兩根支柱**：
-  - 寫入時**跨欄唯一性檢查**（治本）：建立 alias 時同時檢查 `existsByCustomAlias || existsByShortCode`，讓同一字串不可能同時存在於兩欄
+  - 寫入時**跨欄唯一性檢查**：~~建立 alias 時同時檢查 `existsByCustomAlias || existsByShortCode`，讓同一字串不可能同時存在於兩欄~~
+    > ⚠️ **更正（2026-10-16，P3.5-01）：上面這句宣稱是錯的。** 那個檢查只在**建立 alias** 時執行，只看得到當下已存在的資料；
+    > 但 `short_code` 欄在之後**每一次建立短網址**時都會被寫入，而那條路徑（產碼迴圈）當時只查 `RESERVED`、不查 alias。
+    > 序列走到 `Base62(386) = "go"` 時，陌生人的新 URL 就拿到 short_code `go`，搭配下面「先查 short_code」的優先順序，
+    > 既有的 alias `go` 會**靜默地**轉去陌生人的網址（review `docs/code-review-2026-10-16.md` §F1）。
+    > **教訓：檢查只保護它所在的那條寫入路徑。** 驗證不變式要問「有哪些寫入路徑會讓它變假」，不是「我在哪裡檢查過它」。
+    > 修法（P3.5-01）：產碼迴圈也跳過已是 alias 的 code（`UrlService.isTaken`）——兩條路徑都查另一欄；
+    > 精確的不變式是「同一字串不可指向兩個**不同**的 URL」，「同時建 alias 與產生同值 code」的 race 為明文接受的取捨。
   - redirect 的**優先順序**（查詢規則）：先查 `short_code`、再 fallback 查 `custom_alias`
 
 **實際應用**
@@ -287,7 +294,7 @@ private Optional<Url> findAndCache(String shortCode) {
 |------|----------|---------------|------|
 | 合併單欄 | 中 | 超簡單（永遠查 short_code） | 自動碼撞 alias，傷無辜使用者 |
 | 分欄 + 強制字元（如 `-`/`_`） | ❌ 受限 | 看字元就分流 | 使用者命名不自由 |
-| **分欄 + 優先順序 + 跨欄檢查** | ✅ 完全自由 | fallback 查兩欄 | 程式碼較多、跨欄競態僅應用層把關 |
+| **分欄 + 優先順序 + 跨欄檢查** | ✅ 完全自由 | fallback 查兩欄 | 程式碼較多、跨欄競態僅應用層把關；**兩條寫入路徑都要查另一欄**（P2-09 時只做了 alias 那側，P3.5-01 補上） |
 
 **常見誤解**
 - ❌ 誤解：把 alias 跟自動碼塞進同一欄，衝突就「消失」了

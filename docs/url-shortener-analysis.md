@@ -2,8 +2,8 @@
 
 > **Tech Stack:** Java 21 + Spring Boot 3.x
 > **Role:** Backend Architect / Engineer
-> **Document Version:** v1.2 — added B-07 OAuth 2.0 social-login elective, learner-requested (2026-07-12). v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
-> **Status:** Phase 1–2 complete; hardening before Phase 3
+> **Document Version:** v1.4 — added Phase 3.6 Follow-ups after the 2026-10-27 phase review (`docs/code-review-2026-10-27.md`). v1.3 — added Phase 3.5 Hardening Sprint after the 2026-10-16 phase review (`docs/code-review-2026-10-16.md`). v1.2 — added B-07 OAuth 2.0 social-login elective, learner-requested (2026-07-12). v1.1 — added Phase 2.5 Hardening Sprint + Backlog after the 2026-07-08 code review (`docs/code-review-2026-07-08.md`)
+> **Status:** Phase 1–3.5 complete; three small follow-ups (Phase 3.6) may interleave with Phase 4
 
 ---
 
@@ -263,25 +263,52 @@ src/main/java/com/urlshortener/
 - [x] **P3-05** Expose `/actuator/health` and `/actuator/metrics` endpoints
 - [x] **P3-06** Integrate SpringDoc OpenAPI → Swagger UI at `/swagger-ui.html`
 
+### 🟪 Phase 3.5 — Hardening Sprint (2026-10-16 Phase Review Follow-up)
+
+> Findings, teaching angles, and acceptance criteria: `docs/code-review-2026-10-16.md` (§F1–F8; §F9 is attached to P4-04).
+> P3.5-01 and P3.5-02 come BEFORE P4-02 — P4-02 puts the app into compose, the first place a missing `JWT_SECRET` would go unnoticed. The rest may interleave with Phase 4.
+
+- [x] **P3.5-01** Generated short codes never collide with existing aliases — today `UrlService` checks alias→short_code at alias creation only, so the sequence later hands an alias (e.g. `go` = Base62(386)) to a stranger and lookup order silently redirects the alias to the stranger's URL; red test first, pick a namespace guarantee, check existing rows, correct the P2-09 note §6 claim — review §F1
+- [x] **P3.5-02** Remove the committed `JWT_SECRET` fallback: startup must fail without it; add `JWT_SECRET` to `.env.example`; give tests their own value (CI has no `.env`); explicit UTF-8 for the key bytes — review §F2
+- [x] **P3.5-03** Rate-limit `POST /api/auth/login` and `/register` with buckets separate from `POST /api/urls` (BCrypt-12 ≈ 267 ms CPU per attempt → brute force + CPU amplification); record a decision on login timing enumeration — review §F3
+- [x] **P3.5-04** `UserService.register`: catch `DataIntegrityViolationException` → `DuplicateEmailException` (concurrent duplicate registration is a 500 today); decide on email case-insensitivity — review §F4
+- [x] **P3.5-05** `V4` migration (`V3` was taken by P3.5-04): composite index `(url_id, clicked_at)` on `click_events`; before/after `EXPLAIN (ANALYZE, BUFFERS)` on seeded data in the learning note; pin the index with a test — review §F5
+- [x] **P3.5-06** CI runs `./gradlew check` (coverage gate + `spotlessCheck` are not enforced in CI today); keep the job name `test` (required check) — review §F6
+- [x] **P3.5-07** Unit tests under Mockito strict stubs (`MockitoExtension`); resolve every stale stub it surfaces — review §F7
+- [x] **P3.5-08** `RedisCacheService.set`: < 1 s of remaining lifetime truncates to `EX 0` → Redis error → redirect 500; read the clock once, decide the sub-second policy, make time controllable in tests — review §F8
+
+### 🟪 Phase 3.6 — Follow-ups (2026-10-27 Phase Review)
+
+> Findings, teaching angles, and acceptance criteria: `docs/code-review-2026-10-27.md` (§F1–F3). All three are the same families Phase 3.5 just taught (length units, rounding direction, fail-fast config).
+> Suggested order: P3.6-01 → P3.6-04 → P3.6-05 (same register endpoint; 05 needs 04) → P3.6-03 (before P4-02, which moves config into the environment) → P3.6-02 (any time). P3.6-04/05 were found during the P3.6-01 session; P3.6-06 (after 05, same password path) during the P3.6-05 session.
+
+- [x] **P3.6-01** Register: a password over 72 UTF-8 bytes passes `@Size(max = 72)` (it counts chars) and makes BCrypt throw → 500 (25 Chinese characters = 75 bytes); reject it as 400 at validation with a clear message, keep 72 bytes accepted — review §F1
+- [x] **P3.6-02** `RateLimitFilter` `Retry-After` floors nanoseconds to seconds → `0` in the last second and 1 s short otherwise; round up, never below 1, test the conversion boundaries — review §F2
+- [x] **P3.6-03** Validate the cache TTL at startup: `cache.ttl-hours: 0` boots fine, then every cache miss for a non-expiring URL sends `EX 0` → 500 (P3.5-08's guard covers only the expiring branch); move to a validated `@ConfigurationProperties` (`Duration`, min 1 s) — review §F3
+- [x] **P3.6-04** Two constraint violations on one field (register password `""` or `"   "`: `@NotBlank` + `@Size(min = 8)`) make `GlobalExceptionHandler.extractFieldErrors` throw `Duplicate key` (`Collectors.toMap` without a merge function) → the handler itself fails → error dispatch to `/error` (not permitted) → **401 with an empty body**; return 400 with the field's messages, choose the `fields` shape deliberately (public error contract), test over real HTTP (MockMvc does no error dispatch and shows 400) — found in the P3.6-01 session 2026-10-27, details in `PROJECT-NOTES.md`
+- [x] **P3.6-05** Password minimum length counts UTF-16 `char`s (`@Size(min = 8)`), so characters outside the BMP count twice: `"😀".repeat(7)` (`length()` 14) and the family emoji 👨‍👩‍👧 (1 visible symbol, 5 code points, `length()` 8) both register; NIST SP 800-63B §5.1.1.2 counts each Unicode code point as one character. Replace `@Size(min = 8)` with a separate policy constraint that counts code points (e.g. `@MinCodePoints(8)`) — not inside `@BcryptPassword` (technical limit vs policy); do it after P3.6-04 (`""` would trip `@NotBlank` and the new constraint together) — decided in the P3.6-01 session 2026-10-27
+- [x] **P3.6-06** Normalize passwords (NFKC) before validating and hashing: BCrypt hashes bytes, so one visible password in two encodings hashes differently and login fails with 401 — NFC `café` (4 code points, 5 bytes) vs NFD `cafe` + U+0301 (5, 6), full-width `１２３４５６７８` (24 bytes) vs `12345678` (8); NIST SP 800-63B §5.1.1.2 SHOULD apply NFKC or NFKD before hashing. Register and login go through one helper; both rules (`@BcryptPassword` 72 bytes, `@MinCodePoints(8)`) must check the **normalized** string, because NFKC can grow it: `"ﷺ".repeat(8)` is 8 code points / 24 bytes raw (passes both raw checks), 264 bytes after NFKC → BCrypt throws → 500 (P3.6-01 regression) — and shrink it: `"é".repeat(4)` is 8 code points raw, 4 after NFKC → silently passes the policy. (Corrected in the P3.6-06 session: the earlier example `"ﷺ".repeat(4)` has only 4 code points and is already rejected by `@MinCodePoints(8)`.) Design question: where to normalize so validation sees exactly what BCrypt gets. Do it before real users exist — later, existing hashes were computed on raw bytes and login needs a fallback (try normalized, then raw, rehash on success) — decided in the P3.6-05 session 2026-10-29
+
 ### 🟩 Phase 4 — Polish & Production-Ready (Week 6)
 
 - [ ] **P4-01** Write `Dockerfile` (multi-stage build, JRE 21 slim base)
 - [ ] **P4-02** Finalize `docker-compose.yml` with health checks and env config
 - [ ] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format — also unify the **filter-layer** error path (`AuthenticationEntryPoint` / `AccessDeniedHandler`), which `@RestControllerAdvice` cannot reach; move `ErrorResponse` out of `interfaces.rest` so `infrastructure.security` can share it without an inverted dependency (found 2026-08-12 during P2.5-01); **fix the `@ExceptionHandler(Exception.class)` catch-all that flattens Spring MVC framework exceptions to 500** — `NoResourceFoundException` (404), `HttpRequestMethodNotSupportedException` (405), `HttpMediaTypeNotSupportedException` (415), `MissingServletRequestParameterException` (400) all currently return 500; extend `ResponseEntityExceptionHandler` or honour `ErrorResponse.getStatusCode()` in the catch-all (found 2026-08-22 during P2.5-03 review)
-- [ ] **P4-04** Implement soft-delete for URLs (`is_active = false`)
+- [ ] **P4-04** Implement soft-delete for URLs (`is_active = false`) — first, pay the design debt in review 2026-10-16 §F9: `UrlService.findByShortCode` returns a half-empty `Url` on cache hit (`userId` null, `isActive` always true) → rename to `resolveForRedirect` + dedicated `RedirectTarget` record, introduce a cache port so `UrlService` stops importing `RedisCacheService`, add the ArchUnit rule; evict the cache on deactivation
 - [ ] **P4-05** Write README: architecture overview, setup guide, API reference
 - [ ] **P4-06** Deploy to a cloud VM (AWS EC2 or GCP Compute Engine) — stretch goal
 
 ### 🗄️ Backlog — post-Phase-4 electives (B-01…B-06 from the 2026-07-08 review)
 
 - [ ] **B-01** Refresh token flow (access 15 min + refresh 7 d) — `LoginResponse.refreshToken` is currently a stub
-- [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map)
+- [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map). Buckets need an expiry: the in-memory map is never evicted, and under IPv6 one client can own a whole /64 → unbounded keys even without trusting XFF (review 2026-10-27, other observations)
 - [ ] **B-03** Scheduled purge job for expired URLs (`@Scheduled`)
 - [ ] **B-04** Dashboard pagination (`GET /api/urls` + `Pageable`)
 - [ ] **B-05** Load-test the p99 < 50 ms redirect NFR with k6/wrk; read results via Actuator metrics
 - [ ] **B-06** Non-enumerable short codes (Feistel permutation over the ID before Base62)
 - [ ] **B-07** OAuth 2.0 social login (Google/GitHub) via Spring Security OAuth2 Client — provider callback → link/create local `User` → issue our own JWT (keeps existing stateless auth); teaching map in tutor `ROADMAP.md` — learner elective, added 2026-07-12
-- [ ] **B-08** Make Redis a soft dependency — `RedisCacheService.get`/`set` catch `DataAccessException` (connection failure, `RedisSystemException`, `QueryTimeoutException`) and degrade to DB (a failed `set` after a successful DB read must not 500); set a short `spring.data.redis.timeout` (default is 60 s: a hung Redis held every redirect for 60.0 s); counter + sampled WARN instead of one log line per request; keep `toJson`'s `IllegalStateException` fail-fast. Test the hung case with a paused Testcontainers Redis, not a stopped one. Found 2026-10-09 during P3-05 (stopped Redis → 500 in ~4 ms, paused Redis → 500 after 60 s); learner decision: Backlog, after P3-05
+- [ ] **B-08** Make Redis a soft dependency — `RedisCacheService.get`/`set` catch `DataAccessException` (connection failure, `RedisSystemException`, `QueryTimeoutException`) and degrade to DB (a failed `set` after a successful DB read must not 500); set a short `spring.data.redis.timeout` (default is 60 s: a hung Redis held every redirect for 60.0 s); counter + sampled WARN instead of one log line per request; keep `toJson`'s `IllegalStateException` fail-fast. Test the hung case with a paused Testcontainers Redis, not a stopped one. Found 2026-10-09 during P3-05 (stopped Redis → 500 in ~4 ms, paused Redis → 500 after 60 s); learner decision: Backlog, after P3-05. Do P3.5-08 first: once `DataAccessException` is caught, its `EX 0` error would be masked rather than fixed (review 2026-10-16 §F8)
+- [ ] **B-09** Convert the remaining DTOs to records, matching `RegisterRequest`/`LoginRequest` (P3.6-06): `CreateUrlRequest`, `CreateUrlResponse`, `LoginResponse`, `RegisterResponse`, `UrlStatsResponse` (+ nested `Daily`/`Bucket`), `ErrorResponse`. Refactor only — its own `refactor(dto): …` commit, no behaviour change. Watch: response JSON is a public contract (key names pinned by `jsonPath` tests — must not change); verify Lombok `@Builder` on records before relying on it (`CreateUrlResponse`, `ErrorResponse`); the record default `toString` prints every component — override it wherever a component is a secret (**`LoginResponse.accessToken`**) or PII (email); `getX()` → `x()` at call sites. Until then the rule is: a DTO that must transform its input at construction is a record. Learner decision 2026-10-29 during P3.6-06
 
 ---
 

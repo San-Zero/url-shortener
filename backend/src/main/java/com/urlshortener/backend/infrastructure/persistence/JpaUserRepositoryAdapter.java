@@ -21,7 +21,9 @@ public class JpaUserRepositoryAdapter implements UserRepository {
                 .passwordHash(user.getPasswordHash())
                 .createdAt(user.getCreatedAt())
                 .build();
-        UserEntity saved = userRepository.save(entity);
+        // 必須 flush（P3.5-04）：UNIQUE 違反要在這裡就丟出，UserService.register 的 catch 才接得到。
+        // 改回 save 現在碰巧沒事（IDENTITY 會立刻 INSERT），但換 id 策略後 INSERT 延到 commit → 500。單元測試測不到。
+        UserEntity saved = userRepository.saveAndFlush(entity);
         return toDomain(saved);
     }
 

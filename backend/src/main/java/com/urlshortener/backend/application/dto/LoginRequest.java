@@ -2,19 +2,18 @@ package com.urlshortener.backend.application.dto;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import lombok.AllArgsConstructor;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
 
-@Getter
-@NoArgsConstructor
-@AllArgsConstructor
-public class LoginRequest {
+public record LoginRequest(
+        @NotBlank @Email String email, @NotBlank String password) {
 
-    @NotBlank
-    @Email
-    private String email;
+    public LoginRequest {
+        // 建構時就正規化: 驗證讀的是欄位, 必須跟 BCrypt 收到的是同一份(P3.6-06)
+        password = PasswordNormalizer.normalize(password);
+    }
 
-    @NotBlank
-    private String password;
+    @Override
+    public String toString() {
+        // record 預設的 toString 會印出明文密碼，被 log 到就外洩；email 是個資，同樣不印（P3-04）
+        return "LoginRequest[email=***, password=***]";
+    }
 }
