@@ -38,6 +38,10 @@
   用他熟的 Java `try/catch` 類比一次釐清；④ **縮寫第一次出現就寫全名**——導師用「HV」沒定義還寫進註解，學習者回問「HV 是什麼」；
   ⑤ 測試初稿會混案例（empty／blank 名稱互換、第二案例混入 email 期望值、`JsonNode.get` 當路徑）→ 先給術語定義（empty vs blank）再給骨架。
   正面：每個「暫時刪掉 → 確認紅 → 改回來」檢查點都自己跑；契約決策自己做（推翻導師建議 B，選 C 並接受宣告 breaking change）
+- **教法提醒（P3.6-05）：** ① **執行緒安全是弱點**：忘了 P3.5-03「`Policy` 不存欄位」；`isValid` 裡 `this.count = …` 答「安全」（以為寫完馬上讀沒有空隙）→
+  兩執行緒交錯的 trace 表有效；規則句「共用物件的欄位放設定、單次請求的狀態放區域變數」→ 值得進 weak-spots；② 主線中插入「舊主題補課」（第 3、4 題）後學習者說
+  「這個章節有點亂」、驗收講解改請導師總結 → 補課要明說「插曲」並在結束時畫「整條線」表；③ 開場問題答「我不知道」→ 一行推論＋四格表即懂。
+  正面：二選一／預測題全對（紅綠預測三格全中、off-by-one 找對）；自己寫 validator 與第一個測試、跑檢查點；明確要求導師補其餘測試案例（單次授權）；要求跳過暖身
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -254,12 +258,19 @@
   `UserPasswordLengthIntegrationTest`（`hasItem(containsString("72 bytes"))`，不用 `[0]`：綁死排序）。
   🔴 **測試地雷：MockMvc 不做 error dispatch → 這類 bug 在 MockMvc 是「400 空 body」，只斷言 `status().isBadRequest()` 修前修後都綠**；
   斷言 body 或用 `RANDOM_PORT` 才抓得到。Jackson `JsonNode.get("a/b")` 是查名字叫 `a/b` 的欄位（回 `null`），路徑要用 `at("/a/b")`
-- 🟡 **密碼下限數的是 UTF-16 `char`**（2026-10-27 P3.6-01 課中發現，學習者選擇修 → **P3.6-05**，排在 P3.6-04 之後）：`@Size(min = 8)` 對 BMP 外字元算 2——
-  `"😀"×7`（`length()` 14）、家庭 emoji 👨‍👩‍👧（看起來 1 個、5 code points、`length()` 8）都能註冊；NIST SP 800-63B §5.1.1.2 以 code point 計。
-  修法：**另一個** policy constraint（`codePointCount`，帶參數如 `@MinCodePoints(8)`），**不要**塞進 `@BcryptPassword`——
-  72 屬於下游（寫死在有名字的 constraint）、8 屬於政策（參數化）；下限**不可**改成 bytes（「密碼學」3 字 = 9 bytes）。
-  前置 P3.6-04 已完成（雙觸發現在回兩條訊息的陣列）。⚠️ `ValidationErrorIntegrationTest` 兩個 password 案例斷言了 HV 的 `size must be between 8 and 2147483647`
-  → 換掉 `@Size(min = 8)` 時要跟著改（新 constraint 的訊息、字母序可能變）
+- ~~🟡 **密碼下限數的是 UTF-16 `char`**（P3.6-01 課中發現 → **P3.6-05**）~~ → **P3.6-05 已修（2026-10-29，commit `5272272`）**。
+  原問題：`@Size(min = 8)` 對 BMP 外字元算 2——`"😀"×7`（`length()` 14）、家庭 emoji 👨‍👩‍👧（5 code points、`length()` 8）都能註冊；NIST SP 800-63B §5.1.1.2 以 code point 計。
+  **定案：** `password` ＝ `@NotBlank`＋`@BcryptPassword`＋`@MinCodePoints(8)`（`value()` 參數、`initialize` 存 `min`、`codePointCount(...) >= min`、`null → true`）。
+  不塞進 `@BcryptPassword`：72 是技術限制（寫死）、8 是政策（使用處參數）——改變理由不同。下限**不可**改成 bytes。
+  **純收緊**（code point ≤ `length()` → 沒有「修前擋、修後放」）；`LoginRequest` 只有 `@NotBlank`——**登入不可加政策 constraint**（收緊政策會鎖死既有帳號）。
+  訊息 `"password must be at least {value} characters"`：單位寫 characters（code point ≥ grapheme → 照訊息數的人不會被誤擋）。
+  ⚠️ 已知瑕疵（導師建議的）：annotation 名通用、訊息寫死 `password`——第二個欄位要用時拿掉前綴（字母序會變：`must b…` < `must n…`，測試順序要改）。
+  守門測試：`RegisterRequestValidationTest`（真 HV、`validateProperty(…, "password")`、`containsExactly(訊息)` 不用 `isNotEmpty`；😀×7、👨‍👩‍👧 擋＝單位，😀×8 放＝邊界（防 `>`））＋
+  `ValidationErrorIntegrationTest` 兩個 password 案例（`["must not be blank", "password must be at least 8 characters"]`）。
+  `GlobalExceptionHandlerTest` 仍用舊字串 `size must be between 8 and 2147483647` 當 fixture（綠、只測排序；學習者未換）
+- 🟡 **密碼未正規化**（P3.6-05 課中發現，學習者選 A：登記 → **P3.6-06**）：BCrypt 雜湊 bytes → NFC `café`（5 bytes）與 NFD（6 bytes）、全形 `１２３４５６７８`（24）與半形（8）
+  hash 不同 → 「密碼對卻 401」。NIST SHOULD 雜湊前 NFKC／NFKD。**兩條驗證都要看正規化後的字串**：NFKC 會變長——`"ﷺ".repeat(4)` 原始 12 bytes → NFKC 132 bytes
+  （`java.text.Normalizer` 實測）→ 只驗原始字串會讓 P3.6-01 的 500 回來。趁沒有真實使用者做（之後要「先試正規化、再試原始、成功就 rehash」的相容邏輯）
 
 - ~~🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）~~ → **P3.5-01 已修（2026-10-16，commit `918921a`）**，決策見上方架構決策區「命名空間不變式」。
   原問題：產碼迴圈只查 `RESERVED` → `Base62(386) = "go"` 搶走 alias `go`，redirect 先查 `short_code` → 靜默轉去陌生人的網址。
