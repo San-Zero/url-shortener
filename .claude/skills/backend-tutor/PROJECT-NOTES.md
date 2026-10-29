@@ -42,6 +42,11 @@
   兩執行緒交錯的 trace 表有效；規則句「共用物件的欄位放設定、單次請求的狀態放區域變數」→ 值得進 weak-spots；② 主線中插入「舊主題補課」（第 3、4 題）後學習者說
   「這個章節有點亂」、驗收講解改請導師總結 → 補課要明說「插曲」並在結束時畫「整條線」表；③ 開場問題答「我不知道」→ 一行推論＋四格表即懂。
   正面：二選一／預測題全對（紅綠預測三格全中、off-by-one 找對）；自己寫 validator 與第一個測試、跑檢查點；明確要求導師補其餘測試案例（單次授權）；要求跳過暖身
+- **教法提醒（P3.6-06）：** ① 「前提對、結論反」第四次（從 ﷺ 的 500 推 `é`×4 也 500）；另兩個錯都是**漏看中間層**：以為 Lombok constructor 會走 setter、
+  以為 NPE 直接掉到 catch-all（沒算 Jackson／Spring 兩層包裝）→ 一行推論＋逐層 trace 表依然一次就懂；② **六角依賴方向**「哪個位置違反」附選項表仍答「我不知道」→ 值得進 weak-spots；
+  ③ 「請說明理由」常被略過（第 10–12 題只給選項、Step 1 預測沒答）→ 理由重要時改問「為什麼不是 X」；④ **snippet 的關鍵值要寫進程式碼**：導師把專屬 email 只寫在大綱註解，
+  學習者照抄既有測試的 email → 撞名。正面：設計決策自己做（record、單元＋整合、登記 B-09），並主動追問「全部改 record 會不會引發其他問題」；檢查點與修正後的驗證都自己跑；
+  明確要求導師補 U3–U5（單次授權）；要求跳過暖身
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -268,9 +273,25 @@
   守門測試：`RegisterRequestValidationTest`（真 HV、`validateProperty(…, "password")`、`containsExactly(訊息)` 不用 `isNotEmpty`；😀×7、👨‍👩‍👧 擋＝單位，😀×8 放＝邊界（防 `>`））＋
   `ValidationErrorIntegrationTest` 兩個 password 案例（`["must not be blank", "password must be at least 8 characters"]`）。
   `GlobalExceptionHandlerTest` 仍用舊字串 `size must be between 8 and 2147483647` 當 fixture（綠、只測排序；學習者未換）
-- 🟡 **密碼未正規化**（P3.6-05 課中發現，學習者選 A：登記 → **P3.6-06**）：BCrypt 雜湊 bytes → NFC `café`（5 bytes）與 NFD（6 bytes）、全形 `１２３４５６７８`（24）與半形（8）
-  hash 不同 → 「密碼對卻 401」。NIST SHOULD 雜湊前 NFKC／NFKD。**兩條驗證都要看正規化後的字串**：NFKC 會變長——`"ﷺ".repeat(4)` 原始 12 bytes → NFKC 132 bytes
-  （`java.text.Normalizer` 實測）→ 只驗原始字串會讓 P3.6-01 的 500 回來。趁沒有真實使用者做（之後要「先試正規化、再試原始、成功就 rehash」的相容邏輯）
+- ~~🟡 **密碼未正規化**（P3.6-05 課中發現 → **P3.6-06**）~~ → **P3.6-06 已修（2026-10-29，commit `81a5e04`，筆記 `P3.6-06-password-nfkc-normalization.md`）**。
+  原問題：BCrypt 雜湊 bytes → NFC `café`（5 bytes）與 NFD（6）、全形 `１２３４５６７８`（24）與半形（8）hash 不同 →「密碼對卻 401」。NIST SP 800-63B SHOULD 雜湊前 NFKC／NFKD。
+  **只驗原始字串會兩邊漏：** `"ﷺ".repeat(8)`（8 code point／24 bytes → NFKC 264 bytes → 500）、`"é".repeat(4)`（8 → 4 code point → **安靜地 201**）。
+  ⚠️ 舊的錯例子 `"ﷺ".repeat(4)` 只有 4 code point，原始字串就被 `@MinCodePoints(8)` 擋下（P3.6-06 的 U4 第一版因此紅錯原因；P3.6-05 筆記 §7、analysis.md 已更正）。
+  **定案：** `RegisterRequest`／`LoginRequest` 改 **record**，compact constructor 呼叫 `PasswordNormalizer.normalize`（`application/dto`、package-private `final`、`null → null`、`Form.NFKC`）。
+  為什麼是建構時（scratch 實測）：HV 8.0.3 對欄位 constraint **讀欄位不讀 getter**；Jackson 2.19.4 沒 setter 時**反射寫 private 欄位**、有 setter 時走 setter；
+  Lombok `@AllArgsConstructor` 是 `putfield`、**不走 setter**（`javap`）→ setter 只顧到 Jackson；record 所有建立方式都經過 canonical constructor。
+  record 下驗證不重複、違規路徑仍是 `password`。**不要**：把正規化搬去 service／getter、改 NFKC 以外的形式（既有 hash 全部對不上）、拿掉 null 檢查——
+  compact constructor 的 NPE → Jackson `ValueInstantiationException`（`JsonMappingException` 子類）→ spring-web 6.2.16 `AbstractJackson2HttpMessageConverter:407-408`
+  → `HttpMessageNotReadableException` → **400 `MALFORMED_JSON`、沒有 `fields`**（不是 500）。register 與 login **必須同時改**：只改 register → 同一種寫法也 401。
+  record 預設 `toString` 印出所有 component → 兩個 record 都覆寫成 `[email=***, password=***]`（B-09 的 `LoginResponse.accessToken` 同理）。
+  helper 不放 `infrastructure/security`（application → infrastructure 反向依賴；且與 BCrypt 無關）；domain 層要處理明文密碼時再搬 domain。
+  部署前就註冊的帳號：只有 `NFKC(密碼) ≠ 密碼` 的會 401，server 查不出是誰（沒有真實使用者 → 不加「先試正規化、再試原始、成功就 rehash」）。
+  守門測試：`AuthRequestTest`（`MIXED = "café１２３４"` 四種形式只有 NFKC 得到 `"café1234"`；兩個 DTO 各一；`toString` 不含密碼／email）、
+  `RegisterRequestValidationTest`（U3 `é`×4、U4 ﷺ×8 前提斷言**兩條規則都寫**、U5 `null` → `must not be blank`）、
+  `PasswordNormalizationIntegrationTest`（NFC 註冊 → NFD 登入 → 200；單獨看漏「只改 login」，由 `AuthRequestTest` 補）
+- 🔴 **測試地雷（P3.6-06 驗收時發現）：整合測試 class 共用同一個 DB，class 之間不清資料** → 兩個測試註冊同一個 email，結果看執行順序。
+  全套跑時被 `SecurityRoutingIntegrationTest` 的 `@BeforeEach userRepo.deleteAll()` 蓋住（剛好排在中間）；單獨跑兩個 class 才看到 `201 → 409`。
+  **每個整合測試用專屬 email**；懷疑時用 `--tests A --tests B` 單獨跑
 
 - ~~🔴 **自動產生的 short code 會搶走既有 alias**（§F1@10-16 → **P3.5-01**）~~ → **P3.5-01 已修（2026-10-16，commit `918921a`）**，決策見上方架構決策區「命名空間不變式」。
   原問題：產碼迴圈只查 `RESERVED` → `Base62(386) = "go"` 搶走 alias `go`，redirect 先查 `short_code` → 靜默轉去陌生人的網址。
