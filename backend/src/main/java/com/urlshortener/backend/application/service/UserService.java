@@ -34,14 +34,14 @@ public class UserService {
 
     @Transactional
     public User register(RegisterRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = normalizeEmail(request.email());
         if (userRepository.existsByEmail(email)) {
             throw new DuplicateEmailException("Email already in use: " + email);
         }
 
         User user = User.builder()
                 .email(email)
-                .passwordHash(passwordEncoder.encode(request.getPassword()))
+                .passwordHash(passwordEncoder.encode(request.password()))
                 .createdAt(ZonedDateTime.now())
                 .build();
 
@@ -56,7 +56,7 @@ public class UserService {
     }
 
     public User login(LoginRequest request) {
-        String email = normalizeEmail(request.getEmail());
+        String email = normalizeEmail(request.email());
         Optional<User> optionalUser = userRepository.findByEmail(email);
 
         // 防 user enumeration（P3.5-03 決策 4）：email 不存在時也跑一次完整的 BCrypt。
@@ -67,7 +67,7 @@ public class UserService {
         // 兩條路徑共用同一個 matches 呼叫 → 日後不會只改到其中一條。
         String passwordHash = optionalUser.map(User::getPasswordHash).orElse(dummyPasswordHash);
 
-        boolean passwordMatches = passwordEncoder.matches(request.getPassword(), passwordHash);
+        boolean passwordMatches = passwordEncoder.matches(request.password(), passwordHash);
 
         // ⚠️ isEmpty() 是承重的，不是多餘：dummy 的明文就在原始碼裡，
         //    拿不存在的 email + 該明文登入時 passwordMatches 會是 true。
