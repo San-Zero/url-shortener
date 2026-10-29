@@ -30,7 +30,7 @@ public class ValidationErrorIntegrationTest extends IntegrationTestBase {
         assertThat(body.get("error").asText()).isEqualTo("VALIDATION_ERROR");
         assertThat(body.at("/fields/password"))
                 .extracting(JsonNode::asText)
-                .containsExactly("must not be blank", "size must be between 8 and 2147483647");
+                .containsExactly("must not be blank", "password must be at least 8 characters");
     }
 
     @Test
@@ -44,7 +44,7 @@ public class ValidationErrorIntegrationTest extends IntegrationTestBase {
         assertThat(body.get("error").asText()).isEqualTo("VALIDATION_ERROR");
         assertThat(body.at("/fields/password"))
                 .extracting(JsonNode::asText)
-                .containsExactly("must not be blank", "size must be between 8 and 2147483647");
+                .containsExactly("must not be blank", "password must be at least 8 characters");
     }
 
     @Test
