@@ -47,6 +47,14 @@
   ③ 「請說明理由」常被略過（第 10–12 題只給選項、Step 1 預測沒答）→ 理由重要時改問「為什麼不是 X」；④ **snippet 的關鍵值要寫進程式碼**：導師把專屬 email 只寫在大綱註解，
   學習者照抄既有測試的 email → 撞名。正面：設計決策自己做（record、單元＋整合、登記 B-09），並主動追問「全部改 record 會不會引發其他問題」；檢查點與修正後的驗證都自己跑；
   明確要求導師補 U3–U5（單次授權）；要求跳過暖身
+- **教法提醒（P4-01）：** ① 「前提對、結論反」第五次（層快取：知道「一層重跑後面全重跑」卻答 `RUN` 會沿用快取）→ 一行推論＋trace 表照樣一次就懂；
+  ② 另外三個錯都是**把「看起來合理」當事實**：`./gradlew build` 在 Docker 裡「只是比較慢」（沒想到 Testcontainers 要 daemon）、「app 執行的檔案 app 就能改」（執行 ≠ 擁有）、
+  「JVM 看不到容器限制」→ 預測題＋實測表有效；③ 「為什麼不是另一個」**幾乎每題都被略過**（約 6 次），決策題也只給選項（`*.jar` 由導師代記理由）→
+  理由重要時改成「選項＋填空句」或直接列理由讓他選；④ 會主動問沒看懂的輸出（「`000` 是什麼意思」）——好習慣，也抓到導師檢查點的缺陷。
+  正面：選擇／預測題 17 題對 12 題（含暖身）；Step 1–6 檢查點全部自己跑、回報附完整輸出；兩個決策自己做（`*.jar`、維持 `21-jre`）；暖身照做（答錯：getter 正規化 → 驗證看到的是 A）。
+  **導師失誤：** `gradlew dependencies` 會預先下載 jar（錯，只有 POM——`--offline` 實測抓到）；curl 檢查點沒加 `--max-time`、說 `000`＝「連不上（拒絕）」（這台是逾時）；
+  scratch build 預熱了共用的 BuildKit 快取（cache mount 與 layer 快取是整台 builder 共用的），學習者沒經歷冷 build →
+  **在學習者機器上做 Docker 實驗前，先想清楚會不會改變他之後要觀察的結果（必要時讓他先跑），並主動告知**
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -218,6 +226,17 @@
   ③ strict 抓「寫錯／沒用到」的 stub，抓不到「忘了寫」的 stub——包裝型別回 `0L` 的地雷在 strict 下仍在
   ④ `@InjectMocks` 的 constructor injection 對找不到 mock 的參數**塞 `null`、不報錯**（`ConstructorInjection.SimpleArgumentResolver`）→ 真 `Clock`／`ObjectMapper` 給不了
   ⑤ controller 的 `@MockitoBean` 不是 strict：spring-test 6.2.16 沒有設定 `@MockitoBean` strictness 的 annotation（jar 內容已查）
+- **Docker image（P4-01，2026-10-29 – 10-30，commit `54c4ef8`，筆記 `P4-01-dockerfile-multi-stage.md`）：** `backend/Dockerfile`＋`backend/.dockerignore`（`build`、`.gradle`）。
+  ① **build context＝`backend/`**（`.env` 在根目錄、物理上進不了 image；容器裡沒有 `../.git` → `installGitHooks` SKIPPED，實測）。
+  ② build stage `eclipse-temurin:21-jdk`：建置檔先 `COPY`、`src` 後 `COPY`；**只跑 `bootJar`**（`build` 會跑整合測試，`RUN` 裡沒有 Docker daemon → 失敗；測試是 CI 的責任）；
+  Gradle 快取用 **BuildKit cache mount** `--mount=type=cache,target=/root/.gradle`（**不要**改回 `./gradlew dependencies` 預熱：它只下載 POM，`--offline` 實測 `bootJar` 失敗）。
+  ③ `extract --layers --launcher` → runtime 4 行 `COPY --from`（`dependencies` 74.9 MB → `spring-boot-loader` → `snapshot-dependencies` → `application` 541 kB）；
+  `ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]`（Boot 3.2+ 套件；exec form → `java` 是 PID 1 → `docker stop` exit 143＋優雅關閉）。
+  ④ **`build/libs/*.jar`（學習者選 A）**：只能配 `bootJar`（`assemble`／`build` 多產生 `-plain.jar` → `no main manifest attribute`，build 時大聲失敗）；註解在 `bootJar` 那一行。
+  ⑤ runtime `eclipse-temurin:21-jre`（**學習者決定不換 alpine**：base 只下載一次、平常部署只傳 541 kB；套件裡沒有 `.so`；重評：頻繁冷啟動或磁碟吃緊）。
+  ⑥ 自建系統使用者 `app`（base 內建的 `ubuntu` uid 1000 在 `sudo`／`adm` 群組）；**`COPY` 不加 `--chown`**——程式檔屬於 root、`app` 只能讀（實測 `Permission denied`）；
+  加 `--chown=app:app` 是倒退。⑦ `ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"`（預設 25% → `-m 1g` 只有 256 MB；JVM 自己讀、不需要 shell）。
+  大小：599 MB／182 MB（壓縮）vs 單階段 1.71 GB／589 MB。**image 裡有 `/usr/bin/curl`**（P4-02 healthcheck 可用）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
@@ -616,6 +635,13 @@
   未認證的回應由 `AuthenticationEntryPoint` 決定，Spring 的預設是 `Http403ForbiddenEntryPoint`（→ 403）；
   純 JWT 專案沒有 `httpBasic()`/`formLogin()` 去覆蓋它，所以 P2.5-01 前「沒帶 token」回的是 403 而非 401。
   已於 P2.5-01 覆寫為 401 + `WWW-Authenticate: Bearer`；錯誤 JSON 格式的統一延到 **P4-03** 一起做（避免做兩次）
+- 🔴 **P4-02 必須接住（P4-01 課中實測，2026-10-29 – 10-30）：** ① **容器裡的 `localhost` 是容器自己**：`application.yaml` 的 datasource／redis 寫死 `localhost`
+  → 不覆蓋就 `Connection to localhost:5432 refused`；P4-01 驗收用 `SPRING_DATASOURCE_URL`／`SPRING_DATA_REDIS_HOST` 環境變數覆蓋＋`--network url-shortener_app_network`
+  （預設 `bridge` 網路沒有名稱 DNS → `UnknownHostException`）。P4-02 要決定主機名的設定方式（例如 `${DB_HOST:localhost}`）。
+  ② **優雅關閉時間不對齊**：Boot 3.5.11 `server.shutdown: graceful`、`spring.lifecycle.timeout-per-shutdown-phase: 30s`（metadata 已查）；
+  `docker stop` 文件預設 10 秒，這台 Docker Desktop 不加 `-t` 實測約 3 秒 → compose 設 `stop_grace_period`。`await-termination` 預設 `false`：`@Async` 佇列照樣遺失（P3-01 已接受）。
+  ③ **一定要設記憶體上限**：沒設 `-m` → `MaxRAMPercentage=75` 以主機 32 GB 計算（25% 預設時實測 8 GB）。
+  ④ healthcheck 打 8080 `/readyz`（P3-05）；image 有 `curl`；8081 不進 `ports:`。⑤ `JWT_SECRET` 見上方「考慮 `${JWT_SECRET:?…}`」
 
 ## 環境注意（WSL2）
 
@@ -631,7 +657,10 @@
   `spotlessCheck` 前後都通過）→ 兩次雜訊 hunk。建議關 Settings → Editor → Code Style → Java → JavaDoc →「Enable JavaDoc formatting」（未確認學習者已關）
 - `.git-blame-ignore-revs` 已啟用（本機 `blame.ignoreRevsFile` 已設），renormalize commit `5e2ee25` 在內
 - Docker Compose（`docker-compose.yaml`）服務：`postgres:16`（5432）、`redis:7-alpine`（6379）；
-  `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`）。app 本身尚未進 compose（P4-02）
+  `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`）。app 本身尚未進 compose（P4-02）；image 由 `backend/Dockerfile` 建（P4-01：`docker build -t url-shortener:dev backend/`）
+- **Docker 是 Docker Desktop（29.8.2，WSL2 integration），不是 WSL 裡的原生 engine；WSL 網路模式 `mirrored`（`wslinfo --networking-mode`）。**
+  後果（2026-10-30 實測）：主機連到**沒人聽的 port 不會被拒絕，而是等到逾時**（curl exit 28，不是 7）→ 檢查「port 沒對外」一律加 `--max-time`；
+  `docker stop` 不加 `-t` 約 3 秒就 SIGKILL（文件寫 10 秒）。BuildKit 的 layer 快取與 cache mount 是整台 builder 共用的（任何目錄的 build 都會命中）
 - **憑證來自 repo 根目錄的 `.env`（gitignored，範本 `.env.example`）。** compose 自動讀；`application.yaml` 的
   datasource **沒有 fallback**（學習者決定），所以 `bootRun` 前要載入環境變數：
   `set -a; source ../.env; set +a`（在 `backend/`）或 IntelliJ Run Configuration。沒設時錯誤是
@@ -861,6 +890,9 @@
   答錯點（建議進 weak-spots）：`long` 除法答 0.59；**單向保證當雙向**（追問兩次）；`ceilDiv` 回 0 的條件；「兩種紅」答原因不答差別。
   亮點：取整方向一次選對且從「誰付代價」論證；預測紅燈全對；主動加註解（採用導師稿）。
   **導師失誤：** Bucket4j 0 ns 的解釋一次塞太多（→ 教法提醒 P3.6-02 ①）；課中把 `:564` 說成 `:565`（筆記已更正）
+- **P4-01 已完成實作**（授課 2026-10-29 – 10-30 一堂課；學習者自己 commit `54c4ef8`，message 由導師提供；筆記 `P4-01-dockerfile-multi-stage.md`；
+  Step 1–6 檢查點全部由學習者跑：`docker build --check` 無警告、只有 `application` 層重建、改回來全部 `CACHED`、`/livez` UP、non-root、heap 768 MB、8081 不對外、`docker stop` exit 143。
+  **checkbox 由學習者自行勾選**（10-30 工作區已勾、未 commit）。決策、地雷、教法提醒見上方各段。前緣 → **P4-02**
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
