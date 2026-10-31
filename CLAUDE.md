@@ -21,11 +21,14 @@ Gradle runs from `backend/`:
 
 ```bash
 cp .env.example .env                  # once, from repo root; fill in values (.env is gitignored)
-docker compose up -d postgres redis   # from repo root; reads .env; app expects localhost:5432 / 6379
+docker compose up -d postgres redis   # from repo root; for bootRun (localhost:5432 / 6379); .env must already have DB_* and JWT_SECRET
+docker compose up -d --build --wait   # full stack incl. the app on 127.0.0.1:8080; stop bootRun first (same port)
 ./gradlew test                        # unit + slice + integration
 ./gradlew test --tests "com.urlshortener.backend.service.UrlServiceTest"   # single class
 set -a; source ../.env; set +a; ./gradlew bootRun   # start on :8080; reads DB_* and JWT_SECRET env vars, no fallback
 ```
+
+- Compose (P4-02): the `app` service requires `DB_*` and `JWT_SECRET` via `${VAR:?}` (the colon also rejects the empty `JWT_SECRET=` from `.env.example`), and compose interpolates the whole file before selecting services — so even `up -d postgres redis` stops if they are missing. `DB_HOST`/`REDIS_HOST` are hard-coded to the service names in compose, never in `.env` (`bootRun` sources `.env`; `application.yaml` defaults both to `localhost`). `--build` is needed after code or `application.yaml` changes (both live in the image); compose-only changes just need `up -d`. All published ports bind `127.0.0.1`; the actuator port 8081 is never published. A wrong Redis host still starts healthy (Lettuce connects lazily, `/readyz` excludes Redis) — verify with a real redirect, not just `healthy`.
 
 - Spring does not read `.env` itself — `bootRun` needs the `DB_*` vars exported (or set in the IDE run configuration). If they're missing, startup fails with `password authentication failed for user "${DB_USER}"`: `@ConfigurationProperties` passes unresolved placeholders through literally.
 - `jwt.secret: ${JWT_SECRET}` has no fallback on purpose (P3.5-02 — never add one back): unset → `Could not resolve placeholder 'JWT_SECRET'` (`@Value` fails fast); set-but-empty or < 32 bytes → jjwt `WeakKeyException`. Generate with `openssl rand -base64 32` and paste the output into `.env`.

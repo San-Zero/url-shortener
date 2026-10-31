@@ -55,6 +55,13 @@
   **導師失誤：** `gradlew dependencies` 會預先下載 jar（錯，只有 POM——`--offline` 實測抓到）；curl 檢查點沒加 `--max-time`、說 `000`＝「連不上（拒絕）」（這台是逾時）；
   scratch build 預熱了共用的 BuildKit 快取（cache mount 與 layer 快取是整台 builder 共用的），學習者沒經歷冷 build →
   **在學習者機器上做 Docker 實驗前，先想清楚會不會改變他之後要觀察的結果（必要時讓他先跑），並主動告知**
+- **教法提醒（P4-02）：** ① 錯的題目（約 5 題）全是**缺一層事實**：binder 照抄字面佔位符、compose 把沒設的變數換成空字串、`set -a; source` 會 export 整份 `.env`、
+  curl 收到 503 也是 exit 0、Lettuce 不在啟動時連線 →「一行推論＋trace 表」每次一次就懂、沒有追問；② **理由／預測格常被跳過**（第 1 題理由只淘汰 C、第 3 題理由空白、
+  6g 第 3 步預測提醒兩次仍沒答）→ 理由是關鍵時，導師直接在回覆裡補上推論，不要等；③ 會直接問沒懂的（「差別在哪裡？」「要重新 build 嗎？」）——`ports:` 那題
+  沒先定義「發布」「`0.0.0.0`」就出選擇題 → 新術語先定義、再出題；④ **IntelliJ 沒存檔**：6g 兩次 `up` 都讀到舊的 compose 檔（檢查點 0 的 `grep` 被跳過）→
+  改設定的步驟要把「確認磁碟上的檔案」寫成獨立檢查點並標「沒看到就別往下」；貼上指令時多出 `\;`（三個 `000`）。
+  正面：13 題對 7 題（`depends_on`、`:?`、`stop_grace_period`、`ports`、整檔替換、`--build`）；6a–6g 檢查點全部自己跑、貼完整輸出；要求跳過暖身。
+  **導師失誤：** Step 5 開頭寫 app `"8080:8080"`（同一則改成 `127.0.0.1`）；6a 的 `/readyz` 檢查點只驗得到 DB 那行（Redis 那行到 6e 才驗）
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -237,6 +244,22 @@
   ⑥ 自建系統使用者 `app`（base 內建的 `ubuntu` uid 1000 在 `sudo`／`adm` 群組）；**`COPY` 不加 `--chown`**——程式檔屬於 root、`app` 只能讀（實測 `Permission denied`）；
   加 `--chown=app:app` 是倒退。⑦ `ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"`（預設 25% → `-m 1g` 只有 256 MB；JVM 自己讀、不需要 shell）。
   大小：599 MB／182 MB（壓縮）vs 單階段 1.71 GB／589 MB。**image 裡有 `/usr/bin/curl`**（P4-02 healthcheck 可用）
+- **Compose（P4-02，2026-10-30 – 10-31，commit `d567f62`，筆記 `P4-02-compose-health-checks-and-env.md`）：**
+  ① **主機名（學習者選 A）：** `application.yaml` 用 `${DB_HOST:localhost}`、`${REDIS_HOST:localhost}`；compose 寫死 `DB_HOST: postgres`、`REDIS_HOST: redis`，
+  **不放 `.env`**（`bootRun` 的 `set -a; source ../.env` 會 export `DB_HOST=postgres` → `UnknownHostException`）。不選整條 `SPRING_DATASOURCE_URL`（URL 兩份；yaml 日後加參數，容器裡安靜失效）。
+  🔴 **Redis 主機設錯不會啟動失敗：** spring-data-redis 3.5.9 `LettuceConnectionFactory:130,951`（`eagerInitialization` 預設 `false`，Boot 3.5.11 沒打開）→ 啟動成功、
+  `/readyz` UP（healthy）、redirect 500、8081 整體 `DOWN`（6g 實測）。**拿掉預設值也沒用**：Boot binder `PropertySourcesPlaceholdersResolver:51-53` 的 ignoreUnresolvable＝`true`
+  → host 是字面 `${REDIS_HOST}`；只有 `@Value` 會 `Could not resolve placeholder`。→ 驗收必須真的打 redirect；根本解是 B-08
+  ② **env：** `DB_*`、`JWT_SECRET` 用 `${VAR:?訊息}`——冒號是承重的（`.env.example` 的 `JWT_SECRET=` 是「設了但是空的」，`?` 會放行 `""`）。compose（v5.6.0）**整檔替換後才選服務**
+  （scratch `up --dry-run` 實測）→ `docker compose up -d postgres redis` 也要求這些值。沒設的 `${VAR}` → `""`＋`level=warning … Defaulting to a blank string.`。
+  `CACHE_TTL` 不傳（空字串會安靜退回 12h）。`docker compose config` 不加 `-q` 會印出密碼與金鑰
+  ③ `depends_on` postgres／redis 用 `condition: service_healthy`；healthcheck `["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]`——**沒有 `-f`，503 也是 exit 0**
+  （scratch：0 vs 22）；interval 10s／timeout 3s／retries 3／start_period 30s。實測：Spring 4.6 s；冷啟動 `up -d --wait` 13.6 s；postgres、redis 都在 8.2 s healthy
+  （`start_period` 內改用 `start_interval`，預設 5 s → postgres 的 `interval: 30s` 沒有拖慢啟動）
+  ④ `stop_grace_period: 40s`（`StopTimeout` 40 已驗；閒置 stop 0.6 s、exit 143；graceful log 兩組＝8080、8081 兩個 Tomcat）；`deploy.resources.limits.memory: 1g` → `MaxHeapSize` 805306368；
+  `restart: unless-stopped`（導師提議；設定錯誤時會 restart loop）
+  ⑤ postgres／redis／app 的 `ports:` 都綁 `127.0.0.1`（修改前 Redis 在區網 IP `192.168.50.40` 回 `+PONG`，修改後 `Connection refused`）；8081 不發布（主機 `000`／exit 28）
+  ⑥ `image:`＋`build:` 同時寫：image 已存在 → compose 不會自己 build；改程式碼或 `application.yaml` 要 `--build`，只改 compose 設定 `up -d` 會自動 Recreate
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
@@ -260,7 +283,7 @@
   由 `infrastructure/config/CacheConfig` 註冊（**不要**放 `SecurityConfig`：那裡只放它自己用的 `RateLimitProperties`）。
   **key 改名 `cache.ttl-hours` → `cache.ttl: 12h`**（學習者選 A；不選 `@DurationUnit(HOURS)`：`ttl-hours: 30m` 也合法、名字會說謊）。
   **實測（scratch，Boot 3.5.11）：** `0s`／`-1s`／`999ms`／`12`（純數字 = 12 ms）→ 啟動失敗；`1s`、`12h` 成功；沒設 → `PT12H`；
-  **舊 key `cache.ttl-hours=0` → 安靜忽略**（`ignoreUnknownFields = true`）→ `PT12H`；**`cache.ttl=`（空字串）→ 安靜退回 `PT12H`**（P4-02：compose 的「沒設 → 空字串」對這個值不會報錯，與 `JWT_SECRET=` 被 jjwt 擋下不同）；
+  **舊 key `cache.ttl-hours=0` → 安靜忽略**（`ignoreUnknownFields = true`）→ `PT12H`；**`cache.ttl=`（空字串）→ 安靜退回 `PT12H`**（P4-02：compose 的「沒設 → 空字串」對這個值不會報錯，與 `JWT_SECRET=` 被 jjwt 擋下不同；P4-02 因此不在 compose 傳 `CACHE_TTL`）；
   啟動報告 `Property: cache.ttl`／`Origin: System Environment Property "CACHE_TTL"`（relaxed binding 已驗證）。
   守門測試：`CachePropertiesTest`（`ApplicationContextRunner`，**不讀 YAML**；失敗案例兩行斷言 `hasFailed()`＋`getFailure().rootCause().hasMessageContaining("cache.ttl")`——
   課中第一版 `long ttl` 的三個失敗案例在只有 `hasFailed()` 時會**綠**（`NumberFormatException`），第二行才抓到）。
@@ -369,7 +392,7 @@
   路徑比對 case-sensitive）。對外別講成安全漏洞。真正會炸的時機是**第一次加 `/api/urls` 底下的 POST 子資源**
   （最可能是 P4-04 若做成 `POST /api/urls/{id}/deactivate`）。
   ④ **決策：現在不要開 `server.forward-headers-strategy`。** 沒有 proxy 卻信任 `X-Forwarded-For`
-  = 任何人可偽造 IP 繞過限流，並讓 in-memory map 無限成長（OOM）。等 **P4-02/P4-06** 真有 Nginx 再開，
+  = 任何人可偽造 IP 繞過限流，並讓 in-memory map 無限成長（OOM）。等 **P4-06** 真有 Nginx 再開（P4-02 沒有加 Nginx），
   且選 `native`（Tomcat `RemoteIpValve` 有 `internalProxies` 信任清單；Spring `ForwardedHeaderFilter` **沒有**）。
   **同一時機要一起做（P3-04 決策）：`X-Request-Id` 改成信任 proxy 傳來的值**（現在一律自己產生）。
 - ⚠️ **`AntPathRequestMatcher` 在 Spring Security 6.5.8 已 `@Deprecated(forRemoval = true)`**——
@@ -445,7 +468,7 @@
   佔位值 ≥ 32 bytes 會靜默啟動）；**不**在 `application-dev.yaml` 放 dev secret（又是可用的 commit 金鑰＋誤開 dev profile 即 fail silent）；
   測試值由 `IntegrationTestBase` 的 `@TestPropertySource(properties = "jwt.secret=test-only-secret-not-for-production-0123456789")` 提供；
   `getBytes(StandardCharsets.UTF_8)`。原則（可達性）：危險與否看**正式環境的程式路徑走不走得到它**——測試值在 `src/test`，不進 `bootJar`。
-  **P4-02 必須接住：** compose 傳 `JWT_SECRET` 進 container 時別讓「沒設」變成「空字串」而換掉錯誤訊息——考慮 `${JWT_SECRET:?…}`（開場題已留在筆記 §9，未作答）
+  ~~**P4-02 必須接住：** compose 傳 `JWT_SECRET` 進 container 時別讓「沒設」變成「空字串」而換掉錯誤訊息~~ → **P4-02 已處理**：`${JWT_SECRET:?…}`（見架構決策「Compose」②）
 - **P3.5-02 課中實測補充（2026-10-17～18）：**
   ① **留空 ≠ 沒設**（spring-core 6.2.16 `StandardEnvironment`）：`JWT_SECRET=` 已 export → `${JWT_SECRET}` 解析成 `""`、**Spring 不報錯**，改由 jjwt `WeakKeyException: ... 0 bits` 擋下；
   沒設才是 `Could not resolve placeholder`。環境變數 `JWT_SECRET` 也能**直接**滿足 `${jwt.secret}`（relaxed 對應）。
@@ -635,7 +658,7 @@
   未認證的回應由 `AuthenticationEntryPoint` 決定，Spring 的預設是 `Http403ForbiddenEntryPoint`（→ 403）；
   純 JWT 專案沒有 `httpBasic()`/`formLogin()` 去覆蓋它，所以 P2.5-01 前「沒帶 token」回的是 403 而非 401。
   已於 P2.5-01 覆寫為 401 + `WWW-Authenticate: Bearer`；錯誤 JSON 格式的統一延到 **P4-03** 一起做（避免做兩次）
-- 🔴 **P4-02 必須接住（P4-01 課中實測，2026-10-29 – 10-30）：** ① **容器裡的 `localhost` 是容器自己**：`application.yaml` 的 datasource／redis 寫死 `localhost`
+- ~~🔴 **P4-02 必須接住（P4-01 課中實測，2026-10-29 – 10-30）**~~ → **P4-02 已全部處理（2026-10-31，`d567f62`；決策見架構決策「Compose」）。** 原內容： ① **容器裡的 `localhost` 是容器自己**：`application.yaml` 的 datasource／redis 寫死 `localhost`
   → 不覆蓋就 `Connection to localhost:5432 refused`；P4-01 驗收用 `SPRING_DATASOURCE_URL`／`SPRING_DATA_REDIS_HOST` 環境變數覆蓋＋`--network url-shortener_app_network`
   （預設 `bridge` 網路沒有名稱 DNS → `UnknownHostException`）。P4-02 要決定主機名的設定方式（例如 `${DB_HOST:localhost}`）。
   ② **優雅關閉時間不對齊**：Boot 3.5.11 `server.shutdown: graceful`、`spring.lifecycle.timeout-per-shutdown-phase: 30s`（metadata 已查）；
@@ -654,13 +677,14 @@
 - **IntelliJ 兩個造成假 diff／錯誤 commit 的行為（P3-03 課中確認）：** ① 建立新檔的當下自動 `git add` → index 裡是**空殼**
   （`AnalyticsController` 的 index 一度是空 class）→ `AM` 狀態下直接 commit 會 commit 空的 class；學習者的 `AM` 已是慣性問題，
   驗收前務必看 `git diff`（工作區 vs index）。② IDE 會把 Javadoc 段落合併成一行（spotless／palantir 不格式化 Javadoc，
-  `spotlessCheck` 前後都通過）→ 兩次雜訊 hunk。建議關 Settings → Editor → Code Style → Java → JavaDoc →「Enable JavaDoc formatting」（未確認學習者已關）
+  `spotlessCheck` 前後都通過）→ 兩次雜訊 hunk。建議關 Settings → Editor → Code Style → Java → JavaDoc →「Enable JavaDoc formatting」（未確認學習者已關）。
+  ③ **編輯後沒存檔**（P4-02 6g）：compose／CLI 讀的是磁碟上的檔案，兩次 `up` 都讀到舊版（證據：檔案修改時間、`up` 沒有 `Recreated`）→ 改設定後先 `grep` 確認再執行
 - `.git-blame-ignore-revs` 已啟用（本機 `blame.ignoreRevsFile` 已設），renormalize commit `5e2ee25` 在內
-- Docker Compose（`docker-compose.yaml`）服務：`postgres:16`（5432）、`redis:7-alpine`（6379）；
-  `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`）。app 本身尚未進 compose（P4-02）；image 由 `backend/Dockerfile` 建（P4-01：`docker build -t url-shortener:dev backend/`）
+- Docker Compose（`docker-compose.yaml`）服務：`postgres:16`（`127.0.0.1:5432`）、`redis:7-alpine`（`127.0.0.1:6379`）、`app`（P4-02：`build: ./backend`、`image: url-shortener:dev`、`127.0.0.1:8080`）；
+  `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`；打開時 `"5050:80"` 要比照加 `127.0.0.1:`）。完整啟動：`docker compose up -d --build --wait`（先停 `bootRun`：同一個 8080）
 - **Docker 是 Docker Desktop（29.8.2，WSL2 integration），不是 WSL 裡的原生 engine；WSL 網路模式 `mirrored`（`wslinfo --networking-mode`）。**
   後果（2026-10-30 實測）：主機連到**沒人聽的 port 不會被拒絕，而是等到逾時**（curl exit 28，不是 7）→ 檢查「port 沒對外」一律加 `--max-time`；
-  `docker stop` 不加 `-t` 約 3 秒就 SIGKILL（文件寫 10 秒）。BuildKit 的 layer 快取與 cache mount 是整台 builder 共用的（任何目錄的 build 都會命中）
+  `docker stop` 不加 `-t` 約 3 秒就 SIGKILL（文件寫 10 秒）。連**區網 IP**（`192.168.50.40`）上沒人在聽的 port 則是**被拒絕**（2026-10-31，P4-02 6b）。BuildKit 的 layer 快取與 cache mount 是整台 builder 共用的（任何目錄的 build 都會命中）
 - **憑證來自 repo 根目錄的 `.env`（gitignored，範本 `.env.example`）。** compose 自動讀；`application.yaml` 的
   datasource **沒有 fallback**（學習者決定），所以 `bootRun` 前要載入環境變數：
   `set -a; source ../.env; set +a`（在 `backend/`）或 IntelliJ Run Configuration。沒設時錯誤是
@@ -893,6 +917,9 @@
 - **P4-01 已完成實作**（授課 2026-10-29 – 10-30 一堂課；學習者自己 commit `54c4ef8`，message 由導師提供；筆記 `P4-01-dockerfile-multi-stage.md`；
   Step 1–6 檢查點全部由學習者跑：`docker build --check` 無警告、只有 `application` 層重建、改回來全部 `CACHED`、`/livez` UP、non-root、heap 768 MB、8081 不對外、`docker stop` exit 143。
   **checkbox 由學習者自行勾選**（10-30 工作區已勾、未 commit）。決策、地雷、教法提醒見上方各段。前緣 → **P4-02**
+- **P4-02 已完成實作**（授課 2026-10-30 – 10-31 一堂課；學習者要求跳過暖身；學習者自己 commit `d567f62`，message 由導師提供；筆記 `P4-02-compose-health-checks-and-env.md`；
+  Step 6a–6g 檢查點全部由學習者跑）。CLAUDE.md 的 Commands 已更新（`up -d postgres redis` 需要完整 `.env`、`up -d --build --wait`、Compose 段落）。
+  **checkbox 由學習者自行勾選。** 決策、地雷、教法提醒見上方各段。前緣 → **P4-03**
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
