@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
@@ -28,6 +29,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @ExtendWith(MockitoExtension.class)
 public class UrlServiceTest {
@@ -131,6 +133,22 @@ public class UrlServiceTest {
         assertThatThrownBy(() -> service.generateShortUrl(request, "test@test.com"))
                 .isInstanceOf(InvalidAliasException.class);
         // 註：這裡不需要 stub save()，因為例外在 save() 之前就丟出來了
+    }
+
+    @Test
+    void generateShortUrl_shouldThrowDuplicateAliasWithCause_whenUniqueViolationOnSave() {
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", "my-alias", null);
+        DataIntegrityViolationException dbError = new DataIntegrityViolationException(
+                "duplicate key value violates unique constraint \"urls_custom_alias_key\"");
+
+        when(mockRepo.nextId()).thenReturn(1L);
+        // pre-check 通過（exists* 沒 stub，預設回 false），INSERT 時才被別人搶走
+        when(mockRepo.save(any(Url.class))).thenThrow(dbError);
+
+        assertThatThrownBy(() -> service.generateShortUrl(request, "test@test.com"))
+                .isInstanceOf(DuplicateAliasException.class)
+                .cause()
+                .isSameAs(dbError);
     }
 
     /**

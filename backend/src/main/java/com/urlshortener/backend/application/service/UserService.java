@@ -51,7 +51,7 @@ public class UserService {
         try {
             return userRepository.save(user);
         } catch (DataIntegrityViolationException e) {
-            throw new DuplicateEmailException("Email already in use: " + email);
+            throw new DuplicateEmailException("Email already in use: " + email, e);
         }
     }
 

@@ -98,7 +98,7 @@ public class UrlService {
             result = urlRepository.save(url);
         } catch (DataIntegrityViolationException e) {
             if (alias != null) {
-                throw new DuplicateAliasException("Alias " + alias + " is already taken");
+                throw new DuplicateAliasException("Alias " + alias + " is already taken", e);
             }
             throw e;
         }
