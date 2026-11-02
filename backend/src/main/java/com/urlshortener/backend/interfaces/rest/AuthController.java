@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -34,11 +35,17 @@ public class AuthController {
     @ApiResponse(
             responseCode = "400",
             description = "無效的請求，缺少必要欄位或格式錯誤",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ValidationProblemSchema.class)))
     @ApiResponse(
             responseCode = "409",
             description = "帳號已存在",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @PostMapping("/register")
     public RegisterResponse register(@Valid @RequestBody RegisterRequest request) {
@@ -51,11 +58,17 @@ public class AuthController {
     @ApiResponse(
             responseCode = "400",
             description = "無效的請求，缺少必要欄位或格式錯誤",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ValidationProblemSchema.class)))
     @ApiResponse(
             responseCode = "401",
             description = "帳號或密碼錯誤",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @PostMapping("/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request) {

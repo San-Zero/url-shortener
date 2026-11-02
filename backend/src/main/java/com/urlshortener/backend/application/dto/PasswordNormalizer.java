@@ -7,7 +7,7 @@ final class PasswordNormalizer {
     private PasswordNormalizer() {}
 
     static String normalize(String password) {
-        // 交給 @NotBlank; 在這裡 NPE 會被 Jackson 包成 400 MALFORMED_JSON、少了 fields
+        // 交給 @NotBlank; 在這裡 NPE 會被 Jackson 包成 400 unreadable-body、少了 errors
         if (password == null) {
             return null;
         }

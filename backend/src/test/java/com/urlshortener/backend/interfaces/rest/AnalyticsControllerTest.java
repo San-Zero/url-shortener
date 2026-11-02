@@ -92,7 +92,7 @@ public class AnalyticsControllerTest {
         // ── Act & Assert ─────────────────────────
         mockMvc.perform(get("/api/urls/b/stats").principal(() -> "other@example.com"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value("ACCESS_DENIED")); // 錯誤碼也是契約：前端靠它決定要顯示什麼
+                .andExpect(jsonPath("$.type").value("/problems/access-denied")); // 錯誤碼也是契約：前端靠它決定要顯示什麼
     }
 
     // ─────────────────────────────────────────
@@ -102,13 +102,13 @@ public class AnalyticsControllerTest {
     void getUrlStats_shouldReturn404_whenUrlDoesNotExist() throws Exception {
         // ── Arrange ──────────────────────────────
         // 這個 404 來自 GlobalExceptionHandler，不是 Spring MVC「找不到路由」：路徑本身是對的，是 service 查不到這個 code。
-        // （真的找不到路由，在這個專案目前會變 500 —— catch-all 吞掉了 NoResourceFoundException，P4-03 會修）
+        // （真的找不到路由也是 404，但 type 是 about:blank —— 框架的 NoResourceFoundException。這兩種 404 靠 type 區分）
         when(analyticsService.getUrlStats("nope", "owner@example.com"))
                 .thenThrow(new UrlNotFoundException("Short code not found: nope"));
 
         // ── Act & Assert ─────────────────────────
         mockMvc.perform(get("/api/urls/nope/stats").principal(() -> "owner@example.com"))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.error").value("URL_NOT_FOUND"));
+                .andExpect(jsonPath("$.type").value("/problems/url-not-found"));
     }
 }

@@ -77,15 +77,16 @@ public class UserServiceTest {
     @Test
     void register_uniqueViolationOnSave_throwsDuplicateEmail() {
         RegisterRequest req = new RegisterRequest("test@test.com", "password123");
+        DataIntegrityViolationException dbError = new DataIntegrityViolationException(
+                "duplicate key value violates unique constraint \"users_email_key\"");
 
         // pre-check 通過
         when(userRepository.existsByEmail("test@test.com")).thenReturn(false);
         // DB 說已經有了
-        when(userRepository.save(any()))
-                .thenThrow(new DataIntegrityViolationException(
-                        "duplicate key value violates unique constraint \"users_email_key\""));
+        when(userRepository.save(any())).thenThrow(dbError);
 
-        assertThrows(DuplicateEmailException.class, () -> userService.register(req));
+        DuplicateEmailException thrown = assertThrows(DuplicateEmailException.class, () -> userService.register(req));
+        assertThat(thrown.getCause()).isSameAs(dbError);
     }
 
     @Test

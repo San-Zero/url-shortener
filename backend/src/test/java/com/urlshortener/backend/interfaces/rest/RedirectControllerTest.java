@@ -75,7 +75,7 @@ public class RedirectControllerTest {
         // ── Act ──────────────────────────────────
         mockMvc.perform(get("/xyz"))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.error").value("URL_NOT_FOUND"));
+                .andExpect(jsonPath("$.type").value("/problems/url-not-found"));
 
         // ── Assert ───────────────────────────────
         verifyNoInteractions(clickService);
@@ -92,7 +92,7 @@ public class RedirectControllerTest {
         // ── Act ──────────────────────────────────
         mockMvc.perform(get("/expired"))
                 .andExpect(status().isGone())
-                .andExpect(jsonPath("$.error").value("URL_EXPIRED"));
+                .andExpect(jsonPath("$.type").value("/problems/url-expired"));
 
         // ── Assert ───────────────────────────────
         verifyNoInteractions(clickService);

@@ -49,4 +49,20 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
                 .andExpect(jsonPath("$.paths['%s'].%s.responses['200']", path, method)
                         .exists());
     }
+
+    @Test
+    void errorSchemas_shouldMatchProblemDetailsOnTheWire() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                // ProblemDetail.class 會產生實際回應沒有的 properties 欄位（springdoc 看不到 Jackson mixin）
+                .andExpect(jsonPath("$.components.schemas.ProblemDetail").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.ValidationProblem.properties.errors.items['$ref']")
+                        .value("#/components/schemas/FieldViolation"))
+                .andExpect(jsonPath("$.components.schemas.FieldViolation.properties.field")
+                        .exists())
+                .andExpect(jsonPath("$.components.schemas.FieldViolation.properties.detail")
+                        .exists())
+                .andExpect(jsonPath(
+                                "$.paths['/api/urls'].post.responses['400'].content['application/problem+json'].schema['$ref']")
+                        .value("#/components/schemas/ValidationProblem"));
+    }
 }

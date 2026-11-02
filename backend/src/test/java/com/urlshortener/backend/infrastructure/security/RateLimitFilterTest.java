@@ -8,6 +8,8 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -20,10 +22,12 @@ public class RateLimitFilterTest {
 
     private static final String OTHER_IP = "2.2.2.2";
 
-    private final RateLimitFilter filter = new RateLimitFilter(new RateLimitProperties(
-            new RateLimitProperties.Login(LOGIN_CAPACITY, 1, Duration.ofMinutes(1)),
-            new RateLimitProperties.Register(30, 1, Duration.ofMinutes(10)),
-            new RateLimitProperties.GenerateShortCode(10, 1, Duration.ofSeconds(6))));
+    private final RateLimitFilter filter = new RateLimitFilter(
+            new RateLimitProperties(
+                    new RateLimitProperties.Login(LOGIN_CAPACITY, 1, Duration.ofMinutes(1)),
+                    new RateLimitProperties.Register(30, 1, Duration.ofMinutes(10)),
+                    new RateLimitProperties.GenerateShortCode(10, 1, Duration.ofSeconds(6))),
+            new ProblemDetailResponseWriter(Jackson2ObjectMapperBuilder.json().build()));
 
     @Test
     void onlyConfiguredPostEndpointsAreRateLimited() {
@@ -52,6 +56,7 @@ public class RateLimitFilterTest {
         assertThat(loginChain.getRequest()).isNull(); // 代表沒有往下傳給 controller
         assertThat(loginResponse.getHeader("Retry-After")).isNotNull();
         assertThat(Long.parseLong(loginResponse.getHeader("Retry-After"))).isPositive();
+        assertThat(loginResponse.getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
     }
 
     @Test

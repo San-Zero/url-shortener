@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import java.security.Principal;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -28,11 +29,17 @@ public class AnalyticsController {
     @ApiResponse(
             responseCode = "403",
             description = "不是這個短網址的擁有者",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @ApiResponse(
             responseCode = "404",
             description = "短網址不存在",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @Operation(summary = "取得短網址統計資料", description = "點擊紀錄採 best-effort 非同步寫入；每日統計 bucket 以 UTC 切分，範圍為包含今天在內的最近 7 天。")
     @GetMapping("/{code}/stats")
     public UrlStatsResponse getUrlStats(@PathVariable String code, Principal principal) {

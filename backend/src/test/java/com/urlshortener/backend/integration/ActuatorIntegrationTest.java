@@ -3,6 +3,7 @@ package com.urlshortener.backend.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
+import com.urlshortener.backend.infrastructure.security.JwtTokenProvider;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,7 +13,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalManagementPort;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 /**
@@ -32,6 +37,9 @@ public class ActuatorIntegrationTest extends IntegrationTestBase {
     // 相對路徑會自動補上主 port；完整 URL 則原封不動送出 → management(...) 靠這點打到 management port
     @Autowired
     TestRestTemplate restTemplate;
+
+    @Autowired
+    JwtTokenProvider jwtTokenProvider;
 
     // RANDOM_PORT 會把 application.yaml 的 8081 也改成隨機 port，所以不能寫死 8081
     @LocalManagementPort
@@ -79,8 +87,8 @@ public class ActuatorIntegrationTest extends IntegrationTestBase {
      * <p>用 containsOnlyKeys 而不是 containsKeys：白名單要擋的是「多出來的」——有人在 exposure.include 加了 env，
      * containsKeys("health", "metrics") 照樣通過，只有 containsOnlyKeys 會紅。標準答案寫死在測試裡，不去問被測物。
      *
-     * <p>不用「打一個沒暴露的 endpoint 看它被拒」：帶 token 會被 GlobalExceptionHandler 的 catch-all 壓成 500（P4-03），
-     * 不能把 500 寫死成正確答案。
+     * <p>不用「打一個沒暴露的 endpoint 看它被拒」：那只證明我挑的那一個沒暴露（P4-03 後帶 token 打 /actuator/env 是 404），
+     * 證明不了「沒有其他多出來的」。白名單要回答的是「還有誰」，只有把全部列出來再 containsOnlyKeys 才答得了。
      * 這條也證明 toAnyEndpoint() 涵蓋 discovery 頁：pattern 覆寫後，redirect 規則不再巧合放行 /actuator。
      */
     @Test
@@ -96,16 +104,38 @@ public class ActuatorIntegrationTest extends IntegrationTestBase {
      * actuator 不在公開的主 port 上（相對路徑 → 主 port）。
      *
      * <p>守住 management.server.port：註解掉它 → actuator 回到主 port，toAnyEndpoint() 在主 port 也匹配 → 200 紅燈。
-     * 這時只有這條會紅：port 相同時 local.management.port 是 local.server.port 的別名，其他測試改打主 port 照樣綠——
-     * 它是「actuator 不在公開 port」唯一的守門員。
+     * 這時只有這條和下一條會紅：port 相同時 local.management.port 是 local.server.port 的別名，其他測試改打主 port 照樣綠——
+     * 這兩條是「actuator 不在公開 port」的守門員。
      *
-     * <p>401 只證明「不公開」，沒證明「主 port 根本沒有 actuator」：帶 token 會撞到 P4-03 的 500。
-     * 所以名稱叫 shouldNotBePublic，不叫 shouldNotBeServed。P4-03 修好後可以補上「帶 token → 404」。
+     * <p>401 只證明「不公開」，沒證明「主 port 根本沒有 actuator」——那是下一個測試的工作。
+     * 所以名稱叫 shouldNotBePublic；shouldNotBeServed 是下一個測試。
      */
     @Test
     void actuator_shouldNotBePublicOnMainPort() {
         ResponseEntity<String> response = restTemplate.getForEntity("/actuator/health", String.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    /**
+     * 主 port 根本沒有 actuator：帶有效 token 也是 404（找不到 handler → NoResourceFoundException →
+     * about:blank）。
+     *
+     * <p>守住上一個測試漏掉的情況：拿掉 management.server.port，同時拿掉 toAnyEndpoint() 規則 →
+     * actuator 回到主 port、但需要認證。不帶 token 照樣 401（上一個測試綠），帶 token 卻是
+     * 200（這條紅）。
+     * token 直接用 JwtTokenProvider 簽，email 不必真的註冊過。
+     */
+    @Test
+    void actuator_shouldNotBeServedOnMainPort_evenWithToken() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(jwtTokenProvider.generateToken("probe@example.com", 1L));
+
+        ResponseEntity<String> response =
+                restTemplate.exchange("/actuator/health", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(JsonPath.read(response.getBody(), "$.type").toString()).isEqualTo("about:blank");
     }
 }

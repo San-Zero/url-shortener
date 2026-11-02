@@ -46,7 +46,7 @@ public class UserPasswordLengthIntegrationTest extends IntegrationTestBase {
                                                  {"email":"long-password@example.com","password":"%s"}
                                                  """.formatted(password)))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.fields.password", hasItem(containsString("72 bytes"))));
+                .andExpect(jsonPath("$.type").value("/problems/validation-error"))
+                .andExpect(jsonPath("$.errors[?(@.field == 'password')].detail", hasItem(containsString("72 bytes"))));
     }
 }
