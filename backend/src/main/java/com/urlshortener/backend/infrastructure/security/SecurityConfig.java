@@ -1,6 +1,5 @@
 package com.urlshortener.backend.infrastructure.security;
 
-import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 import org.springframework.boot.actuate.endpoint.web.WebServerNamespace;
@@ -22,6 +21,7 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final RateLimitFilter rateLimitFilter;
+    private final ProblemDetailResponseWriter problemWriter;
 
     @Value("${app.short-code.pattern}")
     private String shortCodePattern;
@@ -30,9 +30,13 @@ public class SecurityConfig {
     @Value("${springdoc.api-docs.enabled:false}")
     private boolean apiDocsEnabled;
 
-    public SecurityConfig(JwtTokenProvider jwtTokenProvider, RateLimitProperties rateLimitProperties) {
+    public SecurityConfig(
+            JwtTokenProvider jwtTokenProvider,
+            RateLimitProperties rateLimitProperties,
+            ProblemDetailResponseWriter problemWriter) {
+        this.problemWriter = problemWriter;
         this.jwtAuthenticationFilter = new JwtAuthenticationFilter(jwtTokenProvider);
-        this.rateLimitFilter = new RateLimitFilter(rateLimitProperties);
+        this.rateLimitFilter = new RateLimitFilter(rateLimitProperties, problemWriter);
     }
 
     @Bean
@@ -56,10 +60,9 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.POST, "/api/auth/**").permitAll();
                     auth.anyRequest().authenticated();
                 })
-                .exceptionHandling(ex -> ex.authenticationEntryPoint((req, rsp, e) -> {
-                    rsp.setHeader("WWW-Authenticate", "Bearer");
-                    rsp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                }))
+                .exceptionHandling(
+                        ex -> ex.authenticationEntryPoint((req, rsp, e) -> problemWriter.unauthorized(req, rsp))
+                                .accessDeniedHandler((req, rsp, e) -> problemWriter.forbidden(req, rsp)))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

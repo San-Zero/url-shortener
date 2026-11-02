@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -26,7 +25,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
     // TODO: replace by Redis
     private final ConcurrentHashMap<String, Bucket> cache = new ConcurrentHashMap<>();
 
-    public RateLimitFilter(RateLimitProperties rateLimitProperties) {
+    private final ProblemDetailResponseWriter problemWriter;
+
+    public RateLimitFilter(RateLimitProperties rateLimitProperties, ProblemDetailResponseWriter problemWriter) {
         this.policies = List.of(
                 new Policy(
                         "login",
@@ -40,6 +41,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         "generate-short-code",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls"),
                         rateLimitProperties.generateShortCode()));
+
+        this.problemWriter = problemWriter;
     }
 
     @Override
@@ -65,11 +68,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (cp.isConsumed()) {
             filterChain.doFilter(request, response);
         } else {
-            long retryAfterSeconds = toRetryAfterSeconds(cp.getNanosToWaitForRefill());
-
-            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-            response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
-            response.getWriter().write("Too many requests. Please try again later.");
+            problemWriter.tooManyRequests(request, response, toRetryAfterSeconds(cp.getNanosToWaitForRefill()));
         }
     }
 

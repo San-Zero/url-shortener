@@ -2,6 +2,7 @@ package com.urlshortener.backend.integration;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -76,7 +77,10 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
                 .andExpect(status().isUnauthorized())
                 // RFC 7235 要求 401 必須帶這個 header；
                 // 也順便釘住「我們覆寫了 Spring 預設的 Http403ForbiddenEntryPoint」
-                .andExpect(header().string("WWW-Authenticate", "Bearer"));
+                .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("about:blank"))
+                .andExpect(jsonPath("$.instance").value("/api/urls/anything"));
     }
 
     /**
