@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.time.ZonedDateTime;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,11 +41,17 @@ public class RedirectController {
     @ApiResponse(
             responseCode = "410",
             description = "短網址已過期",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @ApiResponse(
             responseCode = "404",
             description = "短網址不存在",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @Operation(
             summary = "短網址轉址",
             description = "瀏覽器會自動跟隨 302，Swagger UI 的 Try it out 因此顯示 Failed to fetch；請用 `curl -i` 驗證。")

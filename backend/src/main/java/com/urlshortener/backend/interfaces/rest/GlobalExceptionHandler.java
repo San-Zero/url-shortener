@@ -7,15 +7,14 @@ import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
+import java.net.URI;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
@@ -29,132 +28,82 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
+    private record FieldViolation(String field, String detail) {}
+
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-        Map<String, List<String>> fields = extractFieldErrors(ex);
+        ProblemDetail problem = problem(status, "validation-error", "Validation Error", "Request validation failed");
+        problem.setProperty("errors", extractFieldErrors(ex));
 
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.BAD_REQUEST.value())
-                .error("VALIDATION_ERROR")
-                .message("Request validation failed")
-                .fields(fields)
-                .build();
-
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+        return handleExceptionInternal(ex, problem, headers, status, request);
     }
 
     @Override
     protected ResponseEntity<Object> handleHttpMessageNotReadable(
             HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.BAD_REQUEST.value())
-                .error("MALFORMED_JSON")
-                .message("Request body is not valid JSON")
-                .build();
+        ProblemDetail problem = problem(
+                status, "unreadable-body", "Unreadable Request Body", "Request body is missing or cannot be parsed.");
 
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+        return handleExceptionInternal(ex, problem, headers, status, request);
     }
 
     @ExceptionHandler(DuplicateAliasException.class)
-    public ResponseEntity<ErrorResponse> handleDuplicateAlias(DuplicateAliasException ex) {
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.CONFLICT.value())
-                .error("DUPLICATE_ALIAS")
-                .message(ex.getMessage())
-                .build();
-
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    public ProblemDetail handleDuplicateAlias(DuplicateAliasException ex) {
+        return problem(HttpStatus.CONFLICT, "duplicate-alias", "Duplicate Alias", ex.getMessage());
     }
 
     @ExceptionHandler(InvalidAliasException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidAlias(InvalidAliasException ex) {
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.BAD_REQUEST.value())
-                .error("INVALID_ALIAS")
-                .message(ex.getMessage())
-                .build();
-
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+    public ProblemDetail handleInvalidAlias(InvalidAliasException ex) {
+        return problem(HttpStatus.BAD_REQUEST, "invalid-alias", "Invalid Alias", ex.getMessage());
     }
 
     @ExceptionHandler(UrlNotFoundException.class)
-    public ResponseEntity<ErrorResponse> handleUrlNotFound(UrlNotFoundException ex) {
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.NOT_FOUND.value())
-                .error("URL_NOT_FOUND")
-                .message(ex.getMessage())
-                .build();
-
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(body);
+    public ProblemDetail handleUrlNotFound(UrlNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "url-not-found", "URL Not Found", ex.getMessage());
     }
 
     @ExceptionHandler(DuplicateEmailException.class)
-    public ResponseEntity<ErrorResponse> handleDuplicateEmail(DuplicateEmailException ex) {
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.CONFLICT.value())
-                .error("DUPLICATE_EMAIL")
-                .message(ex.getMessage())
-                .build();
-
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    public ProblemDetail handleDuplicateEmail(DuplicateEmailException ex) {
+        return problem(HttpStatus.CONFLICT, "duplicate-email", "Duplicate Email", ex.getMessage());
     }
 
     @ExceptionHandler(InvalidCredentialsException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidCredentials(InvalidCredentialsException ex) {
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.UNAUTHORIZED.value())
-                .error("INVALID_CREDENTIALS")
-                .message(ex.getMessage())
-                .build();
-
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(body);
+    public ProblemDetail handleInvalidCredentials(InvalidCredentialsException ex) {
+        return problem(HttpStatus.UNAUTHORIZED, "invalid-credentials", "Invalid Credentials", ex.getMessage());
     }
 
     @ExceptionHandler(UrlExpiredException.class)
-    public ResponseEntity<ErrorResponse> handleUrlExpired(UrlExpiredException ex) {
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.GONE.value())
-                .error("URL_EXPIRED")
-                .message(ex.getMessage())
-                .build();
-
-        return ResponseEntity.status(HttpStatus.GONE).body(body);
+    public ProblemDetail handleUrlExpired(UrlExpiredException ex) {
+        return problem(HttpStatus.GONE, "url-expired", "URL Expired", ex.getMessage());
     }
 
     @ExceptionHandler(UrlAccessDeniedException.class)
-    public ResponseEntity<ErrorResponse> handleAccessDenied(UrlAccessDeniedException ex) {
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.FORBIDDEN.value())
-                .error("ACCESS_DENIED")
-                .message(ex.getMessage())
-                .build();
-
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
+    public ProblemDetail handleAccessDenied(UrlAccessDeniedException ex) {
+        return problem(HttpStatus.FORBIDDEN, "access-denied", "Access Denied", ex.getMessage());
     }
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex) {
+    public ProblemDetail handleUnexpected(Exception ex) {
         log.error("Unexpected error", ex);
 
-        ErrorResponse body = ErrorResponse.builder()
-                .status(HttpStatus.INTERNAL_SERVER_ERROR.value())
-                .error("INTERNAL_ERROR")
-                .message("An unexpected error occurred.")
-                .build();
-
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
+        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred.");
     }
 
-    private Map<String, List<String>> extractFieldErrors(MethodArgumentNotValidException ex) {
+    private List<FieldViolation> extractFieldErrors(MethodArgumentNotValidException ex) {
         return ex.getBindingResult().getFieldErrors().stream()
                 // 排序：Hibernate Validator 回傳的錯誤順序每次不同。nullsLast：getDefaultMessage() 是 @Nullable，
                 // 這裡丟出的例外不會被任何 handler 接住，client 會收到 401 空 body（P3.6-04）
-                .sorted(Comparator.comparing(
-                        DefaultMessageSourceResolvable::getDefaultMessage,
-                        Comparator.nullsLast(Comparator.naturalOrder())))
-                .collect(Collectors.groupingBy(
-                        FieldError::getField,
-                        Collectors.mapping(DefaultMessageSourceResolvable::getDefaultMessage, Collectors.toList())));
+                .sorted(Comparator.comparing(FieldError::getField)
+                        .thenComparing(FieldError::getDefaultMessage, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(error -> new FieldViolation(error.getField(), error.getDefaultMessage()))
+                .toList();
+    }
+
+    private static ProblemDetail problem(HttpStatusCode status, String slug, String title, String detail) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setType(URI.create("/problems/" + slug));
+        problem.setTitle(title);
+        return problem;
     }
 }

@@ -1,5 +1,6 @@
 package com.urlshortener.backend.interfaces.rest;
 
+import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -56,7 +57,7 @@ public class UrlControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"originalUrl\": \"not-a-url\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.fields.originalUrl").exists());
+                .andExpect(jsonPath("$.type").value("/problems/validation-error"))
+                .andExpect(jsonPath("$.errors[*].field", hasItem("originalUrl")));
     }
 }

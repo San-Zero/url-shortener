@@ -92,7 +92,7 @@ public class AnalyticsControllerTest {
         // ── Act & Assert ─────────────────────────
         mockMvc.perform(get("/api/urls/b/stats").principal(() -> "other@example.com"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value("ACCESS_DENIED")); // 錯誤碼也是契約：前端靠它決定要顯示什麼
+                .andExpect(jsonPath("$.type").value("/problems/access-denied")); // 錯誤碼也是契約：前端靠它決定要顯示什麼
     }
 
     // ─────────────────────────────────────────
@@ -109,6 +109,6 @@ public class AnalyticsControllerTest {
         // ── Act & Assert ─────────────────────────
         mockMvc.perform(get("/api/urls/nope/stats").principal(() -> "owner@example.com"))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.error").value("URL_NOT_FOUND"));
+                .andExpect(jsonPath("$.type").value("/problems/url-not-found"));
     }
 }

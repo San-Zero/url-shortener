@@ -1,6 +1,7 @@
 package com.urlshortener.backend.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,11 +27,13 @@ public class ValidationErrorIntegrationTest extends IntegrationTestBase {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 
-        JsonNode body = new ObjectMapper().readTree(response.getBody());
-        assertThat(body.get("error").asText()).isEqualTo("VALIDATION_ERROR");
-        assertThat(body.at("/fields/password"))
-                .extracting(JsonNode::asText)
-                .containsExactly("must not be blank", "password must be at least 8 characters");
+        JsonNode problem = new ObjectMapper().readTree(response.getBody());
+        assertThat(problem.get("type").asText()).isEqualTo("/problems/validation-error");
+        assertThat(problem.get("errors"))
+                .extracting(e -> e.get("field").asText(), e -> e.get("detail").asText())
+                .containsExactly(
+                        tuple("password", "must not be blank"),
+                        tuple("password", "password must be at least 8 characters"));
     }
 
     @Test
@@ -40,11 +43,13 @@ public class ValidationErrorIntegrationTest extends IntegrationTestBase {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 
-        JsonNode body = new ObjectMapper().readTree(response.getBody());
-        assertThat(body.get("error").asText()).isEqualTo("VALIDATION_ERROR");
-        assertThat(body.at("/fields/password"))
-                .extracting(JsonNode::asText)
-                .containsExactly("must not be blank", "password must be at least 8 characters");
+        JsonNode problem = new ObjectMapper().readTree(response.getBody());
+        assertThat(problem.get("type").asText()).isEqualTo("/problems/validation-error");
+        assertThat(problem.get("errors"))
+                .extracting(e -> e.get("field").asText(), e -> e.get("detail").asText())
+                .containsExactly(
+                        tuple("password", "must not be blank"),
+                        tuple("password", "password must be at least 8 characters"));
     }
 
     @Test
@@ -54,10 +59,12 @@ public class ValidationErrorIntegrationTest extends IntegrationTestBase {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 
-        JsonNode body = new ObjectMapper().readTree(response.getBody());
-        assertThat(body.get("error").asText()).isEqualTo("VALIDATION_ERROR");
-        assertThat(body.at("/fields/email"))
-                .extracting(JsonNode::asText)
-                .containsExactly("must be a well-formed email address", "must not be blank");
+        JsonNode problem = new ObjectMapper().readTree(response.getBody());
+
+        assertThat(problem.get("type").asText()).isEqualTo("/problems/validation-error");
+        assertThat(problem.get("errors"))
+                .extracting(e -> e.get("field").asText(), e -> e.get("detail").asText())
+                .containsExactly(
+                        tuple("email", "must be a well-formed email address"), tuple("email", "must not be blank"));
     }
 }
