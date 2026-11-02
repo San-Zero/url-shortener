@@ -89,6 +89,7 @@ public class ActuatorIntegrationTest extends IntegrationTestBase {
      *
      * <p>不用「打一個沒暴露的 endpoint 看它被拒」：那只證明我挑的那一個沒暴露（P4-03 後帶 token 打 /actuator/env 是 404），
      * 證明不了「沒有其他多出來的」。白名單要回答的是「還有誰」，只有把全部列出來再 containsOnlyKeys 才答得了。
+     * 這條也證明 toAnyEndpoint() 涵蓋 discovery 頁：pattern 覆寫後，redirect 規則不再巧合放行 /actuator。
      */
     @Test
     void exposure_shouldBeOnlyHealthAndMetrics() {
@@ -103,11 +104,11 @@ public class ActuatorIntegrationTest extends IntegrationTestBase {
      * actuator 不在公開的主 port 上（相對路徑 → 主 port）。
      *
      * <p>守住 management.server.port：註解掉它 → actuator 回到主 port，toAnyEndpoint() 在主 port 也匹配 → 200 紅燈。
-     * 這時只有這條會紅：port 相同時 local.management.port 是 local.server.port 的別名，其他測試改打主 port 照樣綠——
-     * 它是「actuator 不在公開 port」唯一的守門員。
+     * 這時只有這條和下一條會紅：port 相同時 local.management.port 是 local.server.port 的別名，其他測試改打主 port 照樣綠——
+     * 這兩條是「actuator 不在公開 port」的守門員。
      *
      * <p>401 只證明「不公開」，沒證明「主 port 根本沒有 actuator」——那是下一個測試的工作。
-     * 所以名稱叫 shouldNotBePublic，不叫 shouldNotBeServed。P4-03 修好後可以補上「帶 token → 404」。
+     * 所以名稱叫 shouldNotBePublic；shouldNotBeServed 是下一個測試。
      */
     @Test
     void actuator_shouldNotBePublicOnMainPort() {
