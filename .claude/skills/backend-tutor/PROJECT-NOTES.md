@@ -62,6 +62,14 @@
   改設定的步驟要把「確認磁碟上的檔案」寫成獨立檢查點並標「沒看到就別往下」；貼上指令時多出 `\;`（三個 `000`）。
   正面：13 題對 7 題（`depends_on`、`:?`、`stop_grace_period`、`ports`、整檔替換、`--build`）；6a–6g 檢查點全部自己跑、貼完整輸出；要求跳過暖身。
   **導師失誤：** Step 5 開頭寫 app `"8080:8080"`（同一則改成 `127.0.0.1`）；6a 的 `/readyz` 檢查點只驗得到 DB 那行（Redis 那行到 6e 才驗）
+- **教法提醒（P4-03，課中）：** ① 連續 4 題機制題（resolver 鏈、ambiguous、距離、log 等級）沒先給「這章要解決哪些問題」→「有點亂，這章會遇到的問題是什麼？」→
+  **多步驟任務開場先給「問題清單（現況 → 後果 → Step）」，每題標明在解哪個問題**；學習者要求先看目標全貌（目標 JSON）再動手；② 決策題要求「業界實際範例＋最佳實踐」→
+  RFC 原文＋Zalando／Google／Stripe／GitHub 對照表有效，兩個決策一次答完（選 A、B，與導師建議相同）；③ 理由格再次幾乎全跳過（4 題只有 1 題寫理由，且前提錯：把「對應的例外型別相同」說成「方法簽章相同」、把啟動失敗說成編譯失敗）；
+  機制題 4 題對 1 題（sendError 少算 error dispatch、ambiguous 答「隨機」、log 等級選 WARN）。**導師失誤：** 用「`switch` 兩個 `case 1:` 編譯不過」類比啟動期失敗 → 學習者把它記成編譯錯誤；類比要對齊「何時失敗」
+  ④ **收尾段（Step 3–4，2026-11-02）：** 預測題仍是**缺一層事實**——403 那題答 C（401），正解 D（GET → 403＋Boot 預設 JSON：error dispatch 沿用原 method、`GET /error` 吃到轉址的 permitAll）；
+  `super(cause)` 那題答 B，正解 C（message ＝ `cause.toString()`，洩漏例外類別與 constraint 名）→ jshell 一行實證就懂。Step 3 把 writer 寫成 `new …(Jackson2ObjectMapperBuilder.json().build())`
+  （兩個 ObjectMapper）→ 用 `Instant` 序列化的實測差異說服。Block A 改註解：照稿換掉了，但**多刪一句仍成立的**（`toAnyEndpoint()` 涵蓋 discovery 頁）、**漏刪一句過時的**（「P4-03 修好後可以補上…」）
+  → 改註解的 checklist 要寫明「換掉哪幾行、保留哪一行」。PROJECT-NOTES 兩行的 `FieldViolation` 被改成 `ValidationProblemSchema`（疑似 IntelliJ rename 連 markdown 一起改；已還原）
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -126,7 +134,7 @@
   Spring 6.2.16 `HibernateJpaDialect:292-297` 把 Hibernate 的 `ConstraintViolationException`（UNIQUE/FK/NOT NULL/CHECK）**和 `DataException`**（如 `22001` 字串過長）
   都翻成它。`@Email`（HV 8.0.3：local ≤ 64、domain ≤ 255 → 最長 320）對不上 `VARCHAR(255)` → 256–320 字元的 email 會被無條件 catch 誤標成 409「已被使用」
   → **`RegisterRequest.email` 加 `@Size(max = 255)`**，之後 INSERT 的現實失敗只剩 email 唯一性，無條件翻譯才押得起（同 `UrlService` 的 `alias != null` 分支推理：只翻譯能解釋的例外；
-  該分支本身也是押寶——有 alias 時 FK／short_code 違反也會被標成 409，精確化＝看 constraint name，屬 P4-03）。
+  該分支本身也是押寶——有 alias 時 FK／short_code 違反也會被標成 409，精確化＝看 constraint name，P4-03 課中拆成 **B-10**）。
   ② **flush 時機（選 A）：** `UserEntity` 是 `IDENTITY` → 交易中 `persist` 立刻 INSERT（Hibernate 6.6.42 `AbstractSaveEventListener:132-135`），所以 `save` 在 try 裡就會丟；
   `UrlEntity` 手動給 id → Spring Data `isNew` 為 false → `merge` → INSERT 延到 commit（`register`／`generateShortUrl` return 之後，try 已結束）→ 所以要 `saveAndFlush`。
   學習者選 **`JpaUserRepositoryAdapter.save` 改 `saveAndFlush` ＋ 註解**（不再依賴 id 策略；兩個 adapter 的 `save` 同契約：約束違反在呼叫當下丟出），不加整合測試。
@@ -260,6 +268,79 @@
   `restart: unless-stopped`（導師提議；設定錯誤時會 restart loop）
   ⑤ postgres／redis／app 的 `ports:` 都綁 `127.0.0.1`（修改前 Redis 在區網 IP `192.168.50.40` 回 `+PONG`，修改後 `Connection refused`）；8081 不發布（主機 `000`／exit 28）
   ⑥ `image:`＋`build:` 同時寫：image 已存在 → compose 不會自己 build；改程式碼或 `application.yaml` 要 `--build`，只改 compose 設定 `up -d` 會自動 Recreate
+- **錯誤格式（P4-03，2026-10-31 課中定案，學習者拍板；2026-11-02 全部完成，筆記 `P4-03-problem-details-error-contract.md`）：** 全部錯誤改 RFC 9457（取代 7807）Problem Details，`application/problem+json`，用 Spring `ProblemDetail`。
+  ① **代碼放 `type`（決策 1 = A，Zalando 規則 176 做法）**：相對 URI、完整路徑、不可解析，`/problems/<kebab-case>`（例 `/problems/duplicate-alias`）； **不加 `code` 擴充欄位**（兩個來源）。
+  沒有額外語意的錯誤（Spring 框架例外 404／405／415、500）維持 `about:blank`——RFC §4.2.1：about:blank ＝「除了狀態碼沒有額外語意」，此時 `title` SHOULD ＝ 狀態碼片語。
+  未選 B（`about:blank`＋`code`）：409 下有 `DUPLICATE_ALIAS`／`DUPLICATE_EMAIL` 兩種＝額外語意，與 about:blank 定義矛盾。RFC §3.1.1：consumers MUST 以 `type` 為主識別碼；相對 URI 要含完整路徑。
+  ② **驗證錯誤 ＝ 擴充欄位 `errors: [{"field", "detail"}]`（決策 2 = B）**：取代 `fields` map。理由：物件陣列可 additive 擴充（日後每條加 `code` 不 breaking），`field` 直接用 `FieldError.getField()` 零轉換。
+  未選 C（RFC §3 範例的 `pointer: "#/age"`——RFC 明說是 fictional、未標準化）：DTO 是平的、轉換無收益。排序仍要決定性（P3.6-04：HV 順序隨機）。
+  ③ **接受 breaking change（決策 3）**：`frontend/` 仍空，同 P3.6-04 理由；commit 用 `!`＋`BREAKING CHANGE:`。之後任何錯誤契約變更只能 additive 或版本化。
+  **進度：Step 1 完成（2026-11-01，commit `9453f9b`）**：`extends ResponseEntityExceptionHandler`、override `handleMethodArgumentNotValid`／`handleHttpMessageNotReadable`（暫時保留舊格式）、
+  catch-all 加 `log.error`、`FrameworkExceptionIntegrationTest`（415／404 斷言 `application/problem+json`，擋「刪 catch-all」的假綠）；全套 142 綠。過渡期兩種格式並存（框架例外新、domain 例外舊）。
+  **hook 的 `headers` 參數要傳下去**：415 帶 `Accept`（`HttpMediaTypeNotSupportedException.getHeaders()` spring-web `:128-138`），自己組 `ResponseEntity` 忽略它就會掉 header；
+  目前兩個 override 忽略它不掉東西——`MethodArgumentNotValidException` 回 `HttpHeaders.EMPTY`、`HttpMessageNotReadable` 收到 `new HttpHeaders()`（`ResponseEntityExceptionHandler:186,195`）。
+  ④ **自訂 type 的 `title` ＝ 每個 type 一個固定短語（決策 4 = A，2026-11-01）**，例 `/problems/duplicate-alias` → `"Duplicate Alias"`；RFC §3.1.3：title 描述「種類」、不隨每次變，具體內容放 `detail`。
+  未選「不設」：`ProblemDetail.getTitle()` 沒設時回狀態碼片語（spring-web 6.2.16 `ProblemDetail:137-145`）→ 兩個 409 type 同 title、零資訊。
+  ⑤ **`HttpMessageNotReadableException` → `/problems/unreadable-body`，title `"Unreadable Request Body"`（決策 5 = B，2026-11-01）**：取代 `MALFORMED_JSON`。
+  未選沿用 `malformed-json`：名字只描述三種情況之一；趁這次 breaking 一起改名，之後改名＝再 break 一次。未選 about:blank：會和其他框架 400 混在一起。
+  ⑥ **`errors` 排序 ＝ 先 `field` 再 `detail`（null 排最後）（決策 6 = A，2026-11-01）**：同欄位相鄰、全序可寫死 `errors[0]`；`getField()` 不會是 null
+  （spring-context 6.2.16 `FieldError:73` `Assert.notNull`）。代價：改訊息文字可能改順序。未選 DTO 宣告順序：`getDeclaredFields()` 規格不保證順序。
+  ⑦ **filter 層 401（entry point）／429（`RateLimitFilter`）＝ `about:blank`（決策 7 = A，2026-11-01）**：title 自動是狀態片語、`detail` 固定文字；`WWW-Authenticate`／`Retry-After` 照留，
+  body 不加 `retryAfter`（單一來源）。與 login 的 `/problems/invalid-credentials` 仍可區分。規則總結： **舊 `error` code 一對一轉成自訂 type**（`MALFORMED_JSON` 改名 ⑤），
+  **從沒有 code 的（框架例外、500、filter 401／429）→ `about:blank`**。決策全數定案。
+  **`ErrorResponse` 從「搬家」變「刪除」**：全部改 `ProblemDetail` 後沒人用它；filter 用 spring-web 的 `ProblemDetail`，`infrastructure.security` 不再依賴 `interfaces.rest`。
+  刪之前要先改 4 個 controller 的 `@Schema(implementation = ErrorResponse.class)`（共 10 處）→ OpenAPI 更新從 Step 4 提前到 Step 2。
+  ⑧ **OpenAPI 錯誤 schema ＝ 文件專用 record（決策 8 = A，2026-11-02）**：`@Schema(implementation = ProblemDetail.class)` 產生 `properties: object`、沒有頂層 `errors`——
+  springdoc 用反射讀 getter，看不到 Spring ObjectMapper 上的 `ProblemDetailJacksonMixin`（`@JsonAnyGetter` 攤平）→ 10 處文件都與實際回應不符（scratchpad 實測 springdoc 2.8.17）。
+  改用 package-private `ProblemSchema`（`@Schema(name = "Problem")`，5 個標準欄位）／`ValidationProblemSchema`（`"ValidationProblem"`，多 `errors`，內嵌 record `FieldViolation`）：
+  3 個 400 用後者、其餘 7 個用前者；`@Content` 要加 `mediaType = APPLICATION_PROBLEM_JSON_VALUE`（沒寫 → `*/*`）。`ApiDocsIntegrationTest` 釘「`ProblemDetail` schema 不存在」＋`errors` 形狀
+  （實測：改回 `ProblemDetail.class` 會紅）。未選 `OpenApiCustomizer`：Schema API 難讀、只有 400 有 `errors` 要分開處理；未選只寫 description：breaking change 帶著錯的文件出去。
+  代價：文件的 `ValidationProblemSchema.FieldViolation` 與 `GlobalExceptionHandler` 的 `FieldViolation` 是兩份——wire 側 `ValidationErrorIntegrationTest` 釘、doc 側 ApiDocs 測試釘。
+  **Step 2 完成（2026-11-02，commit `8c4ca5b`，149 綠）。**
+  ⑨ **filter 層（Step 3）＝ 共用 writer 直接寫（決策 9 = A，2026-11-02）**：一個注入 Spring `ObjectMapper` bean 的 writer（例 `ProblemDetailResponseWriter`），
+  entry point／403 handler／`RateLimitFilter` 都呼叫它；自己設 `instance`、Content-Type，先設 status／header 再寫 body。
+  未選 B（entry point 呼叫 `HandlerExceptionResolver.resolveException(req, rsp, null, ex)` 交給 `GlobalExceptionHandler`）：security 依賴 MVC 內部 bean、
+  在 `DispatcherServlet` 外以 handler＝null 呼叫是冷門路徑、429 的自訂例外會讓 `interfaces.rest` import `infrastructure.security`（反向依賴）；決策 7 已讓三者都是固定內容，集中的好處小。
+  **filter 層 403 現況（2026-11-02 scratchpad 實測：暫加 `hasRole("ADMIN")` 規則、帶有效 JWT、RANDOM_PORT、Security TRACE log）**：結果**看 HTTP method**——
+  `GET` → **403＋Boot 預設錯誤 JSON** `{"timestamp","status","error","path"}`（`BasicErrorController`）；`POST` → **401＋`WWW-Authenticate: Bearer`、空 body**（真正的 403 被說成「token 無效」）。
+  機制：`AccessDeniedHandlerImpl:61` `sendError(403)` → error dispatch **沿用原 method**；error dispatch 上 `JwtAuthenticationFilter` 不跑（`OncePerRequestFilter` 預設 skip error dispatch）
+  → log 顯示 `Null authentication` → 匿名。`GET /error` 符合轉址規則 `GET /{shortCode:[a-zA-Z0-9_-]+}` → permitAll（`error` 因此在 `UrlService.RESERVED`）→ 放行；
+  `POST /error` 沒有 permitAll → 匿名被擋 → entry point 401（＝ Step 1 第一題同一條路）。`AuthorizationFilter` 預設 `filterErrorDispatch = true`（spring-security-web 6.5.8 `:63`）。
+  ＝ 不設 `AccessDeniedHandler`，第一條角色規則就會帶進第三種格式（GET）或把 403 謊報成 401（POST）。
+  ⑩ **現在就設 `AccessDeniedHandler`（決策 10 = A，2026-11-02）**：呼叫同一個 writer、直接寫回應（不 `sendError` → 不走 error dispatch）；`about:blank` 403＋固定 detail。
+  未選「等第一條角色規則再加」：靠人記得、忘了時無聲出錯（上述兩種壞結果）。實作形狀：writer 一個類別三個方法 `unauthorized`／`forbidden`／`tooManyRequests(…, retryAfterSeconds)`，
+  header 在方法內、寫 body 前設好（順序規則集中一處）；SecurityConfig 的兩個 lambda 只做接線。scratchpad 已驗證可編譯、body 無 `properties`、`instance` ＝ `getRequestURI()`
+  （與 `HttpEntityMethodProcessor:213` 同算法）。
+  **Step 3 完成（2026-11-02，commit `33ef471`，152 綠；compose curl 驗過 401／429）。** 課中錯誤：`SecurityConfig` 先寫成 `new ProblemDetailResponseWriter(Jackson2ObjectMapperBuilder.json().build())`
+  → 兩個 writer、filter 用的沒有 Boot 設定（實測 `Instant`：Boot bean `"2026-11-02T07:00:00Z"`、裸 builder `1793602800.000000000`——Boot 關了 `WRITE_DATES_AS_TIMESTAMPS`）→ 改建構子注入。
+  unit test 用裸 builder 可以（只驗 mixin），production 接線一定用 bean。
+  ⑪ **「留給 P4-03」的兩件事（決策 11 = B，2026-11-02）**：`DuplicateEmailException`／`DuplicateAliasException` 加 `(message, cause)` 建構子、`UserService:54`／`UrlService:101` 傳 `e`——在 P4-03 做；
+  constraint name 精確翻譯 → **B-10**（V1 constraint 沒命名要新 migration；讀 name 要 Hibernate 型別 → 屬 persistence adapter，不進 `application/`）。
+  scratchpad 已驗：`assertThrows` 回傳值 `.getCause()` `isSameAs`、`assertThatThrownBy(...).cause().isSameAs(...)` 都可用（UrlServiceTest 原本沒有 alias race 路徑的測試）。
+  **為什麼一定是 `(message, cause)`、不能只傳 cause**：`RuntimeException(Throwable)` 把 message 設成 `cause.toString()`（jshell 實測：
+  `java.lang.IllegalStateException: duplicate key value violates unique constraint "users_email_key"`）→ handler 拿 `getMessage()` 當 `detail` → 洩漏例外類別與 constraint 名（同決策 ⑤ 與 500 固定文字的原則）。
+  `isSameAs` 不用 `hasCauseInstanceOf`：後者對「程式自己另外 new 一個同型別例外」也會過。
+  **Step 4 完成（2026-11-02，154 綠；學習者 commit `539508f`，之後 revert＋`reset` 弄丟、導師用 `git merge --ff-only 539508f` 從 reflog 找回；註解修正另一個 commit）**：cause（上述）＋測試註解（`ActuatorIntegrationTest`、`AnalyticsControllerTest` 移除「500」說法）＋
+  `ActuatorIntegrationTest.actuator_shouldNotBeServedOnMainPort_evenWithToken`（主 port 帶有效 token `/actuator/health` → 404 about:blank；
+  scratchpad mutation：註解掉 `management.server.port` **和** `toAnyEndpoint()` 規則 → 舊的 401 測試仍綠、新測試紅 `expected 404 but was 200`）＋CLAUDE.md「Error contract」。
+  `@ExceptionHandler` 可直接回 `ProblemDetail`：`HttpEntityMethodProcessor:142`（supports）、`:203`（用它的 status 建 `ResponseEntity`）。
+  hook 裡 `ProblemDetail` 的 status 和傳給 `handleExceptionInternal` 的都用參數 `status`（單一來源）：兩者不一致時 `HttpEntityMethodProcessor:216-221` 只寫 WARN，HTTP 碼與 body `status` 矛盾。
+  **500 的 `detail` ＝ 固定文字，不做 profile 開關（2026-11-01）**：學習者原本覺得「dev profile 才帶 `ex.getMessage()`」也行；不採用——profile 設錯＝fail open
+  （同 `SecurityConfig` api-docs 的 fail-closed 先例）、dev 的 log 已有完整 stack、只在 dev 跑的分支沒有測試；client 回報靠 `X-Request-ID` 對 log。
+  （目前三個自訂 constraint 都是 `ElementType.FIELD`；日後加 class-level constraint 時，
+  `getFieldErrors()` 拿不到它的 `ObjectError` → 400 但 `errors` 是空的，要一併處理。）
+  `HttpMessageNotReadableException` 不只 JSON 語法錯：沒 body（`RequestResponseBodyMethodProcessor:178`）、型別不符（任何 `JsonProcessingException`，`AbstractJackson2HttpMessageConverter:407-408`，
+  例 `"expiresAt":"abc"`）都是它 → 現行 detail「not valid JSON」對後兩者不準；兩者的 `getMessage()` 含方法簽章／Jackson 原訊息 → **絕不能當 detail**。
+  **課中查證（spring-webmvc／spring-web 6.2.16、Boot 3.5.11 sources）：** resolver 順序 `WebMvcConfigurationSupport:1085-1091`（ExceptionHandler → ResponseStatus → Default）；
+  `DefaultHandlerExceptionResolver` 用 `sendError` → error dispatch `/error` → 匿名 401 空 body（所以「刪掉 catch-all」不是修法）；`ResponseEntityExceptionHandler` 的 `@ExceptionHandler` 列 19 個例外（`:118-137`）、
+  `handleException` 是 `final`（`:141`）、hook `handleMethodArgumentNotValid` `:347`、`handleHttpMessageNotReadable` `:525`；子類別再對同一型別宣告 `@ExceptionHandler` → **啟動失敗**
+  `Ambiguous @ExceptionHandler method mapped for`（`ExceptionHandlerMethodResolver:142-146`，在 `ExceptionHandlerExceptionResolver.afterPropertiesSet` `:285-320` 建表）；
+  不同型別都符合 → `ExceptionDepthComparator` 挑繼承距離最近的（`:234` 起；`NoResourceFoundException extends ServletException`）→ catch-all `Exception` 不會搶走框架例外；
+  `handleExceptionInternal`（`:641-663`）body 為 null 時用 `ErrorResponse.updateAndGetBody`；`HttpEntityMethodProcessor:211-214` 只對 **controller／advice 的回傳值** 自動補 `instance` ＝ 請求路徑
+  → filter 層要自己設；`ProblemDetailJacksonMixin`（`@JsonAnyGetter` 攤平 `properties`）由 `Jackson2ObjectMapperBuilder:767` 註冊 → filter 要用 Spring 的 `ObjectMapper` bean
+  （**2026-11-02 scratchpad 實測**：`new ObjectMapper()` → 多出 `"properties":null`，有擴充欄位時巢狀成 `"properties":{"errors":[…]}`；
+  `Jackson2ObjectMapperBuilder.json().build()` → 沒有 `properties`、`errors` 在頂層）；`spring.mvc.problemdetails.enabled` 的 `ProblemDetailsExceptionHandler` 是 `@ConditionalOnMissingBean(ResponseEntityExceptionHandler.class)`
+  （`WebMvcAutoConfiguration:673-682`）→ 自己 extends 後不需要開這個 property
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
@@ -346,6 +427,7 @@
 - ~~🟠 **`UserService.register` 沒 catch `DataIntegrityViolationException`**（§F4@10-16 → **P3.5-04**）~~ → **P3.5-04 已修（2026-10-24，commits `8acbbdc`、`c90551e`、`7ef284a`）**，
   決策見上方架構決策區「註冊唯一性與 email 大小寫」。原問題：連點註冊 → 500；email UNIQUE 區分大小寫。
   課中發現、留給 **P4-03**：`UrlService` 的 `alias != null` 分支會把 FK／`short_code` 違反誤標成 409；`DuplicateEmailException` 沒帶 cause
+  → P4-03 決策 ⑪：cause 已補（兩個 Duplicate 例外都是 `(message, cause)`）；constraint name 精確翻譯拆成 **B-10**
 - ~~🟠 **`click_events` 只有 `(url_id)` 索引**（§F5@10-16 → **P3.5-05**）~~ → **P3.5-05 已修（2026-10-25，commit `02b31b1`）**，決策見架構決策區「`click_events` 複合索引」。
   原問題：7 天查詢成本 ∝ 該 URL 全歷史點擊數；`MigrationIntegrationTest` 是空方法。仍未做：釘住 P2.5-05「`short_code` 只剩一個索引」（可選）
 - ~~🟡 **`RedisCacheService.set` 剩餘壽命 < 1 秒 → `EX 0`**（§F8@10-16 → **P3.5-08**）~~ → **P3.5-08 已修（2026-10-27，commits `0dde24a`、`e2433f6`、`a951fb7`）**。
@@ -518,7 +600,8 @@
   原則：密碼進過 commit 就當外流，**輪替才是讓它失效的方法**；改寫歷史只留給無法輪替的內容（個資）
 - 過期 row 永遠留在 DB（備忘：`@Scheduled` 清理 job = Backlog B-03）
 - `LoginResponse.refreshToken` 目前回空字串（假欄位）；refresh token 流程 = Backlog B-01
-- 🔴 **`GlobalExceptionHandler` 的 `@ExceptionHandler(Exception.class)` catch-all 把 Spring MVC 框架例外全部壓成 500**
+- ~~🔴 **`GlobalExceptionHandler` 的 `@ExceptionHandler(Exception.class)` catch-all 把 Spring MVC 框架例外全部壓成 500**~~
+  → **P4-03 Step 1 已修（2026-11-01，commit `9453f9b`）**：`extends ResponseEntityExceptionHandler`＋catch-all `log.error`，守門 `FrameworkExceptionIntegrationTest`。以下為原內容：
   （2026-08-22 P2.5-03 驗收時**由學習者自己發現**：`POST /api/urls/` 回 500 而非 404）。
   `NoResourceFoundException` 自己 `implements ErrorResponse` 且 `getStatusCode()` 回 **404**
   （spring-webmvc 6.2.16 `NoResourceFoundException.java:36,72-73`），但被 catch-all 接走後變 500。
@@ -567,13 +650,14 @@
   `/livez`、`/readyz` 同樣會被 redirect 規則巧合放行，且**不在 `RESERVED`** → 使用者的 alias（或未來序列產生的 code）會被 actuator mapping 遮蔽
   （Step 3 已加進 `RESERVED`）。**Step 3 後實測（2026-10-10）：** 8081 `GET /foo` 不帶 token → **500**（導師心中預測 401，錯）。
   原因同一課：redirect 規則是字串 pattern、**不分 port**，在 8081 也放行任何一段路徑的 GET → management context 沒有 handler →
-  `NoResourceFoundException` → 主 context 的 `GlobalExceptionHandler` catch-all 也管到 8081 → 500。無資料外洩（8081 沒東西可給），接受並記錄；
+  `NoResourceFoundException` → 主 context 的 `GlobalExceptionHandler` catch-all 也管到 8081 → 500（P4-03 後 → 404 about:blank）。無資料外洩（8081 沒東西可給），接受並記錄；
   兩段路徑（`/foo/bar`）→ 401。8080 `/actuator/health` 不帶 token → 401（`toAnyEndpoint()` 不認 8080，預測正確）
   **Step 5 測試（`ActuatorIntegrationTest`，2026-10-13）：** 必須 `RANDOM_PORT`——MOCK 環境根本不建 management 子 context
   （`ChildManagementContextInitializer:84-86`：父 context 不是 `WebServerApplicationContext` 就 return），MockMvc 也只打主 context。
   類別層級覆寫 `app.short-code.pattern=[0-9]+` 關掉巧合放行（學習者選 B；實驗：刪 `toAdditionalPaths` 規則＋拿掉覆寫 → 又綠）。
-  白名單用 discovery `_links` 的 `containsOnlyKeys`（繞開 P4-03 的 500）。同 port 時 `local.management.port` 是 `local.server.port` 的別名
+  白名單用 discovery `_links` 的 `containsOnlyKeys`（當時為了繞開 P4-03 的 500；P4-03 後理由改為「打一個沒暴露的 endpoint 只證明那一個，證明不了沒有多出來的」）。同 port 時 `local.management.port` 是 `local.server.port` 的別名
   （`ManagementContextAutoConfiguration:86-121`）→ 註解掉 `management.server.port` 時只有「主 port `/actuator/health` → 401」那條會紅
+  （P4-03 Step 4 起「帶 token → 404」那條也會紅：401 那條得到 200、404 那條得到 200，2026-11-02 scratchpad 實測；見架構決策「錯誤格式」Step 4）
   ⑤ **升級成 B（同 port 不變，疊加）：** `@Order(1)` 第二條 `SecurityFilterChain`＋`securityMatcher(EndpointRequest.toAnyEndpoint())`＋`httpBasic`＋`hasRole("ACTUATOR")`
   （帳密來自環境變數），Prometheus `basic_auth`。觸發條件：8081 必須跨越不可信網路，或內網有其他團隊／服務共用。學習者首答「白名單」（方向對）／「Prometheus 用長效 JWT」（已糾正：無法撤銷＋註冊公開→`authenticated()` 擋不住陌生人）
 - **metrics（P3-05 課中定案，2026-10-10）：** 學習者要求降到 Intermediate（PromQL 已忘）。`rejectedCount` 保留 `AtomicLong`＋取樣邏輯，
@@ -599,6 +683,7 @@
   ③ 方法上有明確 `@ApiResponse` 而沒有 `@ResponseStatus` → **成功回應不會自動補上**（`:464-486`，`:474` 才補回 `@ResponseStatus` 的碼）。①② 已於 Step 2 實測（`POST /api/urls` 的 responses keys 只有 `["200"]`）；③ Step 4 實測成立（`login` 只剩 `401`）→ `login` 加 `@ResponseStatus(HttpStatus.OK)`。
   🔴 **地雷（學習者實際踩到）：`@ApiResponse` 不寫 `content` → springdoc 拿方法回傳型別補上**（`:604-607`）→ 401 的範例變成 `LoginResponse`（文件說「密碼錯會拿到 token」）。
   錯誤回應一律寫 `content = @Content(schema = @Schema(implementation = ErrorResponse.class))`；`ErrorResponse` 與 controller 同 package 免 import，小心 IDE 補成 `org.springframework.web.ErrorResponse`。
+  （P4-03 起 `ErrorResponse` 已刪除，改 `ProblemSchema`／`ValidationProblemSchema`＋`mediaType = APPLICATION_PROBLEM_JSON_VALUE`，見架構決策「錯誤格式」⑧；「一定要寫 `content`」的地雷不變）
   學習者首版另有：`register` 的「帳號已存在」寫成 400（實為 409 `DUPLICATE_EMAIL`）、400 描述只寫一種原因——手寫文件會說謊、編譯與測試都抓不到，正是「契約分工」的實例。
   redirect 的 302 用明確 `@ApiResponse`＋`@Header(name = "Location")`、**不加** `@ResponseStatus`（`ResponseEntity` 執行期會蓋過它＝第二來源）；`ResponseEntity<Void>` 經 `isVoid`（`:687-694`）不補 body。
   Try it out 打 redirect → `Failed to fetch`（`fetch` 自動跟隨 302 到外站 → CORS）；伺服器端照樣記點擊。已寫進 `@Operation` description，驗證用 `curl -i`。
@@ -613,7 +698,7 @@
   永遠放行的寫法會讓正式環境匿名 `/v3/api-docs` 經 catch-all 變 500（學習者以 token 實測預設 profile → 500）
   **Step 3 鎖頭：全域＋排除**（`OpenApiConfig` 全域 `addSecurityItem`，公開的 `register`／`login`／redirect 在**方法上**標空的 `@SecurityRequirements`——
   不標 class，免得 `AuthController` 日後的受保護 endpoint 被誤標公開）。學習者首答「逐個加入」——已糾正：`SecurityConfig` 逐條列的是公開例外，預設在 `anyRequest()`。
-  不做 401／500 集中宣告：本專案 401 無 body（entry point 只設 status＋header），鎖頭即代表 401；錯誤格式待 P4-03。
+  不做 401／500 集中宣告：本專案 401 無 body（entry point 只設 status＋header），鎖頭即代表 401；錯誤格式待 P4-03。（P4-03 後 401 有 problem+json body，仍未集中宣告）
   🔴 **地雷（學習者實際踩到）：單數 `@SecurityRequirement`（無參數）編譯得過、靜默無效**——`name()` 預設 `""`（swagger-annotations 2.2.47 `:35`），
   springdoc 找到它後因 name 空白 `continue`（`SecurityService:206-207`），陣列長度 1 ≠ 0 → 不會走 `setSecurity(emptyList)`（`OpenAPIService:381-383`）→ 全域鎖頭照套。
   要用**複數** `@SecurityRequirements`（`value() default {}`）
@@ -658,6 +743,7 @@
   未認證的回應由 `AuthenticationEntryPoint` 決定，Spring 的預設是 `Http403ForbiddenEntryPoint`（→ 403）；
   純 JWT 專案沒有 `httpBasic()`/`formLogin()` 去覆蓋它，所以 P2.5-01 前「沒帶 token」回的是 403 而非 401。
   已於 P2.5-01 覆寫為 401 + `WWW-Authenticate: Bearer`；錯誤 JSON 格式的統一延到 **P4-03** 一起做（避免做兩次）
+  → **P4-03 Step 3 已統一（2026-11-02，`33ef471`）**：entry point／`AccessDeniedHandler`／`RateLimitFilter` 都經 `ProblemDetailResponseWriter`（決策 ⑨⑩）
 - ~~🔴 **P4-02 必須接住（P4-01 課中實測，2026-10-29 – 10-30）**~~ → **P4-02 已全部處理（2026-10-31，`d567f62`；決策見架構決策「Compose」）。** 原內容： ① **容器裡的 `localhost` 是容器自己**：`application.yaml` 的 datasource／redis 寫死 `localhost`
   → 不覆蓋就 `Connection to localhost:5432 refused`；P4-01 驗收用 `SPRING_DATASOURCE_URL`／`SPRING_DATA_REDIS_HOST` 環境變數覆蓋＋`--network url-shortener_app_network`
   （預設 `bridge` 網路沒有名稱 DNS → `UnknownHostException`）。P4-02 要決定主機名的設定方式（例如 `${DB_HOST:localhost}`）。
@@ -920,6 +1006,9 @@
 - **P4-02 已完成實作**（授課 2026-10-30 – 10-31 一堂課；學習者要求跳過暖身；學習者自己 commit `d567f62`，message 由導師提供；筆記 `P4-02-compose-health-checks-and-env.md`；
   Step 6a–6g 檢查點全部由學習者跑）。CLAUDE.md 的 Commands 已更新（`up -d postgres redis` 需要完整 `.env`、`up -d --build --wait`、Compose 段落）。
   **checkbox 由學習者自行勾選。** 決策、地雷、教法提醒見上方各段。前緣 → **P4-03**
+- **P4-03 已完成實作**（授課 2026-10-31 – 11-02；學習者自己 commit，message 由導師提供：Step 1 `9453f9b`、Step 2 `8c4ca5b`、Step 3 `33ef471`、Step 4 `539508f`（cause＋actuator 測試）＋註解修正；
+  筆記 `P4-03-problem-details-error-contract.md`；全套 154 綠；Step 3 以 compose curl 驗過 401／429）。課中新增 **B-10**（constraint name 翻譯）、B-09 拿掉 `ErrorResponse`；
+  CLAUDE.md 的架構段與「Error contract」設計決策已更新。**checkbox 由學習者自行勾選。** 決策 ①–⑪ 見架構決策「錯誤格式」。前緣 → **P4-04**（先還 §F9 的設計債）
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
