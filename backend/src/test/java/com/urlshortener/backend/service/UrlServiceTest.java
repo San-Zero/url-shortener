@@ -14,6 +14,7 @@ import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
@@ -209,21 +210,21 @@ public class UrlServiceTest {
      * 未 stub 的 repository 方法預設回 Optional.empty()，最後一樣落到 cache、回傳一樣的結果。
      */
     @Test
-    void findByShortCode_shouldReturnCachedUrlWithoutQueryingDb_whenCacheHit() {
+    void resolveForRedirect_shouldReturnCachedUrlWithoutQueryingDb_whenCacheHit() {
         // ── Arrange ──────────────────────────────
-        Url cached = Url.builder().id(1L).originalUrl("https://example.com").build();
+        RedirectTarget cachedTarget = new RedirectTarget(1L, "https://example.com");
         // 值不可能是 null → 用 Optional.of；ofNullable 會讓讀者以為這裡可能是 null
-        when(mockRedisCacheService.get("abc")).thenReturn(Optional.of(cached));
+        when(mockRedisCacheService.get("abc")).thenReturn(Optional.of(cachedTarget));
 
         // ── Act ──────────────────────────────────
-        Optional<Url> result = service.findByShortCode("abc");
+        Optional<RedirectTarget> result = service.resolveForRedirect("abc");
 
         // ── Assert ───────────────────────────────
         // assertThat(optional).isPresent() 失敗時會說「Optional 是空的」；
         // 寫成 assertThat(result.isPresent()).isTrue() 只會說 expected true but was false
         assertThat(result).isPresent();
-        assertThat(result.get().getId()).isEqualTo(cached.getId()); // §F8 之前，cache 命中拼出來的 Url 沒有 id
-        assertThat(result.get().getOriginalUrl()).isEqualTo(cached.getOriginalUrl());
+        assertThat(result.get().id()).isEqualTo(cachedTarget.id()); // §F8 之前，cache 命中拼出來的 Url 沒有 id
+        assertThat(result.get().originalUrl()).isEqualTo(cachedTarget.originalUrl());
 
         // ⚠️ 靈魂：命中路徑只能碰 Redis。
         //    比逐一寫 verify(mockRepo, never()).findByXxx(any()) 更強 —— repository 將來新增的方法也涵蓋。
@@ -238,7 +239,7 @@ public class UrlServiceTest {
      * 紅燈實驗：把 findAndCache 的 key 改回 url.getShortCode() → Argument(s) are different!（Wanted "my-blog"，實際 "b"）
      */
     @Test
-    void findByShortCode_shouldCacheUnderRequestAlias_whenFoundByAlias() {
+    void resolveForRedirect_shouldCacheUnderRequestAlias_whenFoundByAlias() {
         // ── Arrange ──────────────────────────────
         // shortCode "b" 與 alias "my-blog" 刻意不同 —— 兩者相同的話，分不出 key 用的是哪一個
         Url stored = Url.builder()
@@ -270,14 +271,11 @@ public class UrlServiceTest {
         //    stub 了 service 從沒問過的參數（例如 "b"），那行 stub 永遠不會生效 ——
         //    測試照樣綠，只是因為預設值剛好也是 empty。跟上面那個 cache key bug 是同一個誤解：
         //    查詢用的永遠是「使用者傳進來的值」，不是「DB 裡存的值」。
-        //
-        //    容易搞混的根源：UrlService 的參數名叫 shortCode，裝的其實是「使用者打的 code（short code 或 alias）」。
-        //    TODO: 之後可考慮把 UrlService.findByShortCode / findAndCache 的參數改名為 code
         when(mockRepo.findByShortCode("my-blog")).thenReturn(Optional.empty()); // short code 查不到
         when(mockRepo.findByCustomAlias("my-blog")).thenReturn(Optional.of(stored)); // alias 查得到
 
         // ── Act ──────────────────────────────────
-        service.findByShortCode("my-blog");
+        service.resolveForRedirect("my-blog");
 
         // ── Assert ───────────────────────────────
         // Mockito 規則：只要有一個參數用了 matcher（captor.capture() 也是 matcher），其他參數也必須全是 matcher

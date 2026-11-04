@@ -5,6 +5,7 @@ import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
+import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlRepository;
@@ -111,15 +112,15 @@ public class UrlService {
                 .build();
     }
 
-    public Optional<Url> findByShortCode(String shortCode) {
-        return cacheService.get(shortCode).or(() -> findAndCache(shortCode));
-    }
-
     public Optional<Url> findByCodeIncludingExpired(String code) {
         return urlRepository.findByShortCode(code).or(() -> urlRepository.findByCustomAlias(code));
     }
 
-    private Optional<Url> findAndCache(String code) {
+    public Optional<RedirectTarget> resolveForRedirect(String code) {
+        return cacheService.get(code).or(() -> findAndCache(code));
+    }
+
+    private Optional<RedirectTarget> findAndCache(String code) {
         Optional<Url> storedUrlOptional = findByCodeIncludingExpired(code);
 
         storedUrlOptional.ifPresent(url -> {
@@ -129,7 +130,7 @@ public class UrlService {
             cacheService.set(code, url);
         });
 
-        return storedUrlOptional;
+        return storedUrlOptional.map(url -> new RedirectTarget(url.getId(), url.getOriginalUrl()));
     }
 
     private boolean isTaken(String code) {

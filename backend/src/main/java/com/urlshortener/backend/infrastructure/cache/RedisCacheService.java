@@ -2,6 +2,7 @@ package com.urlshortener.backend.infrastructure.cache;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import java.time.Clock;
 import java.time.Duration;
@@ -61,7 +62,7 @@ public class RedisCacheService {
         }
     }
 
-    public Optional<Url> get(String shortCode) {
+    public Optional<RedirectTarget> get(String shortCode) {
         String key = URL_CACHE_PREFIX + shortCode;
         String value = stringRedisTemplate.opsForValue().get(key);
 
@@ -81,10 +82,7 @@ public class RedisCacheService {
                     .log();
             return Optional.empty();
         }
-        return Optional.of(Url.builder()
-                .id(cachedUrl.id())
-                .originalUrl(cachedUrl.originalUrl())
-                .build());
+        return Optional.of(new RedirectTarget(cachedUrl.id(), cachedUrl.originalUrl()));
     }
 
     private String toJson(Url url) {

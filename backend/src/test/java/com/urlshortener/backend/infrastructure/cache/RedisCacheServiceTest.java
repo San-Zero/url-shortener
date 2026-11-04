@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import java.time.Clock;
 import java.time.Duration;
@@ -116,10 +117,10 @@ public class RedisCacheServiceTest {
         when(redisTemplate.opsForValue()).thenReturn(ops);
         when(ops.get("url:v2:abc")).thenReturn(V2_JSON);
 
-        Optional<Url> result = redisCacheService.get("abc");
+        Optional<RedirectTarget> result = redisCacheService.get("abc");
 
         assertThat(result).isPresent();
-        assertThat(result.get().getId()).isEqualTo(42L);
-        assertThat(result.get().getOriginalUrl()).isEqualTo("https://example.com");
+        assertThat(result.get().id()).isEqualTo(42L);
+        assertThat(result.get().originalUrl()).isEqualTo("https://example.com");
     }
 }
