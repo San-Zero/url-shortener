@@ -46,6 +46,9 @@
   - **IntelliJ 沒存檔**（P4-02）：兩次 `up` 都讀到舊的 compose 檔 → 改設定的步驟要把「確認磁碟上的檔案」寫成獨立檢查點，標「沒看到就別往下」。
   - 貼上指令時多出 `\;`（P4-02）。
   - IntelliJ rename 可能連 markdown 一起改（P4-03：PROJECT-NOTES 的 `FieldViolation` 被改成 `ValidationProblemSchema`，已還原）。
+    **P4-04 再犯（導師事先提醒過取消勾選仍發生）**：`findByShortCode` → `resolveForRedirect` 改了 10 個 .md（筆記歷史被竄改）＋
+    `UrlServiceTest` 兩行講 **repository** `findByShortCode` 的註解（同名方法在兩個 class）→ `git restore` md、手動改回。
+    → rename 步驟的檢查點固定加 `git status --short`（不得出現 .md）＋ `git diff` 搜尋被改的註解。
   - 改註解時多刪仍成立的句子、漏刪過時的句子（P4-03）→ 改註解的 checklist 寫明「換掉哪幾行、保留哪一行」。
   - snippet 的關鍵值要寫進程式碼（P3.6-06：專屬 email 只寫在大綱註解，學習者照抄既有測試的 email → 撞名）。
 - **導師失誤（不要再犯）：**
@@ -330,6 +333,12 @@
   （**2026-11-02 scratchpad 實測**：`new ObjectMapper()` → 多出 `"properties":null`，有擴充欄位時巢狀成 `"properties":{"errors":[…]}`；
   `Jackson2ObjectMapperBuilder.json().build()` → 沒有 `properties`、`errors` 在頂層）；`spring.mvc.problemdetails.enabled` 的 `ProblemDetailsExceptionHandler` 是 `@ConditionalOnMissingBean(ResponseEntityExceptionHandler.class)`
   （`WebMvcAutoConfiguration:673-682`）→ 自己 extends 後不需要開這個 property
+- **URL soft delete（P4-04，2026-11-04 開課；進行中）：** 4 步：① `resolveForRedirect`＋`RedirectTarget`（重構）② cache port＋ArchUnit（重構）
+  ③ redirect 檢查 `is_active`＋決定回應碼 ④ 擁有者停用端點＋逐出 cache。開課時發現：**redirect 兩條路徑都不看 `is_active`**（DB 路徑只查過期，`Url.isAvailable()` 無人呼叫）。
+  ① 決策：`RedirectTarget(Long id, String originalUrl)` 放 **`domain/model`**（前提：cache port 照 `UrlRepository` 慣例放 `domain/port`——Step 2 若改放 application 要重評；
+  學習者首答 `application/dto`，「型別放在所有使用者裡最內層」的三步法＋`UrlStatsResponse` 對照後答對）；**`RedisCacheService.get` 直接回傳 `RedirectTarget`**（學習者選 B：在半空 `Url` 誕生處消滅它）；
+  `set(code, Url)` 不變（要 `expiresAt` 算 TTL）；`CachedUrl` 保留不併入 `RedirectTarget`（§F8：不序列化 domain 型別）；參數改名 `code`。
+  **Step 1 完成（2026-11-04，154 綠，導師跑過；尚未 commit）。** 現有 ArchUnit 只有「domain 不依賴 Spring」，**沒有** domain ↛ application → Step 2 一併討論
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
