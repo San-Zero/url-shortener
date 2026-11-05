@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
+import com.urlshortener.backend.domain.port.UrlCache;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZonedDateTime;
@@ -14,7 +15,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @Slf4j
-public class RedisCacheService {
+public class RedisCacheService implements UrlCache {
 
     // CachedUrl 的格式有 breaking change 時，一起把這裡的版本號 +1
     private static final String URL_CACHE_PREFIX = "url:v2:";
@@ -35,6 +36,7 @@ public class RedisCacheService {
         this.cacheProperties = cacheProperties;
     }
 
+    @Override
     public void set(String shortCode, Url url) {
         // 只讀一次時間：讀兩次時，中間跨過 expiresAt 會算出 -1，Spring 把 -1 當「永不過期」
         ZonedDateTime now = ZonedDateTime.now(clock);
@@ -62,6 +64,7 @@ public class RedisCacheService {
         }
     }
 
+    @Override
     public Optional<RedirectTarget> get(String shortCode) {
         String key = URL_CACHE_PREFIX + shortCode;
         String value = stringRedisTemplate.opsForValue().get(key);

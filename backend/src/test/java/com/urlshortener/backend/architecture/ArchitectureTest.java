@@ -34,4 +34,23 @@ class ArchitectureTest {
             .beMetaAnnotatedWith(Component.class)
             .because("Spring Boot auto-registers every Filter bean on /*, so it would run a second time "
                     + "outside the security chain; SecurityConfig instantiates these filters with new on purpose");
+
+    @ArchTest
+    static final ArchRule application_does_not_depend_on_infrastructure = noClasses()
+            .that()
+            .resideInAPackage("..application..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("..infrastructure..")
+            .because(
+                    "services use adapters only through ports, so an adapter can be replaced or made to degrade (B-08) without touching a service");
+
+    @ArchTest
+    static final ArchRule domain_does_not_depend_on_outer_layers = noClasses()
+            .that()
+            .resideInAPackage("..domain..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAnyPackage("..application..", "..infrastructure..", "..interfaces..")
+            .because("ports and models in the domain are imported by every other layer");
 }

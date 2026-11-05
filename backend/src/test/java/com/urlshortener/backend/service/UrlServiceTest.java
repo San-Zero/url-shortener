@@ -17,9 +17,9 @@ import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
+import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.port.UserRepository;
-import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,14 +44,14 @@ public class UrlServiceTest {
     UserRepository mockUserRepository;
 
     @Mock
-    RedisCacheService mockRedisCacheService;
+    UrlCache mockUrlCache;
 
     UrlService service;
 
     @BeforeEach
     void setUp() {
         // 每個測試前都重新建立 → 測試之間不共享狀態
-        service = new UrlService(mockRepo, mockUserRepository, mockRedisCacheService);
+        service = new UrlService(mockRepo, mockUserRepository, mockUrlCache);
     }
 
     /**
@@ -214,7 +214,7 @@ public class UrlServiceTest {
         // ── Arrange ──────────────────────────────
         RedirectTarget cachedTarget = new RedirectTarget(1L, "https://example.com");
         // 值不可能是 null → 用 Optional.of；ofNullable 會讓讀者以為這裡可能是 null
-        when(mockRedisCacheService.get("abc")).thenReturn(Optional.of(cachedTarget));
+        when(mockUrlCache.get("abc")).thenReturn(Optional.of(cachedTarget));
 
         // ── Act ──────────────────────────────────
         Optional<RedirectTarget> result = service.resolveForRedirect("abc");
@@ -251,7 +251,7 @@ public class UrlServiceTest {
 
         // Mockito 預設值：沒 stub 的方法，回傳 Optional → Optional.empty()、數字 → 0、一般物件 → null。
         // 下面兩行即使刪掉結果也一樣（預設就是 empty），寫出來是為了讓「cache miss、short code 查不到」的情境一眼可見
-        when(mockRedisCacheService.get("my-blog")).thenReturn(Optional.empty()); // cache miss
+        when(mockUrlCache.get("my-blog")).thenReturn(Optional.empty()); // cache miss
 
         // ⚠️ 為什麼是 findByShortCode("my-blog") 而不是 findByShortCode("b")？
         //
@@ -284,7 +284,7 @@ public class UrlServiceTest {
         // 也不寫成 set("my-blog", stored)：那會多綁「必須是同一個物件」（Url 沒覆寫 equals），
         //   哪天寫入 cache 前先複製一份 Url，行為正確測試卻會紅 → over-specified
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
-        verify(mockRedisCacheService).set(eq("my-blog"), captor.capture()); // ⚠️ 靈魂：eq("my-blog")
+        verify(mockUrlCache).set(eq("my-blog"), captor.capture()); // ⚠️ 靈魂：eq("my-blog")
         assertThat(captor.getValue().getId()).isEqualTo(stored.getId());
         assertThat(captor.getValue().getOriginalUrl()).isEqualTo(stored.getOriginalUrl());
     }
@@ -308,7 +308,7 @@ public class UrlServiceTest {
 
         // ── Assert ───────────────────────────────
         assertThat(result).containsSame(expired);
-        verifyNoInteractions(mockRedisCacheService); // cache 不應該被碰到
+        verifyNoInteractions(mockUrlCache); // cache 不應該被碰到
     }
 
     @Test
@@ -330,6 +330,6 @@ public class UrlServiceTest {
 
         // ── Assert ───────────────────────────────
         assertThat(result).containsSame(stored);
-        verifyNoInteractions(mockRedisCacheService); // cache 不應該被碰到
+        verifyNoInteractions(mockUrlCache); // cache 不應該被碰到
     }
 }

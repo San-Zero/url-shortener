@@ -8,10 +8,10 @@ import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
+import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.port.UserRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
-import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.Set;
@@ -24,7 +24,7 @@ public class UrlService {
 
     private final UrlRepository urlRepository;
     private final UserRepository userRepository;
-    private final RedisCacheService cacheService;
+    private final UrlCache urlCache;
     private static final Set<String> RESERVED = Set.of(
             "error",
             "actuator",
@@ -43,10 +43,10 @@ public class UrlService {
             "assets",
             "docs");
 
-    public UrlService(UrlRepository urlRepository, UserRepository userRepository, RedisCacheService cacheService) {
+    public UrlService(UrlRepository urlRepository, UserRepository userRepository, UrlCache urlCache) {
         this.urlRepository = urlRepository;
         this.userRepository = userRepository;
-        this.cacheService = cacheService;
+        this.urlCache = urlCache;
     }
 
     @Transactional
@@ -117,7 +117,7 @@ public class UrlService {
     }
 
     public Optional<RedirectTarget> resolveForRedirect(String code) {
-        return cacheService.get(code).or(() -> findAndCache(code));
+        return urlCache.get(code).or(() -> findAndCache(code));
     }
 
     private Optional<RedirectTarget> findAndCache(String code) {
@@ -127,7 +127,7 @@ public class UrlService {
             if (url.isExpired()) {
                 throw new UrlExpiredException("This url has expired.");
             }
-            cacheService.set(code, url);
+            urlCache.set(code, url);
         });
 
         return storedUrlOptional.map(url -> new RedirectTarget(url.getId(), url.getOriginalUrl()));
