@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -14,6 +15,7 @@ import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
@@ -287,6 +289,40 @@ public class UrlServiceTest {
         verify(mockUrlCache).set(eq("my-blog"), captor.capture()); // ⚠️ 靈魂：eq("my-blog")
         assertThat(captor.getValue().getId()).isEqualTo(stored.getId());
         assertThat(captor.getValue().getOriginalUrl()).isEqualTo(stored.getOriginalUrl());
+    }
+
+    @Test
+    void resolveForRedirect_shouldThrowDeactivatedAndNotCache_whenUrlIsInactive() {
+        // ── Arrange ──────────────────────────────
+        Url inactive = Url.builder()
+                .id(1L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .isActive(false)
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactive));
+
+        // ── Act + Assert ─────────────────────────
+        assertThatThrownBy(() -> service.resolveForRedirect("b")).isInstanceOf(UrlDeactivatedException.class);
+        verify(mockUrlCache, never()).set(any(), any());
+    }
+
+    @Test
+    void resolveForRedirect_shouldThrowDeactivated_whenUrlIsInactiveAndExpired() {
+        // ── Arrange ──────────────────────────────
+        Url inactiveAndExpired = Url.builder()
+                .id(1L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .isActive(false)
+                .expiresAt(ZonedDateTime.now().minusDays(1))
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactiveAndExpired));
+
+        // ── Act + Assert ─────────────────────────
+        assertThatThrownBy(() -> service.resolveForRedirect("b")).isInstanceOf(UrlDeactivatedException.class);
     }
 
     @Test

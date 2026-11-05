@@ -40,7 +40,7 @@ public class RedirectController {
                     @Header(name = "Location", description = "原始網址", schema = @Schema(type = "string", format = "uri")))
     @ApiResponse(
             responseCode = "410",
-            description = "短網址已過期",
+            description = "短網址已過期或已停用",
             content =
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,

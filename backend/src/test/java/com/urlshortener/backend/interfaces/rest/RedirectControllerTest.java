@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.urlshortener.backend.application.service.ClickService;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import java.time.ZonedDateTime;
@@ -89,6 +90,22 @@ public class RedirectControllerTest {
         mockMvc.perform(get("/expired"))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.type").value("/problems/url-expired"));
+
+        // ── Assert ───────────────────────────────
+        verifyNoInteractions(clickService);
+    }
+
+    @Test
+    void redirectToOriginalUrl_shouldReturn410_whenUrlInactive() throws Exception {
+        // ── Arrange ──────────────────────────────
+        when(urlService.resolveForRedirect("off"))
+                .thenThrow(new UrlDeactivatedException("This url has been deactivated."));
+
+        // ── Act ──────────────────────────────────
+        mockMvc.perform(get("/off"))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.type").value("/problems/url-deactivated"))
+                .andExpect(jsonPath("$.title").value("URL Deactivated"));
 
         // ── Assert ───────────────────────────────
         verifyNoInteractions(clickService);

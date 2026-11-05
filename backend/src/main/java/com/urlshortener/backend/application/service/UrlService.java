@@ -4,6 +4,7 @@ import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
@@ -121,16 +122,16 @@ public class UrlService {
     }
 
     private Optional<RedirectTarget> findAndCache(String code) {
-        Optional<Url> storedUrlOptional = findByCodeIncludingExpired(code);
-
-        storedUrlOptional.ifPresent(url -> {
+        return findByCodeIncludingExpired(code).map(url -> {
+            if (!url.isActive()) {
+                throw new UrlDeactivatedException("This url has been deactivated.");
+            }
             if (url.isExpired()) {
                 throw new UrlExpiredException("This url has expired.");
             }
             urlCache.set(code, url);
+            return new RedirectTarget(url.getId(), url.getOriginalUrl());
         });
-
-        return storedUrlOptional.map(url -> new RedirectTarget(url.getId(), url.getOriginalUrl()));
     }
 
     private boolean isTaken(String code) {
