@@ -338,7 +338,12 @@
   ① 決策：`RedirectTarget(Long id, String originalUrl)` 放 **`domain/model`**（前提：cache port 照 `UrlRepository` 慣例放 `domain/port`——Step 2 若改放 application 要重評；
   學習者首答 `application/dto`，「型別放在所有使用者裡最內層」的三步法＋`UrlStatsResponse` 對照後答對）；**`RedisCacheService.get` 直接回傳 `RedirectTarget`**（學習者選 B：在半空 `Url` 誕生處消滅它）；
   `set(code, Url)` 不變（要 `expiresAt` 算 TTL）；`CachedUrl` 保留不併入 `RedirectTarget`（§F8：不序列化 domain 型別）；參數改名 `code`。
-  **Step 1 完成（2026-11-04，154 綠，導師跑過；尚未 commit）。** 現有 ArchUnit 只有「domain 不依賴 Spring」，**沒有** domain ↛ application → Step 2 一併討論
+  **Step 1 完成（2026-11-04，commit `04804a5`）。**
+  ② **Step 2（2026-11-05，156 綠＋`check`）：** port `domain/port/UrlCache`（`get(code)` → `Optional<RedirectTarget>`、`set(code, Url)`；get／set 型別不對稱是刻意的——set 要 `expiresAt`）；
+  `evict` 留到 Step 4 連同測試加。ArchUnit 選 B：`application_does_not_depend_on_infrastructure`（先加、實測紅 4 處：constructor 參數／欄位／`get`／`set` 呼叫）＋
+  `domain_does_not_depend_on_outer_layers`（`resideInAnyPackage`，一開始就綠）。未選 `layeredArchitecture()`：今天會紅在 **`AuthController`（interfaces）→ `JwtTokenProvider`（infrastructure）**
+  ——候選問題，未登記。ArchUnit 讀 bytecode：**沒用到的 import 不算依賴**（mutation 要真的用到型別）。
+  預測題「第二個 `UrlCache` 實作＋`@Component`」學習者答「Spring 隨便挑一個」→ 實際是啟動失敗（`NoUniqueBeanDefinitionException`）——又一個「編譯過、啟動才失敗」（同 P4-03 ambiguous handler）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
