@@ -344,6 +344,14 @@
   `domain_does_not_depend_on_outer_layers`（`resideInAnyPackage`，一開始就綠）。未選 `layeredArchitecture()`：今天會紅在 **`AuthController`（interfaces）→ `JwtTokenProvider`（infrastructure）**
   ——候選問題，未登記。ArchUnit 讀 bytecode：**沒用到的 import 不算依賴**（mutation 要真的用到型別）。
   預測題「第二個 `UrlCache` 實作＋`@Component`」學習者答「Spring 隨便挑一個」→ 實際是啟動失敗（`NoUniqueBeanDefinitionException`）——又一個「編譯過、啟動才失敗」（同 P4-03 ambiguous handler）
+  （commits `ea5cd85`、`bb74e72`）
+  ③ **Step 3（2026-11-05，159 綠＋`check`）：** 軟刪除理由（學習者兩題預測都對）：硬刪除 → `click_events` `ON DELETE CASCADE` 清掉統計；
+  釋放 alias → 舊傳單轉去陌生人（同 P3.5-01 的傷害）。**定案：停用的 code 永不釋放**（列還在 → UNIQUE 照擋）→ 不構成 P3.5-01「改登記表」的觸發條件。
+  代價：每條讀取路徑都要過濾 `is_active`。回應 **410 ＋ 新 type `/problems/url-deactivated`、title `"URL Deactivated"`**（學習者選 C，additive）；
+  不選 404：alias 建立的 409 已洩漏存在，藏不住；不選沿用 `url-expired`：type 說謊（client 可能提示延長期限）。
+  `findAndCache` 順序：**停用 → 過期 → `set`**（停用優先：延長期限救不回停用的連結；`set` 在最後：寫進 cache 後命中路徑不檢查）。學習者自行把 `ifPresent`＋`map` 合成一個 `map`（等價）。
+  測試：`UrlServiceTest` T1（`never().set` 才是承重斷言——mutation 把 `set` 移前時 `assertThatThrownBy` 照綠）、T2（停用＋過期 → Deactivated）、
+  `RedirectControllerTest` T3（`$.type`＋`$.title`）；三個 mutation 都看過紅。整合測試留到 Step 4。停用的 410 不記點擊（同過期）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
