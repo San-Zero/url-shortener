@@ -3,7 +3,9 @@ package com.urlshortener.backend.interfaces.rest;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -59,5 +61,12 @@ public class UrlControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.type").value("/problems/validation-error"))
                 .andExpect(jsonPath("$.errors[*].field", hasItem("originalUrl")));
+    }
+
+    @Test
+    void deactivate_shouldReturn204AndPassCodeAndEmail() throws Exception {
+        mockMvc.perform(delete("/api/urls/b").principal(() -> "owner@example.com"))
+                .andExpect(status().isNoContent());
+        verify(urlService).deactivate("b", "owner@example.com");
     }
 }

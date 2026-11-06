@@ -4,8 +4,10 @@ import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
+import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
@@ -132,6 +134,29 @@ public class UrlService {
             urlCache.set(code, url);
             return new RedirectTarget(url.getId(), url.getOriginalUrl());
         });
+    }
+
+    // 不可加 @Transactional：evict 必須在 commit 之後。commit 之前 evict 的話，同時進來的 redirect
+    // 會讀到還沒 commit 的舊值（is_active = true）再寫回 cache。save 自己帶交易，return 時已經 commit
+    public void deactivate(String code, String requesterEmail) {
+        Url url = findByCodeIncludingExpired(code)
+                .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + code));
+
+        Long requesterId =
+                userRepository.findByEmail(requesterEmail).map(User::getId).orElse(null);
+
+        // 找不到請求者 → null → false → 403
+        if (!url.isOwnedBy(requesterId)) {
+            throw new UrlAccessDeniedException("You do not have permission to deactivate this URL.");
+        }
+
+        if (url.isActive()) {
+            url.deactivate();
+            urlRepository.save(url);
+        }
+
+        // 已經停用也照樣清：redirect 的 set 晚於上一次 evict 時，再停用一次就能修好
+        urlCache.evict(url);
     }
 
     private boolean isTaken(String code) {

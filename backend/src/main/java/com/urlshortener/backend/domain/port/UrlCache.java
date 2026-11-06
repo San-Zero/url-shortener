@@ -8,4 +8,6 @@ public interface UrlCache {
     Optional<RedirectTarget> get(String code);
 
     void set(String code, Url url);
+
+    void evict(Url url);
 }

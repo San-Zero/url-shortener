@@ -15,6 +15,7 @@ import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
@@ -367,5 +368,73 @@ public class UrlServiceTest {
         // ── Assert ───────────────────────────────
         assertThat(result).containsSame(stored);
         verifyNoInteractions(mockUrlCache); // cache 不應該被碰到
+    }
+
+    @Test
+    void deactivate_shouldSaveInactiveUrlAndEvict_whenOwnerDeactivatesActiveUrl() {
+        // ── Arrange ──────────────────────────────
+        User owner = User.builder().id(10L).email("owner@example.com").build();
+        Url active = Url.builder()
+                .id(1L)
+                .userId(10L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(active));
+        when(mockUserRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+
+        // ── Act ──────────────────────────────────
+        service.deactivate("b", "owner@example.com");
+
+        // ── Assert ───────────────────────────────
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockRepo).save(captor.capture());
+        assertThat(captor.getValue().isActive()).isFalse();
+        verify(mockUrlCache).evict(active);
+    }
+
+    @Test
+    void deactivate_shouldEvictWithoutSaving_whenAlreadyInactive() {
+        // ── Arrange ──────────────────────────────
+        User owner = User.builder().id(10L).email("owner@example.com").build();
+        Url inactive = Url.builder()
+                .id(1L)
+                .userId(10L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .isActive(false)
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactive));
+        when(mockUserRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+
+        // ── Act ──────────────────────────────────
+        service.deactivate("b", "owner@example.com");
+
+        // ── Assert ───────────────────────────────
+        verify(mockRepo, never()).save(any());
+        verify(mockUrlCache).evict(inactive);
+    }
+
+    @Test
+    void deactivate_shouldThrowException_whenUserIsNotOwner() {
+        // ── Arrange ──────────────────────────────
+        User other = User.builder().id(99L).email("other@example.com").build();
+        Url active = Url.builder()
+                .id(1L)
+                .userId(10L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(active));
+        when(mockUserRepository.findByEmail("other@example.com")).thenReturn(Optional.of(other));
+
+        // ── Act + Assert ──────────────────────────────────
+        assertThatThrownBy(() -> service.deactivate("b", "other@example.com"))
+                .isInstanceOf(UrlAccessDeniedException.class);
+        verify(mockRepo, never()).save(any());
+        verifyNoInteractions(mockUrlCache);
     }
 }

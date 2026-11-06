@@ -31,6 +31,10 @@ public class Url {
         return isActive && !isExpired();
     }
 
+    public void deactivate() {
+        this.isActive = false;
+    }
+
     public boolean isOwnedBy(Long userId) {
         return userId != null && userId.equals(this.userId);
     }

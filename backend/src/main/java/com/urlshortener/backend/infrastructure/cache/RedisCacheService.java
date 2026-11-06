@@ -8,6 +8,7 @@ import com.urlshortener.backend.domain.port.UrlCache;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -86,6 +87,19 @@ public class RedisCacheService implements UrlCache {
             return Optional.empty();
         }
         return Optional.of(new RedirectTarget(cachedUrl.id(), cachedUrl.originalUrl()));
+    }
+
+    @Override
+    public void evict(Url url) {
+        // key 是請求時打的 code → 同一條 URL 可能存在 short code 和 alias 兩個 key 底下，兩個都要清
+        ArrayList<String> keys = new ArrayList<>();
+        keys.add(URL_CACHE_PREFIX + url.getShortCode());
+
+        if (url.getCustomAlias() != null) {
+            keys.add(URL_CACHE_PREFIX + url.getCustomAlias());
+        }
+
+        stringRedisTemplate.delete(keys); // 一次 DEL；key 不存在不會報錯
     }
 
     private String toJson(Url url) {
