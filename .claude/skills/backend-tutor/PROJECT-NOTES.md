@@ -82,7 +82,7 @@
   **明文接受的剩餘 race：**「建立 alias V」與「序列剛好產生 V」同時進行 → READ COMMITTED 下兩邊都看不到對方 → 兩筆都 commit，
   alias 擁有者受害（`short_code` 先查）。接受理由：需要時間（~5 ms 視窗）與值同時巧合、無法刻意觸發（攻擊者不知道受害者未送出的 alias）、
   受害者第一次點就發現。**升級成登記表（方案 B：`codes(code PRIMARY KEY)`，兩路徑同交易寫入，注意 transaction poisoning → `ON CONFLICT DO NOTHING`）
-  的觸發條件：出現第三條寫入路徑（例如可修改 alias、P4-04 若釋放停用的 code），或偵測查詢找到碰撞。**
+  的觸發條件：出現第三條寫入路徑（例如可修改 alias；P4-04 已定案：停用的 code 永不釋放，不構成觸發），或偵測查詢找到碰撞。**
   偵測查詢：`SELECT ... FROM urls a JOIN urls s ON s.short_code = a.custom_alias WHERE a.id <> s.id`（dev DB 2026-10-16：0 筆）。
   未選 C（alias 須含非 Base62 字元＋`CHECK`）：犧牲命名自由且對既有 alias 是 breaking change。「改成先查 alias」不是修法（受害者換人）。
   守門測試：`GeneratedCodeAliasCollisionIntegrationTest`（真序列：偷看 `n = nextId()`、alias = `Base62(n+2)`；**不可用 `setval` 往回撥**——
@@ -333,7 +333,7 @@
   （**2026-11-02 scratchpad 實測**：`new ObjectMapper()` → 多出 `"properties":null`，有擴充欄位時巢狀成 `"properties":{"errors":[…]}`；
   `Jackson2ObjectMapperBuilder.json().build()` → 沒有 `properties`、`errors` 在頂層）；`spring.mvc.problemdetails.enabled` 的 `ProblemDetailsExceptionHandler` 是 `@ConditionalOnMissingBean(ResponseEntityExceptionHandler.class)`
   （`WebMvcAutoConfiguration:673-682`）→ 自己 extends 後不需要開這個 property
-- **URL soft delete（P4-04，2026-11-04 開課；進行中）：** 4 步：① `resolveForRedirect`＋`RedirectTarget`（重構）② cache port＋ArchUnit（重構）
+- **URL soft delete（P4-04，2026-11-04 – 11-06 完成，筆記 `P4-04-soft-delete-and-cache-eviction.md`）：** 4 步：① `resolveForRedirect`＋`RedirectTarget`（重構）② cache port＋ArchUnit（重構）
   ③ redirect 檢查 `is_active`＋決定回應碼 ④ 擁有者停用端點＋逐出 cache。開課時發現：**redirect 兩條路徑都不看 `is_active`**（DB 路徑只查過期，`Url.isAvailable()` 無人呼叫）。
   ① 決策：`RedirectTarget(Long id, String originalUrl)` 放 **`domain/model`**（前提：cache port 照 `UrlRepository` 慣例放 `domain/port`——Step 2 若改放 application 要重評；
   學習者首答 `application/dto`，「型別放在所有使用者裡最內層」的三步法＋`UrlStatsResponse` 對照後答對）；**`RedisCacheService.get` 直接回傳 `RedirectTarget`**（學習者選 B：在半空 `Url` 誕生處消滅它）；
@@ -362,6 +362,12 @@
   **evict 在 commit 之後 → `deactivate` 不加 `@Transactional`**（`saveAndFlush` 自帶交易、return 前 commit）；預測題答對「commit 前 evict → 讀到 true（MVCC 讀不被寫擋）→ 寫回 cache」。
   **剩餘競態明文接受（選 A）：** redirect `SELECT`（commit 前）→ `COMMIT` → `evict` → redirect `set` → 舊值最多 12h；擁有者再停用一次可修（所以**重複停用也照樣 evict**）。
   升級觸發：停用被用於緊急下架（檢舉釣魚）→ 延遲二次刪除。未選縮短 TTL（全體命中率換罕見情況）
+  **Step 4 實作（commit `88183c6`，164 綠＋`check`）：** `Url.deactivate()`；`RedisCacheService.evict` 一次 `DEL` 兩個 key；`UrlController` `@ResponseStatus(NO_CONTENT)`＋`@DeleteMapping`。
+  測試：`UrlDeactivationIntegrationTest`（`userService.register`＋`generateShortUrl`＋`jwtTokenProvider.generateToken` 建資料——避開三個限流端點；
+  兩個 key 的前提斷言 → 用 alias 停用 → 兩個 code 都 410；mutation：拿掉 short code 那行 → `expected:<410> but was:<302>`）、
+  `UrlServiceTest` U1（captor：**抓的是參照，看不到「先 save 再 deactivate」的順序錯誤**→ 由 I1 守）／U2（已停用：`never().save`＋仍 `evict`）／U3（非擁有者：`verifyNoInteractions(mockUrlCache)`）、
+  `UrlControllerTest` C1（`principal(...)`）。mutation 全看過紅。課中錯誤：測試名與斷言不符兩次（T2 `shouldThrowExpired`、C1 `shouldReturn403`）→ 名字也要驗收；
+  學習者問「U1～U3 是不是放整合測試」→ 測試計畫表要寫清楚**檔案**欄。`Url.isAvailable()` 仍無人呼叫（未動）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
@@ -493,7 +499,8 @@
   （`ServletContextInitializerBeans:242-254`），預設看不到 → 這個不變式只能靠 ArchUnit（P2.5-07）守
   ③ 坑 2 是**誤攔不是繞過**：`POST /api/urls/` 與 `POST /API/URLS` 都會 404（Boot 3 關閉 trailing-slash 比對、
   路徑比對 case-sensitive）。對外別講成安全漏洞。真正會炸的時機是**第一次加 `/api/urls` 底下的 POST 子資源**
-  （最可能是 P4-04 若做成 `POST /api/urls/{id}/deactivate`）。
+  （最可能是 P4-04 若做成 `POST /api/urls/{id}/deactivate`）。→ 已不成立：`RateLimitFilter` 改用 `PathPatternRequestMatcher` 精確比對 `POST /api/urls`，
+  P4-04 也選了 `DELETE /api/urls/{code}`。
   ④ **決策：現在不要開 `server.forward-headers-strategy`。** 沒有 proxy 卻信任 `X-Forwarded-For`
   = 任何人可偽造 IP 繞過限流，並讓 in-memory map 無限成長（OOM）。等 **P4-06** 真有 Nginx 再開（P4-02 沒有加 Nginx），
   且選 `native`（Tomcat `RemoteIpValve` 有 `internalProxies` 信任清單；Spring `ForwardedHeaderFilter` **沒有**）。
@@ -545,8 +552,8 @@
   JSON 雙向轉換都封裝在 `RedisCacheService`，對外只出現 `Url`；`ObjectMapper` 用注入的（Spring 版已關
   `FAIL_ON_UNKNOWN_PROPERTIES`，自己 `new` 的預設是開）；value 解析失敗 → `Optional.empty()` 當 miss 退回 DB＋WARN（外部資料錯 → 降級）；
   `set` 序列化失敗 → 包成 `IllegalStateException` 往上丟（只有程式寫錯才會發生且必定重現 → fail fast 讓測試／CI 抓）。
-  **P4-04 加 `isActive` 不需升 v3**：缺欄位一律當 `true`（P4-04 前沒有任何停用管道）。版本號只留給 breaking change。
-  ⚠️ 實作後要更新 CLAUDE.md 的 cache key 描述。P4-04 soft delete 仍需 cache invalidation
+  版本號只留給 breaking change。~~P4-04 加 `isActive` 不需升 v3~~ → **P4-04 沒有把 `isActive` 放進 cache**：停用時 `evict`，DB 路徑先檢查停用才 `set`
+  → cache 裡只會有啟用中的連結；value 仍是 `{"id","originalUrl"}`、key 仍是 v2（CLAUDE.md 已更新）
 - **P3-01 設計決策（2026-10-01）：** 由 `RedirectController` 在查到 URL 後呼叫 `ClickService.record(urlId, ip, ua)`
   （查詢不帶副作用——放進 `findByShortCode` 會讓 P3-03 stats 查詢也算點擊）；`ClickService` 在 `application/service`，
   `@EnableAsync` ＋ `ThreadPoolTaskExecutorCustomizer` 在 `infrastructure/config/AsyncConfig`（不放 main class，避免 slice test 帶入）。
@@ -748,7 +755,7 @@
   原問題：手動 `mock(...)`／`openMocks` 沒有 strict stubs → stub 錯參數（`findByShortCode("b")`）因 `Optional.empty()` 預設值而假綠，學習者犯過兩次。
   **單元測試慣例（自 P3.5-07）：** `@ExtendWith(MockitoExtension.class)`＋`@Mock` 欄位；被測物在 `@BeforeEach` **手動 `new`**（不用 `@InjectMocks`）；
   `setUp` 不放 `when(...)`；`lenient()` 只用在說得出理由的單行。切換時浮出的無效 stub：0 個。Mockito 行為細節見上方「Mockito 地雷（P3.5-07）」
-- ⚠️ **待辦（2026-10-07，P3-02 收尾後；2026-10-16 掛到 P4-04 開工第一件事，§F9@10-16——P4-04 停用端點若用它查擁有者，cache 命中時 `userId == null` → 隨 cache 狀態忽好忽壞的 403）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
+- ✅ **已完成（P4-04 Step 1，commit `04804a5`；Javadoc 沒寫，改由型別表達）。原待辦（2026-10-07，P3-02 收尾後；2026-10-16 掛到 P4-04 開工第一件事，§F9@10-16——P4-04 停用端點若用它查擁有者，cache 命中時 `userId == null` → 隨 cache 狀態忽好忽壞的 403）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
   現在的名字有三個問題：① 看不出 cache 命中時回傳的 `Url` **只有 `id`、`originalUrl`**（P3-02 主題 5 踩到的坑）、也看不出會擋過期；
   ② 也會用 alias 查，「ShortCode」名不副實（`UrlServiceTest` 已有參數改名 `code` 的 TODO）；③ 與 `UrlRepository.findByShortCode`
   同名但語意不同（後者只查 `short_code` 欄、不走 cache、回完整物件）。
@@ -1030,6 +1037,9 @@
 - **P4-03 已完成實作**（授課 2026-10-31 – 11-02；學習者自己 commit，message 由導師提供：Step 1 `9453f9b`、Step 2 `8c4ca5b`、Step 3 `33ef471`、Step 4 `539508f`（cause＋actuator 測試）＋註解修正；
   筆記 `P4-03-problem-details-error-contract.md`；全套 154 綠；Step 3 以 compose curl 驗過 401／429）。課中新增 **B-10**（constraint name 翻譯）、B-09 拿掉 `ErrorResponse`；
   CLAUDE.md 的架構段與「Error contract」設計決策已更新。**checkbox 由學習者自行勾選。** 決策 ①–⑪ 見架構決策「錯誤格式」。前緣 → **P4-04**（先還 §F9 的設計債）
+- **P4-04 已完成**（授課 2026-11-04 – 11-06；學習者自己 commit，message 由導師提供：`04804a5`、`ea5cd85`、`7b9d74a`、`88183c6`＋各 step 的 docs(tutor)；
+  筆記 `P4-04-soft-delete-and-cache-eviction.md`；全套 164 綠＋`check`）。學習者自己勾 checkbox。CLAUDE.md 架構段（port、ArchUnit 規則、最內層原則）、
+  redirect／cache 決策、新增「Soft delete」決策已更新。決策見架構決策「URL soft delete」。前緣 → **P4-05**（README；review 10-16 其他觀察：open redirect 立場、CORS 描述）
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
