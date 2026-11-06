@@ -368,6 +368,13 @@
   `UrlServiceTest` U1（captor：**抓的是參照，看不到「先 save 再 deactivate」的順序錯誤**→ 由 I1 守）／U2（已停用：`never().save`＋仍 `evict`）／U3（非擁有者：`verifyNoInteractions(mockUrlCache)`）、
   `UrlControllerTest` C1（`principal(...)`）。mutation 全看過紅。課中錯誤：測試名與斷言不符兩次（T2 `shouldThrowExpired`、C1 `shouldReturn403`）→ 名字也要驗收；
   學習者問「U1～U3 是不是放整合測試」→ 測試計畫表要寫清楚**檔案**欄。`Url.isAvailable()` 仍無人呼叫（未動）
+  **插曲（2026-11-07，P4-05 開課前，學習者要求深入第 ⑦ 點）：** MVCC、列鎖、隔離等級、異常家族（dirty read／read skew／lost update／write skew 對到 P3-02、P3.5-01）。
+  做法 2 程式碼：`TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() { afterCommit() {...} })`——介面方法全是 `default` → 不能寫 lambda（spring-tx 6.2.16 javap）。
+  **兩種做法怕的危險改動相反（P4-04 課中只比了「多一個 API」）：** 做法 1 被**加上** `@Transactional` → 靜默（只在競態時留舊值，測試測不到）；
+  做法 2 被**刪掉** → `registerSynchronization` 當場 `IllegalStateException`（`TransactionSynchronizationManager:276-277`；`save` 已自行 commit → 每次 500、cache 沒清、I1 立刻紅）→ 大聲失敗。
+  維持做法 1＋承重註解。`afterCommit` 丟例外會傳回呼叫端（Javadoc；DB 已 commit → 500），兩種做法一樣，屬 B-08。
+  學習者答錯兩題（都是少知道一個事實）：沒交易時登記 → 答「靜默不執行」；lost update 交錯 → 答「被列鎖擋住報錯」（列鎖只在交易期間、只讓寫入排隊不報錯）。
+  **候選設計債：** 日後加「修改 URL」寫入路徑時，`save` 整列寫回會 lost update（edit 悄悄取消停用）→ 屆時用 `@Version` 樂觀鎖或只更新變動欄位的 `UPDATE`
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
@@ -1040,6 +1047,18 @@
 - **P4-04 已完成**（授課 2026-11-04 – 11-06；學習者自己 commit，message 由導師提供：`04804a5`、`ea5cd85`、`7b9d74a`、`88183c6`＋各 step 的 docs(tutor)；
   筆記 `P4-04-soft-delete-and-cache-eviction.md`；全套 164 綠＋`check`）。學習者自己勾 checkbox。CLAUDE.md 架構段（port、ArchUnit 規則、最內層原則）、
   redirect／cache 決策、新增「Soft delete」決策已更新。決策見架構決策「URL soft delete」。前緣 → **P4-05**（README；review 10-16 其他觀察：open redirect 立場、CORS 描述）
+- **P4-05 已完成**（2026-11-07；筆記 `P4-05-readme-and-technical-writing.md`；學習者授權導師直接 commit；**checkbox 由學習者自行勾選**；前緣 → **P4-06**）：學習者拍板 ① 優先讀者＝面試官（倒金字塔：讀得最少的人決定開頭）② API 段落＝端點表＋怎麼開 Swagger（Swagger 預設關、只有 `dev` profile 開，
+  GitHub 上看不到）；**不 commit OpenAPI 規格檔**（副本會過時；需要時用測試比對產生的與 commit 的）——候選 Backlog，觸發：有人需要細節卻無法自己跑後端（例：P4-06 部署後對外）。
+  1a 學習者抓到 Features 的 Analytics 誇大、經提示抓到「Custom Short Codes」用詞錯（short code ≠ alias）。**之後學習者要求「README 交給導師寫、自己確認」**（docs，非 `backend/src`）→
+  導師依骨架寫完整 README（第一屏一段話＋技術棧＋架構圖＋設計決策表、Quick start curl 流程、Local development、API 表＋錯誤 type 表、Design notes、Scope and known limitations），
+  並改 `analysis.md` §7 CORS 行（「Not configured」）。**open redirect 立場（學習者選 B）：README 寫「out of scope」＋下一步是建立時查威脅情資服務；登記 B-11**
+  （三層：自建清單＝幾乎擋不住；建立時查外部服務＝B-11，最難的是 fail open/closed 政策；轉址時查＝本地同步資料庫，學習者判斷太複雜 → 只寫成 B-11 的升級觸發）。
+  **Step 5 Quick start 實跑（2026-11-07，學習者要求導師代跑）：** `up -d --build --wait` 1 分 27 秒 Healthy；`alice@example.com` 在 dev DB 已存在（不同密碼）→ 409／401 連鎖；
+  換專屬 email／alias 重跑第 3～9 步全部符合（302、`allTimeClicks` 1、204、410 `url-deactivated`）。副作用：dev DB 多了 user 37、URL `cq`（已停用）；app 容器仍在跑（佔 8080）。
+  修正 README：`cp .env.example .env` 加註「first time only: overwrites」（導師跑時刻意跳過，否則會蓋掉學習者的 `.env`）。
+  學習者 LGTM 後要求中文版 → `README.zh-TW.md`（導師翻譯；兩檔頂端互相連結；「以英文版為準」的註記學習者要求拿掉）。結構逐項對齊（標題 26、表格列 31、程式碼區塊 14，指令只差 TOKEN 佔位字）。
+  **之後改 README 任一份都要同步另一份**（同「單一來源」的代價：翻譯是副本）。學習者選擇跳過 2 分鐘讀者測試。
+  `analysis.md` §7 其餘過時描述也對齊現況（學習者選 A）：refresh token（stub，B-01）、限流（三條規則、in-memory、B-02）、驗證 annotation（無 `@URL`）、URL 過濾（allowlist＋B-11）
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
