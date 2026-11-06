@@ -1,9 +1,9 @@
 # 📚 學習筆記：URL 軟刪除——專用回傳型別、cache port 與停用時清 cache
 
-> **學習日期：** 2026-11-04 – 11-06
+> **學習日期：** 2026-11-04 – 11-06（§12–14 課後延伸：2026-11-07）
 > **涵蓋主題：** P4-04、還 review 2026-10-16 §F9 的設計債（`resolveForRedirect`＋`RedirectTarget`、cache port、ArchUnit 規則）、
 > 型別放哪一層、軟刪除 vs 硬刪除、停用的錯誤契約（410＋新 type）、`DELETE` 端點與冪等、cache 要清哪些 key、清 cache 的時機（commit 之後）、
-> cache-aside 的剩餘競態、測試分工與 mutation
+> cache-aside 的剩餘競態、測試分工與 mutation；延伸：交易與 MVCC、列鎖、`afterCommit` 寫法、並行異常家族與 lost update
 > **學習者程度：** Intermediate（P2-06 做過 cache-aside；P3-02 踩過「cache 命中時 `Url` 只有一半」；P4-03 做過錯誤契約）
 >
 > **成果：** `04804a5` `refactor(url): resolve redirects to a dedicated RedirectTarget`、
@@ -26,6 +26,9 @@
 9. [決策總表](#9-決策總表)
 10. [主題關聯圖](#10-主題關聯圖)
 11. [建議的下一步](#11-建議的下一步)
+12. [延伸：交易、MVCC 與列鎖](#12-延伸交易mvcc-與列鎖)
+13. [延伸：commit 之後才 evict 的兩種寫法](#13-延伸commit-之後才-evict-的兩種寫法)
+14. [延伸：並行異常家族與 lost update](#14-延伸並行異常家族與-lost-update)
 
 ---
 
@@ -58,6 +61,25 @@
 | mutation | 變異測試（手動版） | 故意把程式改壞，確認測試會紅，證明測試真的在守那一行 | §8 |
 | `never()` | — | Mockito：等於 `times(0)`，「這個方法一次都沒被呼叫」 | §8 |
 | `ArgumentCaptor` | — | Mockito：抓下傳給 mock 的參數，事後檢查 | §8 |
+| delayed double delete | 延遲二次刪除 | commit 後 evict 一次，過一小段時間再 evict 一次 | §7 |
+| 交易 | transaction | 一組 SQL 綁在一起，要嘛全部生效、要嘛全部不生效 | §12 |
+| commit | 提交 | 交易的最後一步；改動到這一刻才正式生效、別人才看得到 | §12 |
+| rollback | 回滾 | 交易放棄，所有改動作廢 | §12 |
+| 隔離等級 | isolation level | 同時進行的交易「看得到彼此多少」的規則 | §12、§14 |
+| 快照 | snapshot | 記下「這一刻哪些交易已 commit」，決定讀得到哪些版本 | §12 |
+| VACUUM | — | PostgreSQL 在背景回收舊版本的清理程序 | §12 |
+| 列鎖 | row lock | 寫入時鎖住那一列，直到交易結束；別的交易要寫同一列就得排隊 | §12、§14 |
+| proxy | 代理物件 | Spring 包在你的物件外面的一層；`@Transactional` 靠它在方法前開交易、方法 return 後 commit | §13 |
+| `TransactionSynchronization` | — | spring-tx 的回呼介面：交易走到某個階段（例：commit 成功後）時，呼叫你登記的程式 | §13 |
+| functional interface | 函式介面 | 只有一個抽象方法的介面；只有它能寫成 lambda | §13 |
+| dirty read | 髒讀 | 讀到別人還沒 commit 的資料 | §14 |
+| read skew | 讀取偏斜 | 同一個交易裡讀兩次，看到兩個不同時間點的資料 | §14 |
+| lost update | 遺失更新 | 兩個人都「讀 → 在程式裡改 → 寫回」，後寫的把先寫的蓋掉 | §14 |
+| write skew | 寫入偏斜 | 兩個交易各自確認「沒人用」，再各自寫入**不同的列**，合起來違反規則 | §14 |
+| `REPEATABLE READ` | — | 隔離等級：整個交易共用同一張快照（PostgreSQL 在交易的第一句 SQL 時拍） | §14 |
+| `SERIALIZABLE` | — | 最嚴格的隔離等級：結果等同交易一個接一個執行；偵測到衝突就報錯，要重試 | §14 |
+| 樂觀鎖 | optimistic locking | 每列多一個版本號；寫回時檢查版本沒變，變了就失敗 | §14 |
+| 悲觀鎖 | pessimistic locking | 讀的時候就先鎖住那一列（`SELECT … FOR UPDATE`），寫完才放開 | §14 |
 
 ---
 
@@ -489,7 +511,7 @@ COMMIT
 - PostgreSQL 的 MVCC：讀不會被寫卡住，讀到最後一個已 commit 的版本。只有其他「寫」會被 UPDATE 的鎖擋住。
 - 解法：**`deactivate` 不加 `@Transactional`**。`save` 呼叫 Spring Data 的 `saveAndFlush`，它自帶交易、return 前已 commit → 下一行的 `evict` 自然在 commit 之後。
 - 不需要整個方法包一個交易：「讀 → 檢查擁有者 → 寫」中間，唯一可能同時改這一列的是另一個 `deactivate`，寫的值一樣。
-- 另一個做法：留 `@Transactional`，用 `TransactionSynchronization.afterCommit` 在 commit 後才 evict。效果一樣，多一個 API。
+- 另一個做法：留 `@Transactional`，用 `TransactionSynchronization.afterCommit` 在 commit 後才 evict。正常時效果一樣；兩種做法被改壞時的表現相反，見 §13。
 
 **③ 剩下的競態（cache-aside 的經典問題）：**
 
@@ -610,7 +632,7 @@ mockMvc.perform(get("/" + shortCode))
 | 8 | 端點 | `DELETE /api/urls/{code}` → 204（A） | PATCH（提前承諾復原）；`POST …/deactivate`（URL 帶動詞） |
 | 9 | 重複停用 | 204（Azure 派） | 410（Zalando 派，合理）；404（AIP 預設） |
 | 10 | `evict` 的形狀 | `evict(Url)`，adapter 決定 key | `evict(String)` 由 service 呼叫兩次（key 組法外洩） |
-| 11 | 清 cache 的時機 | commit 之後：`deactivate` 不加 `@Transactional` | commit 前 evict（MVCC 讀到舊值再寫回）；`afterCommit`（多一個 API） |
+| 11 | 清 cache 的時機 | commit 之後：`deactivate` 不加 `@Transactional` | commit 前 evict（MVCC 讀到舊值再寫回）；`afterCommit`（多一個 API；但被改壞時會大聲失敗，見 §13） |
 | 12 | 剩餘競態 | 明文接受＋重複停用照樣 evict | 延遲二次刪除（升級觸發：緊急下架）；縮短 TTL |
 
 ---
@@ -652,6 +674,243 @@ P3.5-01 READ COMMITTED ─────► §7 evict after commit + accepted race
 
 ---
 
+> §12–14 是 P4-05 開課前的課後延伸（2026-11-07，學習者要求深入 §7）：§7 那張時間線背後的 DB 機制。
+
+## 12. 延伸：交易、MVCC 與列鎖
+
+---
+
+**核心概念**
+commit 之前，別人看不到你寫的東西；讀的人不等任何人，讀最後一個已 commit 的版本；只有要寫同一列的人才要排隊。
+
+**運作原理**
+- 類比：交易是你手上的草稿紙，commit 是把草稿貼上公布欄。別人只讀公布欄。
+- PostgreSQL 預設的隔離等級是 READ COMMITTED：只看得到別人**已 commit** 的資料。
+- **MVCC**：`UPDATE` 不覆蓋原本那一列，而是另外寫一個新版本，舊版本先留著；每個版本都記著是哪個交易寫的。
+
+```
+row id = 1
+┌──────────────────────────┐
+│ v1  is_active = true     │ ← committed long ago     (B reads this)
+├──────────────────────────┤
+│ v2  is_active = false    │ ← written by tx A, not committed yet
+└──────────────────────────┘
+```
+
+- 讀的時候先拍**快照**：v2 的交易還沒 commit → 對讀的人不存在 → 讀 v1。只是「挑一個看得到的版本」，不必等誰。
+- READ COMMITTED 是**每句 SQL 拍一張**快照 → A commit 之後的下一句 `SELECT` 就讀到 v2。舊版本之後由 VACUUM 回收。
+- **列鎖**：寫入時鎖住那一列，直到交易結束。第二個要寫同一列的交易排隊等；等到之後：
+
+| 先寫的交易 | 排隊的交易接著做什麼 |
+|---|---|
+| commit | 重新讀**最新**版本 v2；`WHERE` 仍成立 → 在 v2 上面寫 v3 |
+| rollback | v2 作廢 → 在 v1 上面寫 |
+
+- 列鎖存在的理由：沒有它，兩個交易會從 v1 各寫出一個「下一版」，其中一個的改動被蓋掉（§14 的 lost update）。
+
+**實際應用**
+
+```
+tx A (deactivate)                     tx B (redirect)
+──────────────────────────────        ──────────────────────────────
+BEGIN
+UPDATE urls SET is_active = false
+  WHERE id = 1
+                                      SELECT is_active FROM urls
+                                        WHERE id = 1   → true, no wait
+COMMIT
+```
+
+| 先做的 | 後做的 | 結果（PostgreSQL，READ COMMITTED） |
+|---|---|---|
+| 寫（還沒 commit） | 讀 | 不等，讀到舊的已 commit 版本 |
+| 讀 | 寫 | 不等 |
+| 寫（還沒 commit） | 寫同一列 | **等**，直到先寫的交易結束 |
+
+§6 的 `deactivate` 不必整個包成一個交易，靠的就是最後一列：兩個 `deactivate` 同時寫，只是排隊，而且寫的值一樣。
+
+**設計權衡**
+
+| 優點 | 缺點 |
+|------|------|
+| 讀不被寫卡住，大量讀寫同時進行也快 | 讀到的可能是已經過時的值——§7、§13 的 cache 問題就從這裡來 |
+| 寫擋寫，同一列不會同時有兩個「下一版」 | 舊版本佔空間，要靠 VACUUM 回收 |
+
+**常見誤解**
+- ❌ 誤解：別人的 `UPDATE` 還沒 commit 時，我的 `SELECT` 會卡住、等到新值。
+- ✅ 正解：讀不被寫擋，讀到最後一個已 commit 的版本（學習者答對）。
+- ❌ 誤解：兩個交易寫同一列，後到的會報錯。
+- ✅ 正解：後到的排隊；等到之後照樣寫（READ COMMITTED）。
+
+**一句話記憶法**
+> 讀寫互不擋，只有寫擋寫；你讀到的是最後一個 commit，不是最新的那一筆寫入。
+
+---
+
+## 13. 延伸：commit 之後才 evict 的兩種寫法
+
+---
+
+**核心概念**
+讓 evict 在 commit 之後執行有兩種寫法；平常效果一樣，但它們怕的危險改動正好相反：做法 1 怕被**加上** `@Transactional`（而且不出聲），做法 2 怕被**刪掉** `@Transactional`（但會大聲失敗）。
+
+**運作原理**
+- `@Transactional` 靠 proxy 實作：先開交易 → 執行方法 → 方法 return 之後才 commit。所以**方法的最後一行仍在 commit 之前**。
+
+```
+caller ─► proxy: BEGIN ─► deactivate() body ─► proxy: COMMIT
+                            ▲
+                            evict on the last line still runs before COMMIT
+```
+
+- 修好之後（`UPDATE → COMMIT → evict`），三種交錯裡只有 (3) 留下舊 cache：
+
+```
+(1) redirect:   SELECT → true, set        ← both before deactivate starts
+    deactivate: UPDATE, COMMIT, evict
+(2) deactivate: UPDATE, COMMIT
+    redirect:   SELECT → false → 410, no set
+    deactivate: evict
+(3) redirect:   SELECT → true             ← before COMMIT
+    deactivate: UPDATE, COMMIT, evict
+    redirect:   set                       ← after evict
+```
+
+  三種的 evict **都**在 COMMIT 之後，差別在 redirect 的 `SELECT` 和 `set` 落在哪裡：(1) `set` 早於 evict → 被刪；(2) `SELECT` 晚於 COMMIT → 讀到 `false`、不寫；(3) commit 前讀、evict 後寫 → 沒人再清。
+- (3) 發生後，擁有者再 `DELETE` 一次就修好：DB 早已是 `false`，之後每個 redirect 都讀到 `false`、不會寫 cache；會寫回舊值的只有那一個在 commit 前讀的 redirect，它幾毫秒內就寫完了。
+- **`TransactionSynchronization`**：在交易進行中登記；交易 commit 成功後 Spring 呼叫它的 `afterCommit()`；rollback 就不呼叫。
+
+**實際應用**
+```java
+// 📍 Where: application/service/UrlService.java（假設的做法 2，本專案沒有用）
+// 🎯 Why: 想讓整個方法在一個交易裡，又要 evict 在 commit 之後
+// ⚠️ What to notice: 介面的方法全是 default → 不是 functional interface → 不能寫 lambda，要用匿名類別
+
+@Transactional
+public void deactivate(String code, String requesterEmail) {
+    Url url = findByCodeIncludingExpired(code)
+            .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + code));
+    // ... 擁有者檢查不變
+
+    if (url.isActive()) {
+        url.deactivate();
+        urlRepository.save(url);
+    }
+
+    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+        @Override
+        public void afterCommit() {
+            urlCache.evict(url);   // commit 成功才跑；rollback 不跑
+        }
+    });
+}
+```
+
+有人把做法 2 的 `@Transactional` 刪掉時：
+
+| # | 這一步 | 結果 |
+|---|---|---|
+| 1 | 查 URL、檢查擁有者 | 正常 |
+| 2 | `save` → `saveAndFlush` 自己開交易、自己 commit | DB 已是 `is_active = false` |
+| 3 | `registerSynchronization` | 沒有進行中的交易（第 2 步的已結束）→ `IllegalStateException("Transaction synchronization is not active")` |
+| 4 | evict 沒登記成功 | 不跑，cache 留舊值 |
+| 5 | 例外往上 → catch-all | 500＋ERROR log |
+| 6 | 再 `DELETE` 一次 | 已停用、跳過 `save`，第 3 步照丟 → **每次都 500** |
+
+**設計權衡**
+
+| | 做法 1：不加 `@Transactional`（本專案） | 做法 2：`afterCommit` |
+|---|---|---|
+| 危險改動 | 有人**加上** `@Transactional` | 有人**刪掉** `@Transactional` |
+| 改壞之後 | 照常 204，只有撞上競態時 cache 留舊值 | 每次 500＋ERROR log |
+| 多快被發現 | 很難：測試測不到時序 → 只靠方法上那段「不可加 `@Transactional`」的註解 | 第一次呼叫就發現；I1 整合測試立刻紅 |
+| 程式碼 | 最少 | 多一個 API、一個匿名類別 |
+
+- 兩種做法共同的地方：Redis 掛掉時 evict 丟例外會傳回呼叫端 → client 收到 500，但 DB 已經 commit（`afterCommit` 的 Javadoc 寫明 *propagated to the caller*）。這是 B-08 的範圍。
+- 本專案維持做法 1＋註解。
+
+**常見誤解**
+- ❌ 誤解：刪掉 `@Transactional` 後，`afterCommit` 只是不會被呼叫，cache 靜靜留著舊值（學習者首答）。
+- ✅ 正解：登記的當下就檢查，沒有交易 → `IllegalStateException`。
+- ❌ 誤解：(1)(2) 沒事是因為它們的 evict 在 COMMIT 之後（學習者的理由）。
+- ✅ 正解：三種的 evict 都在 COMMIT 之後；看的是 redirect 的讀和寫落在哪裡。
+- ❌ 誤解：兩種做法只差「多一個 API」（P4-04 課中的比較）。
+- ✅ 正解：正常時一樣；被改壞時一個靜默、一個大聲。
+
+**一句話記憶法**
+> 方法的最後一行還在 commit 之前；做法 1 被加上 `@Transactional` 會悄悄壞，做法 2 被刪掉會大聲壞。
+
+---
+
+## 14. 延伸：並行異常家族與 lost update
+
+---
+
+**核心概念**
+同時執行的交易會互相干擾，常見的有四種；PostgreSQL 預設只擋住髒讀，其他三種要靠更高的隔離等級、鎖、版本號或 DB constraint。
+
+**運作原理**
+
+| 問題 | 白話 | READ COMMITTED 會發生嗎？ | 本專案在哪裡遇過 |
+|---|---|---|---|
+| dirty read | 讀到別人還沒 commit 的資料 | 不會（PostgreSQL 任何等級都不會；它的 `READ UNCOMMITTED` 行為等同 READ COMMITTED） | §12：B 讀不到 A 的草稿 |
+| read skew | 同一個交易讀兩次，看到不同時間點 | 會 | P3-02：用 `REPEATABLE READ` 擋 |
+| lost update | 「讀 → 在程式裡改 → 寫回」，後寫的蓋掉先寫的 | 會 | 現在沒有；加「修改 URL」時會有（見下） |
+| write skew | 各自確認「沒人用」，各自寫**不同的列**，合起來違反規則 | 會；只有 `SERIALIZABLE` 擋得住 | P3.5-01：建 alias 與序列產生同一個 code，兩邊都查不到對方（明文接受） |
+
+P3-02 的 read skew（先算總數、再算每日，中間有一筆點擊 commit）：
+
+```
+stats tx (READ COMMITTED)              click recording (@Async)
+──────────────────────────────         ──────────────────────────
+SELECT count(*)            → 100
+                                       INSERT click_events (today)
+                                       COMMIT
+SELECT ... GROUP BY date   → sum 101   ← new snapshot sees the new row
+```
+
+`REPEATABLE READ` 讓兩句共用同一張快照 → 100 與 100。
+
+| 隔離等級 | 擋得住（PostgreSQL） |
+|---|---|
+| READ COMMITTED（預設） | dirty read |
+| REPEATABLE READ | ＋ read skew；同一個交易內「讀 → 寫」的 lost update（後寫的報 `could not serialize access due to concurrent update`） |
+| SERIALIZABLE | ＋ write skew |
+
+**實際應用：lost update**
+
+假設日後新增「修改原始網址」，同樣是「讀出 `Url` → 改欄位 → `save` 整列」：
+
+| # | 這一步 | DB 裡這一列（active, url） |
+|---|---|---|
+| 1 | deactivate 讀出 `Url` | `true, old` |
+| 2 | edit 讀出 `Url`（也是 `true`） | `true, old` |
+| 3 | deactivate `save`，commit 後放開列鎖 | `false, old` |
+| 4 | edit `save` **整列**，含舊的 `active=true` | **`true, new`** ← 停用被悄悄取消 |
+
+列鎖救不了：鎖只在交易進行中；每次 `save` 都是短交易，第 4 步開始時第 3 步的鎖早已放開；就算重疊，後到的也只是排隊再寫。
+
+**設計權衡（lost update 的三種修法）**
+
+| 修法 | 怎麼做 | 代價 |
+|---|---|---|
+| 只寫有改的欄位 | `UPDATE urls SET is_active = false WHERE id = ?` | 每種修改一條專用 SQL |
+| 樂觀鎖 | 加 `version` 欄位（JPA `@Version`）；寫回時 `WHERE version = 讀到的值`，0 列 → 報錯 | 輸的一方要重試或回 409 |
+| 悲觀鎖 | `SELECT … FOR UPDATE` 先鎖，讀和寫包在同一個交易 | 別人排隊；交易越長鎖越久 |
+
+**常見誤解**
+- ❌ 誤解：edit 的 `save` 會被列鎖擋住、報錯（學習者首答）。
+- ✅ 正解：鎖只在交易期間、只讓寫入排隊；不報錯，舊值照樣寫回。
+- ❌ 誤解：把隔離等級調到 `REPEATABLE READ` 就能防上面的 lost update。
+- ✅ 正解：本例的「讀」和 `save` 不在同一個交易，隔離等級管不到 → 要用版本號或只寫改到的欄位。
+- ❌ 誤解：先查「沒人用」再寫入就安全（check-then-insert）。
+- ✅ 正解：兩個交易可能同時查到「沒人用」。同一欄靠 UNIQUE constraint 兜底（P3.5-04）；跨欄沒有 constraint → write skew（P3.5-01）。
+
+**一句話記憶法**
+> 讀寫互不擋換來速度，代價是「你讀到的可能已經過時」；把過時的值寫回去，就是 lost update。
+
+---
+
 ## 附錄：查證紀錄
 
 - **版本：** Spring Boot 3.5.11、spring-data-jpa 3.5.9、ArchUnit（`archunit-junit5`）1.5.1、Mockito 5.17.0、Testcontainers 映像 `postgres:16`、`redis:7`。
@@ -661,6 +920,12 @@ P3.5-01 READ COMMITTED ─────► §7 evict after commit + accepted race
     Azure Guidelines vNext「HTTP Return Codes」（DELETE 不存在也 204、*do not return 404*）、
     Zalando `chapters/http-requests.adoc`（GitHub 原始檔）規則 148 DELETE 段與規則 149 冪等定義。
   - 每個 Step 結束時導師另跑 `./gradlew check`（Step 3d、4d 的 `build/` 結果檔停在 mutation 那次紅燈，改回後重跑才是綠）。
+  - §13（2026-11-07，spring-tx 6.2.16）：`javap` 確認 `TransactionSynchronization` 的方法全是 `default`（不是 functional interface）；
+    原始碼 `TransactionSynchronizationManager.registerSynchronization:271-280`（`synchronizations.get() == null` → `IllegalStateException("Transaction synchronization is not active")`）；
+    `TransactionSynchronization.afterCommit` 的 Javadoc：例外 *propagated to the caller*（`afterCompletion` 則是 *logged but not propagated*）；
+    `AbstractPlatformTransactionManager.processCommit`：`triggerAfterCommit` 在 commit 之後、`finally` 裡才 `triggerAfterCompletion`。
+  - §12、§14 的 PostgreSQL 行為（MVCC、列鎖、READ COMMITTED 每句一張快照、`REPEATABLE READ` 的 `could not serialize access`、`READ UNCOMMITTED` 等同 READ COMMITTED）
+    依 PostgreSQL 官方文件第 13 章（Concurrency Control）；本次未在 psql 實測（學習者選擇跳過兩個 `psql` 視窗的實驗）。
 - **學習者實測：** Step 2a ArchUnit 紅燈（4 處違規）；T1、T2、T3、I1、U2、U3、C1 的 mutation 全部看過紅再改回；每個 Step 的 `./gradlew check`。
 - **課中更正：** IntelliJ Rename 連 10 個 .md 與兩行講 repository `findByShortCode` 的測試註解一起改掉 → `git restore` 還原、手動改回（檢查點加 `git status --short`）；
   `spotlessCheck` 兩次擋下過長的行（`because(...)` 字串、`Url.builder()` 單行）。
