@@ -351,7 +351,17 @@
   不選 404：alias 建立的 409 已洩漏存在，藏不住；不選沿用 `url-expired`：type 說謊（client 可能提示延長期限）。
   `findAndCache` 順序：**停用 → 過期 → `set`**（停用優先：延長期限救不回停用的連結；`set` 在最後：寫進 cache 後命中路徑不檢查）。學習者自行把 `ifPresent`＋`map` 合成一個 `map`（等價）。
   測試：`UrlServiceTest` T1（`never().set` 才是承重斷言——mutation 把 `set` 移前時 `assertThatThrownBy` 照綠）、T2（停用＋過期 → Deactivated）、
-  `RedirectControllerTest` T3（`$.type`＋`$.title`）；三個 mutation 都看過紅。整合測試留到 Step 4。停用的 410 不記點擊（同過期）
+  `RedirectControllerTest` T3（`$.type`＋`$.title`）；三個 mutation 都看過紅。整合測試留到 Step 4。停用的 410 不記點擊（同過期）（commits `7b9d74a`、`4db8b29`）
+  ④ **Step 4 決策（2026-11-05，學習者拍板）：** 端點 **`DELETE /api/urls/{code}` → 204**（選 A，對照 Google AIP-164 軟刪除用標準 Delete；未選 PATCH `{"active":false}`＝提前承諾復原、
+  未選 `POST …/deactivate`＝URL 帶動詞）。`UrlService.deactivate(code, email)`：`findByCodeIncludingExpired`（過期也能停用；`resolveForRedirect` 給不了 `isOwnedBy`＝Step 1 的型別擋下）
+  → 擁有者檢查（找不到請求者／非擁有者同為 403，同 stats；**擁有者檢查在停用狀態檢查之前**，否則可探測）→ `Url.deactivate()`＋`save`。
+  **重複停用 → 204（選 A，Azure 派）**：學習者先問「冪等是不是就要 A」→ 更正：冪等＝伺服器狀態（RFC 9110 §9.2.2；Zalando #149「不要求相同狀態碼」）。
+  業界對照（2026-11-05 讀原文）：Azure「DELETE 不存在也回 204、不要 404」；Google AIP-135／164「預設 404，`allow_missing=true` 才成功」；Zalando #148「失敗 404，traceably deleted 410」。
+  未選 410（D，合理）：第一個 client 重試不用特別處理較實用。
+  **evict：** port 加 `evict(Url)`（選 B：key 組法只有 adapter 知道）；**清 shortCode＋alias 兩個 key**（key＝請求時的 code，預測題答對）。
+  **evict 在 commit 之後 → `deactivate` 不加 `@Transactional`**（`saveAndFlush` 自帶交易、return 前 commit）；預測題答對「commit 前 evict → 讀到 true（MVCC 讀不被寫擋）→ 寫回 cache」。
+  **剩餘競態明文接受（選 A）：** redirect `SELECT`（commit 前）→ `COMMIT` → `evict` → redirect `set` → 舊值最多 12h；擁有者再停用一次可修（所以**重複停用也照樣 evict**）。
+  升級觸發：停用被用於緊急下架（檢舉釣魚）→ 延遲二次刪除。未選縮短 TTL（全體命中率換罕見情況）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
