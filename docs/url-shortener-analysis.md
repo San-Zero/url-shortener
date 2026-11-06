@@ -184,12 +184,12 @@ src/main/java/com/urlshortener/
 
 ## 🔒 7. Security Design
 
-- **Authentication:** JWT (Access Token 15min + Refresh Token 7 days)
+- **Authentication:** JWT access token, 15 min. Refresh token: not implemented — `LoginResponse.refreshToken` is always empty (B-01)
 - **Password Hashing:** BCrypt (strength = 12)
-- **Rate Limiting:** Bucket4j — 10 requests/min per IP for URL creation
-- **Input Validation:** Bean Validation (`@NotNull`, `@URL`, `@Size`) on all DTOs
-- **CORS:** Configured explicitly per allowed origins
-- **URL Sanitization:** Reject `javascript:`, `data:`, and other dangerous schemes
+- **Rate Limiting:** Bucket4j, per IP, in memory (single instance; Redis-backed is B-02) — URL creation: burst 10, then 1 per 6 s; login: burst 5, then 1 per min; register: burst 30, then 1 per 10 min
+- **Input Validation:** Bean Validation on the request DTOs (`@NotBlank`, `@Email`, `@Size`, `@Pattern`, `@Future`) plus custom constraints `@SafeUrl`, `@BcryptPassword`, `@MinCodePoints`
+- **CORS:** Not configured — there is no browser frontend yet (`frontend/` is empty). When one exists, add an explicit allow-list of origins (never `*` together with credentials)
+- **URL Sanitization:** `@SafeUrl` allows only `http`/`https` (an allowlist, so `javascript:`, `data:` and every other scheme are rejected). Destinations are not screened for malicious sites — out of scope; see B-11
 
 ---
 
@@ -310,6 +310,7 @@ src/main/java/com/urlshortener/
 - [ ] **B-08** Make Redis a soft dependency — `RedisCacheService.get`/`set` catch `DataAccessException` (connection failure, `RedisSystemException`, `QueryTimeoutException`) and degrade to DB (a failed `set` after a successful DB read must not 500); set a short `spring.data.redis.timeout` (default is 60 s: a hung Redis held every redirect for 60.0 s); counter + sampled WARN instead of one log line per request; keep `toJson`'s `IllegalStateException` fail-fast. Test the hung case with a paused Testcontainers Redis, not a stopped one. Found 2026-10-09 during P3-05 (stopped Redis → 500 in ~4 ms, paused Redis → 500 after 60 s); learner decision: Backlog, after P3-05. Do P3.5-08 first: once `DataAccessException` is caught, its `EX 0` error would be masked rather than fixed (review 2026-10-16 §F8)
 - [ ] **B-09** Convert the remaining DTOs to records, matching `RegisterRequest`/`LoginRequest` (P3.6-06): `CreateUrlRequest`, `CreateUrlResponse`, `LoginResponse`, `RegisterResponse`, `UrlStatsResponse` (+ nested `Daily`/`Bucket`) (`ErrorResponse` was deleted in P4-03). Refactor only — its own `refactor(dto): …` commit, no behaviour change. Watch: response JSON is a public contract (key names pinned by `jsonPath` tests — must not change); verify Lombok `@Builder` on records before relying on it (`CreateUrlResponse`); the record default `toString` prints every component — override it wherever a component is a secret (**`LoginResponse.accessToken`**) or PII (email); `getX()` → `x()` at call sites. Until then the rule is: a DTO that must transform its input at construction is a record. Learner decision 2026-10-29 during P3.6-06
 - [ ] **B-10** Translate `DataIntegrityViolationException` by constraint name instead of by guess — `UrlService`'s `alias != null` branch maps *every* constraint violation on INSERT to 409 `DuplicateAliasException`, so an FK violation (user deleted between lookup and INSERT) or a `short_code` violation would be reported as "alias already taken". Design questions: V1's constraints are unnamed (Postgres auto-names such as `urls_custom_alias_key`; only V3's `uq_users_email_lower` is named) → name them in a new migration (append-only); reading the name needs Hibernate's `ConstraintViolationException.getConstraintName()`, so the translation belongs in the persistence adapter, not in `application/` (keep it free of Hibernate imports). `UserService.register`'s unconditional translation stays: after `@Size(max = 255)` the only realistic INSERT failure is email uniqueness. Split out of P4-03, learner decision 2026-11-02
+- [ ] **B-11** Screen destinations against a threat-intelligence service when a link is created (e.g. Google Safe Browsing) — the open-redirect stance from review 2026-10-16 (other observations); README says screening is out of scope today. Shape: a `UrlSafetyChecker` port in `domain/port`, an adapter in `infrastructure` that calls the service (API key from env, short timeout), a new problem type for a rejected destination. Decide first: fail open or fail closed when the service is down or slow. Not a self-maintained domain blocklist (phishing domains live hours; the list never catches up). Upgrade trigger for redirect-time checks (a locally synced database behind the same port — the redirect budget rules out a remote call per click): links that turn malicious after creation. Existing links found malicious are taken down with P4-04 deactivation — and then the accepted cache race needs closing (delayed double delete). Learner decision 2026-11-07 during P4-05
 
 ---
 
