@@ -74,6 +74,10 @@ rate-limit:
     refill-period: 6s
 
 app:
+  registration:
+    # 預設關（fail closed，B-17）：忘了設定時壞在本機（註冊 403，馬上發現），而不是正式站安靜地開放。
+    # 本機用 .env 的 APP_REGISTRATION_ENABLED=true 打開
+    enabled: false
   short-code:
     pattern: "[a-zA-Z0-9_-]+"
 

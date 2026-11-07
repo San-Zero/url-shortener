@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
@@ -12,6 +13,7 @@ import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
+import com.urlshortener.backend.domain.exception.RegistrationClosedException;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
 import java.time.ZonedDateTime;
@@ -37,7 +39,7 @@ public class UserServiceTest {
 
     @BeforeEach
     void setUp() {
-        userService = new UserService(userRepository, passwordEncoder);
+        userService = new UserService(userRepository, passwordEncoder, true);
     }
 
     @Test
@@ -100,6 +102,16 @@ public class UserServiceTest {
     }
 
     @Test
+    void register_closed_throws_andNeverTouchesRepository() {
+        UserService closed = new UserService(userRepository, passwordEncoder, false);
+
+        assertThrows(
+                RegistrationClosedException.class,
+                () -> closed.register(new RegisterRequest("test@test.com", "password123")));
+        verifyNoInteractions(userRepository); // 釘住 #1：連 existsByEmail 都沒有呼叫
+    }
+
+    @Test
     void login_matchesEmailCaseInsensitively() {
         User stored = User.builder()
                 .id(1L)
@@ -142,7 +154,7 @@ public class UserServiceTest {
     @Test
     void login_unknownEmail_throws_andStillRunsBcrypt() {
         when(passwordEncoder.encode(anyString())).thenReturn("dummy_hash");
-        UserService service = new UserService(userRepository, passwordEncoder);
+        UserService service = new UserService(userRepository, passwordEncoder, true);
         when(userRepository.findByEmail("nobody@test.com")).thenReturn(Optional.empty());
         // 刻意 stub 成 true（mock 預設是 false）：模擬有人拿 dummy 的明文來登入。
         // 刪掉 UserService 的 optionalUser.isEmpty() 防護 → 這裡變成 NoSuchElementException → assertThrows 紅。

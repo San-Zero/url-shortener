@@ -9,6 +9,8 @@ services:
     logging: *logging
     build: !reset null
     image: ghcr.io/san-zero/url-shortener:${IMAGE_TAG:?請在 .env 設定要部署的 sha tag}
+    environment:
+      APP_REGISTRATION_ENABLED: "false"   # B-17：寫死在 git 裡，不靠 VM 的 .env；要打開之前先看 B-17
   postgres:
     logging: *logging
     ports: !reset []

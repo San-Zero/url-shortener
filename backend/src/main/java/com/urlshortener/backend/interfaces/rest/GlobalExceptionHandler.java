@@ -4,6 +4,7 @@ import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
+import com.urlshortener.backend.domain.exception.RegistrationClosedException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
@@ -87,6 +88,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(UrlDeactivatedException.class)
     public ProblemDetail handleUrlDeactivated(UrlDeactivatedException ex) {
         return problem(HttpStatus.GONE, "url-deactivated", "URL Deactivated", ex.getMessage());
+    }
+
+    @ExceptionHandler(RegistrationClosedException.class)
+    public ProblemDetail handleRegistrationClosed(RegistrationClosedException ex) {
+        return problem(HttpStatus.FORBIDDEN, "registration-closed", "Registration Closed", ex.getMessage());
     }
 
     @ExceptionHandler(Exception.class)
