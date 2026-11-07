@@ -1104,6 +1104,21 @@
   ⚠️ 導師曾未經詢問掃學習者的家目錄（`/mnt/c/Users/*/.ssh`）→ 被拒絕。**專案以外的檔案先問再看。**
   **Step 4 決策：image 由 GitHub Actions 在 ARM runner build、推 GHCR，VM pull。** repo `San-Zero/url-shortener` 是 **PRIVATE** → arm runner 吃每月免費分鐘數；GHCR package 預設 private → VM 要 classic PAT（`read:packages`，GitHub 文件：GHCR 只支援 classic）。
   現有 `.github/workflows/ci.yml`（push main／PR、`./gradlew check`）。
+  **Step 4 完成（2026-11-07）：** VM 裝 Docker（官方 apt repo，deb822 `docker.sources`；學習者用 vim 貼上導致 `$(...)` 沒展開 → 改成字面值 `noble`／`arm64`）、Compose v5.7.0、`ubuntu` 加 docker 群組。
+  `ci.yml` 加 `image` job（`needs: test`、只在 push main、`ubuntu-24.04-arm`、login@v4／setup-buildx@v4／metadata@v6／build-push@v7、tag `type=sha`＋`latest`、`cache type=gha`）→ PR #10（dev→main，含 P4-04～P4-06）學習者 merge → `sha-3bb7b93`。
+  VM 用 classic PAT（`read:packages`，學習者選半年到期，2027-05 左右）`docker login ghcr.io`。`docker-compose.prod.yaml`（override：`build: !reset null`、`image: …:${IMAGE_TAG:?}`、postgres／redis `ports: !reset []`；導師在 scratch 實測 `!reset` 與 `.env` 的 `COMPOSE_FILE`）。
+  VM `~/url-shortener/`（scp 四個檔案）＋VM 上新產生的 `.env`（`umask 077`、`COMPOSE_FILE`、`IMAGE_TAG=sha-3bb7b93`、新的 DB 密碼與 JWT_SECRET）。冒煙測試：使用者 id 1（`smoke@example.com`）、短碼 `b`／alias `hello` → 302；記憶體四容器 ≈ 390 MB、available 969 Mi。
+  **Step 5：** Elastic IP **`15.134.22.31`**（舊 `52.64.177.204` 作廢）。網址 **`url.sanzero.me`**（學習者網域 `sanzero.me`，選子網域：HSTS `includeSubDomains` 只影響 `*.url.sanzero.me`；導師暫定 `s.` 後學習者改 `url.`）。
+  **origin 憑證＝Cloudflare Origin CA（學習者選 A）**；Let's Encrypt HTTP-01／DNS-01 登記 **B-14**（觸發：origin 要被瀏覽器直接信任）。
+  **Step 5–6 完成（2026-11-07）：** Origin CA（ECC、只含 `url.sanzero.me`、到 2041）放 VM `nginx/certs/`（700／600，`.gitignore`）；nginx 插槽 `include /etc/nginx/server.d/*.conf` ＋ `nginx/tls.conf`（prod override 掛載、publish 443）；
+  Cloudflare：A `url` → `15.134.22.31` proxied、zone 改 Full (strict)（13 筆都是 DNS only 的 MX／TXT email 紀錄，不受影響）、Always Use HTTPS。**上線 https://url.sanzero.me。**
+  **意外發現（導師預測錯）：** nginx 沒寫 `X-Forwarded-Proto`，HSTS 卻已出現——Cloudflare 的 XFP 被 nginx 預設轉傳、valve 相信 → 加 `proxy_set_header X-Forwarded-Proto $scheme`（本機偽造測試：改前有 HSTS、改後沒有）。學習者答對 B。
+  外網驗收全過：點擊 IP＝`1.173.174.104`、限流 401×5→429 且 VM 同時 200、偽造 `CF-Connecting-IP` → **Cloudflare 邊緣 403 `error code: 1000`**、偽造 XFF 被覆蓋、只有 22 對外（限 admin IP）、重開機 1 分鐘恢復。`cf_ray` 結尾 `SJC`（台灣→聖荷西 PoP→雪梨）。
+  log 輪替（`x-logging` 錨點、json-file 10m×3）已部署。commits：`1101c2a`（ci image）、`84c74a3`（prod override）、`510b21e`（HTTPS＋XFP）、`d6d2d66`（log）。
+  文件（導師寫，學習者授權）：`docs/deploy.md`（mermaid 拓樸、部署／退版／同步設定檔／Cloudflare 兩份清單／到期日／known gaps）、README 兩份（線上網址、Deployment 段 mermaid、設計決策多一列、限制多「維運」）、CLAUDE.md「Deployment (P4-06)」、
+  analysis.md **B-15**（自動部署）／**B-16**（備份＋監控）／**B-17**（smoke 帳號密碼在對話紀錄、公開註冊會讓網域被黑名單）、筆記 §12–§25。**checkbox 由學習者自行勾；之後建議 phase review（Phase 4 全部完成）。**
+  學習者要求 `docs/deploy.zh-TW.md`（導師翻譯；兩檔頂端互連，標題 13／表格列 18／程式碼區塊 16 對齊；README.zh-TW 的連結改指中文版、錨點 `#目前的缺口`）→ **之後改 deploy 任一份都要同步另一份**（同 README）。
+  zsh 貼上 `\;` 第三次 → 建議 oh-my-zsh `DISABLE_MAGIC_FUNCTIONS="true"`（學習者自行決定）。導師多次「通過的理由可能是錯的」提醒有效（realip 正向檢查、HSTS 改前改後）。
   本機只能測「偽造被忽略」（本機來源 `172.18.0.1` 不在 Cloudflare 範圍），信任 Cloudflare 的正向路徑要到 Step 6 在 VM 上驗。
   待教地雷：Nginx 啟動時解析 `proxy_pass` 主機名一次 → app 容器重建換 IP 後 502（候選解：compose `depends_on.restart: true`，需實測）；`/readyz`、`/livez` 經 8080 對外可見；README Quick start 的 `localhost:8080` 要改（兩份 README 同步）。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見

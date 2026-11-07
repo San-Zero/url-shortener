@@ -296,7 +296,7 @@ src/main/java/com/urlshortener/
 - [x] **P4-03** Add global exception handler (`@RestControllerAdvice`) with RFC 7807 format — also unify the **filter-layer** error path (`AuthenticationEntryPoint` / `AccessDeniedHandler`), which `@RestControllerAdvice` cannot reach; move `ErrorResponse` out of `interfaces.rest` so `infrastructure.security` can share it without an inverted dependency (found 2026-08-12 during P2.5-01); **fix the `@ExceptionHandler(Exception.class)` catch-all that flattens Spring MVC framework exceptions to 500** — `NoResourceFoundException` (404), `HttpRequestMethodNotSupportedException` (405), `HttpMediaTypeNotSupportedException` (415), `MissingServletRequestParameterException` (400) all currently return 500; extend `ResponseEntityExceptionHandler` or honour `ErrorResponse.getStatusCode()` in the catch-all (found 2026-08-22 during P2.5-03 review)
 - [x] **P4-04** Implement soft-delete for URLs (`is_active = false`) — first, pay the design debt in review 2026-10-16 §F9: `UrlService.findByShortCode` returns a half-empty `Url` on cache hit (`userId` null, `isActive` always true) → rename to `resolveForRedirect` + dedicated `RedirectTarget` record, introduce a cache port so `UrlService` stops importing `RedisCacheService`, add the ArchUnit rule; evict the cache on deactivation
 - [x] **P4-05** Write README: architecture overview, setup guide, API reference
-- [ ] **P4-06** Deploy to a cloud VM (AWS EC2 or GCP Compute Engine) — stretch goal
+- [x] **P4-06** Deploy to a cloud VM (AWS EC2 or GCP Compute Engine) — stretch goal
 
 ### 🗄️ Backlog — post-Phase-4 electives (B-01…B-06 from the 2026-07-08 review)
 
