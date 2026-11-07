@@ -4,11 +4,13 @@ import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
+import com.urlshortener.backend.domain.exception.RegistrationClosedException;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
 import java.time.ZonedDateTime;
 import java.util.Locale;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -20,8 +22,13 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final String dummyPasswordHash;
+    private final boolean registrationEnabled;
 
-    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public UserService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            @Value("${app.registration.enabled:false}") boolean registrationEnabled) {
+
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         // 時序防護用的假 hash（P3.5-03）：email 不存在時拿它跑一次 matches，見 login。
@@ -30,10 +37,17 @@ public class UserService {
         //    不跑 BCrypt → 防護無聲失效。
         // 只在建構時算一次：若每次登入才 encode，查無此人會變成兩次 BCrypt，時間差反而倒過來。
         this.dummyPasswordHash = passwordEncoder.encode("dummy");
+        this.registrationEnabled = registrationEnabled;
     }
 
     @Transactional
     public User register(RegisterRequest request) {
+        // 必須是第一行（B-17）：挪到 existsByEmail 之後，關閉時已註冊的 email 會回 409、其他回 403 → 可列舉 email。
+        // 放在 service、不放 controller：之後其他建立帳號的路徑（B-07 OAuth）也要經過同一個開關。
+        if (!registrationEnabled) {
+            throw new RegistrationClosedException("Registration is closed on this server.");
+        }
+
         String email = normalizeEmail(request.email());
         if (userRepository.existsByEmail(email)) {
             throw new DuplicateEmailException("Email already in use: " + email);
