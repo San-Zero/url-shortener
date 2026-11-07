@@ -6,3 +6,9 @@ services:
     ports: !reset []
   redis:
     ports: !reset []
+  nginx:
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx/tls.conf:/etc/nginx/server.d/tls.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro # 掛整個目錄：換憑證時不會遇到單一檔案掛載的問題
