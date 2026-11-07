@@ -13,8 +13,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.urlshortener.backend.application.service.ClickService;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
-import com.urlshortener.backend.domain.model.Url;
+import com.urlshortener.backend.domain.model.RedirectTarget;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -43,12 +44,8 @@ public class RedirectControllerTest {
     @Test
     void redirectToOriginalUrl_shouldReturn302AndRecordClick() throws Exception {
         // ── Arrange ──────────────────────────────
-        Url url = Url.builder()
-                .id(42L)
-                .shortCode("b")
-                .originalUrl("https://example.com")
-                .build();
-        when(urlService.findByShortCode("b")).thenReturn(Optional.of(url));
+        RedirectTarget redirectTarget = new RedirectTarget(42L, "https://example.com");
+        when(urlService.resolveForRedirect("b")).thenReturn(Optional.of(redirectTarget));
 
         // ── Act ──────────────────────────────────
         mockMvc.perform(get("/b")
@@ -70,7 +67,7 @@ public class RedirectControllerTest {
     @Test
     void redirectToOriginalUrl_shouldReturn404_whenShortCodeNotFound() throws Exception {
         // ── Arrange ──────────────────────────────
-        when(urlService.findByShortCode("xyz")).thenReturn(Optional.empty());
+        when(urlService.resolveForRedirect("xyz")).thenReturn(Optional.empty());
 
         // ── Act ──────────────────────────────────
         mockMvc.perform(get("/xyz"))
@@ -87,12 +84,28 @@ public class RedirectControllerTest {
     @Test
     void redirectToOriginalUrl_shouldReturn410_whenUrlExpired() throws Exception {
         // ── Arrange ──────────────────────────────
-        when(urlService.findByShortCode("expired")).thenThrow(new UrlExpiredException("Url expired: expired"));
+        when(urlService.resolveForRedirect("expired")).thenThrow(new UrlExpiredException("Url expired: expired"));
 
         // ── Act ──────────────────────────────────
         mockMvc.perform(get("/expired"))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.type").value("/problems/url-expired"));
+
+        // ── Assert ───────────────────────────────
+        verifyNoInteractions(clickService);
+    }
+
+    @Test
+    void redirectToOriginalUrl_shouldReturn410_whenUrlInactive() throws Exception {
+        // ── Arrange ──────────────────────────────
+        when(urlService.resolveForRedirect("off"))
+                .thenThrow(new UrlDeactivatedException("This url has been deactivated."));
+
+        // ── Act ──────────────────────────────────
+        mockMvc.perform(get("/off"))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.type").value("/problems/url-deactivated"))
+                .andExpect(jsonPath("$.title").value("URL Deactivated"));
 
         // ── Assert ───────────────────────────────
         verifyNoInteractions(clickService);
@@ -104,12 +117,8 @@ public class RedirectControllerTest {
     @Test
     void redirectToOriginalUrl_shouldStillReturn302_whenUserAgentHeaderIsMissing() throws Exception {
         // ── Arrange ──────────────────────────────
-        Url url = Url.builder()
-                .id(44L)
-                .shortCode("no-agent")
-                .originalUrl("https://no-agent.com")
-                .build();
-        when(urlService.findByShortCode("no-agent")).thenReturn(Optional.of(url));
+        RedirectTarget redirectTarget = new RedirectTarget(44L, "https://no-agent.com");
+        when(urlService.resolveForRedirect("no-agent")).thenReturn(Optional.of(redirectTarget));
 
         // ── Act ──────────────────────────────────
         mockMvc.perform(get("/no-agent").with(req -> {

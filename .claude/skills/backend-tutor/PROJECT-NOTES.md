@@ -13,63 +13,55 @@
 - 回憶暖身資料源：`docs/learning/weak-spots.md` 存在時，暖身題優先從其「待複習」清單抽
   （該檔由 quiz-me skill 維護）
 - **鐵律：學習者自己寫 code。** 導師絕不編輯 `backend/src/**`（見 SKILL.md Teaching Quality Contract）
-- **P3-01 起的互動偏好：** 學習者常在自己寫完測試後，**明確要求**導師「在測試加上註解」，留給日後的自己看——
-  這是明確授權，只加註解、不改程式碼，並用 formatter 預覽（`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）
-  確認註解不造成格式問題。卡住時偏好「直接給答案再解釋」勝過連續追問；實作要點習慣以「說明 Step N 的實作要點」逐步索取
-  （P3-04 起的說法是「說說 Step N 的實作細節」）。P3-04 收尾時明確要求導師：替新測試加 class／方法 Javadoc、**分段 commit**
-  ——每次都是單次授權，不延伸到下一堂課。P3.5-03 起也會說「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）。
-  **P3.5-04 回饋：導師加的註解太多**（一個 try/catch 配 8 行、同一件事在 service／adapter／test 各寫一遍）→ 註解要精簡：
-  每個事實只寫在「有人會在那裡做出危險改動」的那一處，只寫「為什麼／改了會壞什麼」，推理過程留給學習筆記；一個區塊約 1–3 行。
-  P3.5-08 起學習者會自己檢查註解是否讀得懂（「這行註解可能要換一個方式說明」）——被否決的做法要講具體（意圖＋後果），不要用讀者看不到的詞（如「不進位」）
-- **教法提醒（P3.5-08）：** 連續追問同一主題、情境一多（真實時鐘 vs fixed、修前 vs 修後）學習者會混在一起 →「這個章節有點亂」。
-  做法：術語第一次出現就定義；情境切換時明說「這題換成 X 情境」；卡住兩次後畫一次「整條線」＋「我們走到哪了」表，再拆成兩格小題
-- **教法提醒（P3.6-01）：** ① 卡住時會提「縮小允許的輸入」來繞開問題（不會寫 message → 只收 ASCII）——用驗收標準＋使用者代價拉回，讓它變成有意識的政策選擇；
-  ② 常見「前提對、結論反」（bytes ≥ `length()` → 卻說 `max` 還需要）——把前提寫成一行推論給他看；③ 政策題會用技術理由回答——先問「它保護誰」；
-  ④ 步驟表與文字說明必須一致（本課 Step 2／3 的「轉綠」矛盾造成因果混淆）
-- **教法提醒（P3.6-02）：** ① 把單向保證當雙向（「consumed → 0」推成「未 consumed → 非 0」），第一次解釋後仍追問——一則回覆只放「一行推論＋具體 trace 表」，
-  原始碼與實測留到下一則；② 問「差別」會答成「原因」（兩種紅 → 答「private 不能存取」）——用「A 證明了什麼／B 證明了什麼」的對照框架問；
-  ③ 通則題會先只描述眼前這一側——給填空句即可一般化。正面：政策題這次從「誰付代價」回答（P3.6-01 ③ 已改善）；會直接追問沒聽懂的結論
-- **教法提醒（P3.6-03）：** ① 兩小題的問句常只答第一題（「什麼時候發現」答了、`JWT_SECRET` 對照跳過）→ 一則只問一題，或明說「兩題都要答」；
-  ② 「前提對、結論反」再現（default ≥ 1 → 「③ guard 可刪」）→ 一行推論＋trace 表一次就懂（P3.6-02 ① 的做法有效）；
-  ③ 新工具（`ApplicationContextRunner`）第一次出現時，說明要直接細到「骨架 → 一個案例 → 檢查點 → 其餘案例」，否則會要求「再細一點」；
-  ④ 會提前做後面的步驟（Step 4 前先改 YAML）→ 步驟表要標「這步之前不要動 X」。正面：短答、自己做手動驗證、註解精簡已內化；要求跳過暖身
-- **教法提醒（P3.6-04）：** ① 開放題（「還要額外做什麼」「誰付代價」）兩次答「我不知道」；二選一／附選項表的題目全部一次答對 → 開放題前先給選項或填空；
-  ② 「前提對、結論反」第三次出現（MockMvc 回的不是 401 → 答「紅」）→ 一行推論＋trace 表依然一次就懂；③ 答案對、理由錯（`@ExceptionHandler(ISE)` 不行，因為「範圍太廣」）→
-  用他熟的 Java `try/catch` 類比一次釐清；④ **縮寫第一次出現就寫全名**——導師用「HV」沒定義還寫進註解，學習者回問「HV 是什麼」；
-  ⑤ 測試初稿會混案例（empty／blank 名稱互換、第二案例混入 email 期望值、`JsonNode.get` 當路徑）→ 先給術語定義（empty vs blank）再給骨架。
-  正面：每個「暫時刪掉 → 確認紅 → 改回來」檢查點都自己跑；契約決策自己做（推翻導師建議 B，選 C 並接受宣告 breaking change）
-- **教法提醒（P3.6-05）：** ① **執行緒安全是弱點**：忘了 P3.5-03「`Policy` 不存欄位」；`isValid` 裡 `this.count = …` 答「安全」（以為寫完馬上讀沒有空隙）→
-  兩執行緒交錯的 trace 表有效；規則句「共用物件的欄位放設定、單次請求的狀態放區域變數」→ 值得進 weak-spots；② 主線中插入「舊主題補課」（第 3、4 題）後學習者說
-  「這個章節有點亂」、驗收講解改請導師總結 → 補課要明說「插曲」並在結束時畫「整條線」表；③ 開場問題答「我不知道」→ 一行推論＋四格表即懂。
-  正面：二選一／預測題全對（紅綠預測三格全中、off-by-one 找對）；自己寫 validator 與第一個測試、跑檢查點；明確要求導師補其餘測試案例（單次授權）；要求跳過暖身
-- **教法提醒（P3.6-06）：** ① 「前提對、結論反」第四次（從 ﷺ 的 500 推 `é`×4 也 500）；另兩個錯都是**漏看中間層**：以為 Lombok constructor 會走 setter、
-  以為 NPE 直接掉到 catch-all（沒算 Jackson／Spring 兩層包裝）→ 一行推論＋逐層 trace 表依然一次就懂；② **六角依賴方向**「哪個位置違反」附選項表仍答「我不知道」→ 值得進 weak-spots；
-  ③ 「請說明理由」常被略過（第 10–12 題只給選項、Step 1 預測沒答）→ 理由重要時改問「為什麼不是 X」；④ **snippet 的關鍵值要寫進程式碼**：導師把專屬 email 只寫在大綱註解，
-  學習者照抄既有測試的 email → 撞名。正面：設計決策自己做（record、單元＋整合、登記 B-09），並主動追問「全部改 record 會不會引發其他問題」；檢查點與修正後的驗證都自己跑；
-  明確要求導師補 U3–U5（單次授權）；要求跳過暖身
-- **教法提醒（P4-01）：** ① 「前提對、結論反」第五次（層快取：知道「一層重跑後面全重跑」卻答 `RUN` 會沿用快取）→ 一行推論＋trace 表照樣一次就懂；
-  ② 另外三個錯都是**把「看起來合理」當事實**：`./gradlew build` 在 Docker 裡「只是比較慢」（沒想到 Testcontainers 要 daemon）、「app 執行的檔案 app 就能改」（執行 ≠ 擁有）、
-  「JVM 看不到容器限制」→ 預測題＋實測表有效；③ 「為什麼不是另一個」**幾乎每題都被略過**（約 6 次），決策題也只給選項（`*.jar` 由導師代記理由）→
-  理由重要時改成「選項＋填空句」或直接列理由讓他選；④ 會主動問沒看懂的輸出（「`000` 是什麼意思」）——好習慣，也抓到導師檢查點的缺陷。
-  正面：選擇／預測題 17 題對 12 題（含暖身）；Step 1–6 檢查點全部自己跑、回報附完整輸出；兩個決策自己做（`*.jar`、維持 `21-jre`）；暖身照做（答錯：getter 正規化 → 驗證看到的是 A）。
-  **導師失誤：** `gradlew dependencies` 會預先下載 jar（錯，只有 POM——`--offline` 實測抓到）；curl 檢查點沒加 `--max-time`、說 `000`＝「連不上（拒絕）」（這台是逾時）；
-  scratch build 預熱了共用的 BuildKit 快取（cache mount 與 layer 快取是整台 builder 共用的），學習者沒經歷冷 build →
-  **在學習者機器上做 Docker 實驗前，先想清楚會不會改變他之後要觀察的結果（必要時讓他先跑），並主動告知**
-- **教法提醒（P4-02）：** ① 錯的題目（約 5 題）全是**缺一層事實**：binder 照抄字面佔位符、compose 把沒設的變數換成空字串、`set -a; source` 會 export 整份 `.env`、
-  curl 收到 503 也是 exit 0、Lettuce 不在啟動時連線 →「一行推論＋trace 表」每次一次就懂、沒有追問；② **理由／預測格常被跳過**（第 1 題理由只淘汰 C、第 3 題理由空白、
-  6g 第 3 步預測提醒兩次仍沒答）→ 理由是關鍵時，導師直接在回覆裡補上推論，不要等；③ 會直接問沒懂的（「差別在哪裡？」「要重新 build 嗎？」）——`ports:` 那題
-  沒先定義「發布」「`0.0.0.0`」就出選擇題 → 新術語先定義、再出題；④ **IntelliJ 沒存檔**：6g 兩次 `up` 都讀到舊的 compose 檔（檢查點 0 的 `grep` 被跳過）→
-  改設定的步驟要把「確認磁碟上的檔案」寫成獨立檢查點並標「沒看到就別往下」；貼上指令時多出 `\;`（三個 `000`）。
-  正面：13 題對 7 題（`depends_on`、`:?`、`stop_grace_period`、`ports`、整檔替換、`--build`）；6a–6g 檢查點全部自己跑、貼完整輸出；要求跳過暖身。
-  **導師失誤：** Step 5 開頭寫 app `"8080:8080"`（同一則改成 `127.0.0.1`）；6a 的 `/readyz` 檢查點只驗得到 DB 那行（Redis 那行到 6e 才驗）
-- **教法提醒（P4-03，課中）：** ① 連續 4 題機制題（resolver 鏈、ambiguous、距離、log 等級）沒先給「這章要解決哪些問題」→「有點亂，這章會遇到的問題是什麼？」→
-  **多步驟任務開場先給「問題清單（現況 → 後果 → Step）」，每題標明在解哪個問題**；學習者要求先看目標全貌（目標 JSON）再動手；② 決策題要求「業界實際範例＋最佳實踐」→
-  RFC 原文＋Zalando／Google／Stripe／GitHub 對照表有效，兩個決策一次答完（選 A、B，與導師建議相同）；③ 理由格再次幾乎全跳過（4 題只有 1 題寫理由，且前提錯：把「對應的例外型別相同」說成「方法簽章相同」、把啟動失敗說成編譯失敗）；
-  機制題 4 題對 1 題（sendError 少算 error dispatch、ambiguous 答「隨機」、log 等級選 WARN）。**導師失誤：** 用「`switch` 兩個 `case 1:` 編譯不過」類比啟動期失敗 → 學習者把它記成編譯錯誤；類比要對齊「何時失敗」
-  ④ **收尾段（Step 3–4，2026-11-02）：** 預測題仍是**缺一層事實**——403 那題答 C（401），正解 D（GET → 403＋Boot 預設 JSON：error dispatch 沿用原 method、`GET /error` 吃到轉址的 permitAll）；
-  `super(cause)` 那題答 B，正解 C（message ＝ `cause.toString()`，洩漏例外類別與 constraint 名）→ jshell 一行實證就懂。Step 3 把 writer 寫成 `new …(Jackson2ObjectMapperBuilder.json().build())`
-  （兩個 ObjectMapper）→ 用 `Instant` 序列化的實測差異說服。Block A 改註解：照稿換掉了，但**多刪一句仍成立的**（`toAnyEndpoint()` 涵蓋 discovery 頁）、**漏刪一句過時的**（「P4-03 修好後可以補上…」）
-  → 改註解的 checklist 要寫明「換掉哪幾行、保留哪一行」。PROJECT-NOTES 兩行的 `FieldViolation` 被改成 `ValidationProblemSchema`（疑似 IntelliJ rename 連 markdown 一起改；已還原）
+- **通用教法已升級到 SKILL.md（2026-11-03）**：〈回覆格式〉〈術語規則〉〈新工具教學〉〈圖解〉、Step 2 多步驟任務、
+  Step 5 出題規則、If the Learner is Stuck。來源是 P3.5-08～P4-03 反覆出現的觀察：推論出錯時「一行推論＋逐步追蹤表」每次一次就懂
+  （9 堂課都有）；開放題常答「我不知道」、選項題幾乎全對；理由欄常被跳過；一則兩題只答第一題；術語／縮寫沒定義就出題；
+  情境切換與插入舊主題時覺得「這個章節有點亂」；新工具要細到「骨架 → 一個案例 → 檢查點 → 其餘案例」；
+  學習者回饋回覆有時太擠、看不懂導師的自造詞、沒碰過的 Spring 寫法要先介紹或給範本、希望教學時有圖。下面只留這個專案特有的內容。
+- **互動偏好（P3-01 起）：**
+  - 測試寫完後常**明確要求**導師「在測試加上註解」——只加註解、不改程式碼，並用 formatter 預覽
+    （`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）確認格式。也會要求替新測試加 Javadoc、分段 commit、
+    補其餘測試案例、「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）。**每次都只授權那一次，不延伸到下一堂課。**
+  - 實作要點逐步索取：「說說 Step N 的實作細節」。
+  - 註解要精簡（P3.5-04 回饋）：每個事實只寫在「有人會在那裡做出危險改動」的那一處，只寫「為什麼／改了會壞什麼」，一個區塊約 1–3 行；
+    推理過程留給學習筆記。被否決的做法要講具體（意圖＋後果）。學習者會自己檢查註解讀不讀得懂（P3.5-08 起）。
+  - 常要求跳過暖身（P3.6-03 起）。
+  - 會直接問沒看懂的輸出或結論（「`000` 是什麼意思」「差別在哪裡？」）——好習慣，也抓到過導師檢查點的缺陷。
+  - 決策題喜歡看「業界實際範例＋最佳實踐」（P4-03：RFC 原文＋Zalando／Google／Stripe／GitHub 對照表有效）。
+- **內容弱點（候選 weak-spots）：**
+  - **執行緒安全**（P3.6-05）：忘了 P3.5-03「`Policy` 不存欄位」；`isValid` 裡 `this.count = …` 答「安全」。兩執行緒交錯的追蹤表有效；
+    規則句「共用物件的欄位放設定、單次請求的狀態放區域變數」。
+  - **六角架構的依賴方向**（P3.6-06）：「哪個位置違反」附選項表仍答「我不知道」。
+  - **漏看中間層、少知道一個事實**（P3.6-06、P4-01～03；預測題＋實測表有效）：Lombok constructor 不走 setter；NPE 會先被 Jackson／Spring 包兩層；
+    `./gradlew build` 在 Docker 裡需要 daemon（Testcontainers）；「app 執行的檔案 app 就能改」（執行 ≠ 擁有）；「JVM 看不到容器限制」；
+    binder 照抄字面佔位符；compose 把沒設的變數換成空字串；`set -a; source` 會 export 整份 `.env`；curl 收到 503 也是 exit 0；
+    Lettuce 不在啟動時連線；`sendError` 會走 error dispatch；同一例外型別兩個 `@ExceptionHandler` → 啟動失敗（不是隨機、也不是編譯錯誤）；
+    `RuntimeException(cause)` 的 message ＝ `cause.toString()`；層快取「一層重跑、後面全重跑」也適用於 `RUN`。
+  - 問「差別」會答成「原因」（P3.6-02）→ 用「A 證明了什麼／B 證明了什麼」的對照框架問；通則題會先只描述眼前這一側 → 給填空句一般化。
+  - 卡住時會提「縮小允許的輸入」繞開問題（P3.6-01：不會寫 message → 只收 ASCII）→ 用驗收標準＋使用者代價拉回，讓它變成有意識的政策選擇。
+    政策題曾用技術理由回答 → 先問「它保護誰」（P3.6-02 起已改善，會從「誰付代價」回答）。
+  - 測試初稿會混案例（P3.6-04：empty／blank 互換、第二案例混入 email 期望值、`JsonNode.get` 當路徑）→ 先給術語定義（empty vs blank）再給骨架。
+  - 會提前做後面的步驟（P3.6-03：Step 4 前先改 YAML）→ 步驟表標「這步之前不要動 X」。
+- **環境與工具造成的錯：**
+  - **IntelliJ 沒存檔**（P4-02）：兩次 `up` 都讀到舊的 compose 檔 → 改設定的步驟要把「確認磁碟上的檔案」寫成獨立檢查點，標「沒看到就別往下」。
+  - 貼上指令時多出 `\;`（P4-02）。
+  - IntelliJ rename 可能連 markdown 一起改（P4-03：PROJECT-NOTES 的 `FieldViolation` 被改成 `ValidationProblemSchema`，已還原）。
+    **P4-04 再犯（導師事先提醒過取消勾選仍發生）**：`findByShortCode` → `resolveForRedirect` 改了 10 個 .md（筆記歷史被竄改）＋
+    `UrlServiceTest` 兩行講 **repository** `findByShortCode` 的註解（同名方法在兩個 class）→ `git restore` md、手動改回。
+    → rename 步驟的檢查點固定加 `git status --short`（不得出現 .md）＋ `git diff` 搜尋被改的註解。
+  - 改註解時多刪仍成立的句子、漏刪過時的句子（P4-03）→ 改註解的 checklist 寫明「換掉哪幾行、保留哪一行」。
+  - snippet 的關鍵值要寫進程式碼（P3.6-06：專屬 email 只寫在大綱註解，學習者照抄既有測試的 email → 撞名）。
+- **導師失誤（不要再犯）：**
+  - P4-01：說 `gradlew dependencies` 會預先下載 jar（錯，只有 POM——`--offline` 實測抓到）；curl 檢查點沒加 `--max-time`；
+    說 `000`＝「連不上（拒絕）」（這台是逾時）；scratch build 預熱了整台 builder 共用的 BuildKit 快取，學習者沒經歷冷 build →
+    **在學習者機器上做 Docker 實驗前，先想清楚會不會改變學習者之後要觀察的結果（必要時讓學習者先跑），並主動告知。**
+  - P4-02：Step 5 開頭寫 app `"8080:8080"`（同一則改成 `127.0.0.1`）；6a 的 `/readyz` 檢查點只驗得到 DB 那行（Redis 那行到 6e 才驗）；
+    `ports:` 那題沒先定義「發布」「`0.0.0.0`」就出選擇題。
+  - P3.6-04：「HV」（Hibernate Validator）沒定義就用，還寫進註解。
+  - P4-03：用「`switch` 兩個 `case 1:` 編譯不過」類比啟動期失敗 → 學習者記成編譯錯誤。**類比要對齊「何時失敗」。**
+  - P3.6-01：步驟表與文字說明矛盾（Step 2／3 的「轉綠」）造成因果混淆。
+- **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
+  （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
 ## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
 
@@ -90,7 +82,7 @@
   **明文接受的剩餘 race：**「建立 alias V」與「序列剛好產生 V」同時進行 → READ COMMITTED 下兩邊都看不到對方 → 兩筆都 commit，
   alias 擁有者受害（`short_code` 先查）。接受理由：需要時間（~5 ms 視窗）與值同時巧合、無法刻意觸發（攻擊者不知道受害者未送出的 alias）、
   受害者第一次點就發現。**升級成登記表（方案 B：`codes(code PRIMARY KEY)`，兩路徑同交易寫入，注意 transaction poisoning → `ON CONFLICT DO NOTHING`）
-  的觸發條件：出現第三條寫入路徑（例如可修改 alias、P4-04 若釋放停用的 code），或偵測查詢找到碰撞。**
+  的觸發條件：出現第三條寫入路徑（例如可修改 alias；P4-04 已定案：停用的 code 永不釋放，不構成觸發），或偵測查詢找到碰撞。**
   偵測查詢：`SELECT ... FROM urls a JOIN urls s ON s.short_code = a.custom_alias WHERE a.id <> s.id`（dev DB 2026-10-16：0 筆）。
   未選 C（alias 須含非 Base62 字元＋`CHECK`）：犧牲命名自由且對既有 alias 是 breaking change。「改成先查 alias」不是修法（受害者換人）。
   守門測試：`GeneratedCodeAliasCollisionIntegrationTest`（真序列：偷看 `n = nextId()`、alias = `Base62(n+2)`；**不可用 `setval` 往回撥**——
@@ -192,7 +184,7 @@
   ③ `requestId` 放**最外層 servlet filter**（security chain `-100` 之前）——401/429 在 security chain 內就回應，interceptor/controller 拿不到；
   `userId` 最早只能在 `JwtAuthenticationFilter` 之後 put。兩個 key 誕生時間不同，別混成一個位置（學習者首答「驗證與限流之後」）。
   ④ **`requestId` 一律自己產生（選項 A），不吃 client 的 `X-Request-Id`**；回應 header 帶回 `X-Request-Id`。
-  **升級觸發（選項 C）：P4 加 Nginx 時改成只信任可信 proxy 傳來的值（Nginx `$request_id`）**——與 `forward-headers-strategy` 同一時機、同一原則
+  ~~升級觸發：P4 加 Nginx 時改成信任 proxy 傳來的值~~ → **P4-06 重新決定（2026-11-07，學習者選 C）：app 照舊自己產生，nginx 用 `$upstream_http_x_request_id` 記進 access log**（id 往外流、不用信任外來 header）；「nginx 產生、app 採用」登記為 **B-12**（觸發：第二個服務）
   ⑤ MDC 底層是 Logback 1.5.32 `LogbackMDCAdapter:47` 的普通 `ThreadLocal`（非 Inheritable）；清理必須在 `finally`
   ⑥ **MDC 生命週期由最外層 `RequestIdFilter` 的 `finally { MDC.clear(); }` 統一負責**（選項 B：結構兜底、不靠每個 put 的人記得 remove）；
   內層只 put。`clear()` 依賴「我在最外層」→ 註解寫在 `clear()` 那行；`JwtAuthenticationFilter` 的 put 旁也註明「不需要 remove」
@@ -341,6 +333,48 @@
   （**2026-11-02 scratchpad 實測**：`new ObjectMapper()` → 多出 `"properties":null`，有擴充欄位時巢狀成 `"properties":{"errors":[…]}`；
   `Jackson2ObjectMapperBuilder.json().build()` → 沒有 `properties`、`errors` 在頂層）；`spring.mvc.problemdetails.enabled` 的 `ProblemDetailsExceptionHandler` 是 `@ConditionalOnMissingBean(ResponseEntityExceptionHandler.class)`
   （`WebMvcAutoConfiguration:673-682`）→ 自己 extends 後不需要開這個 property
+- **URL soft delete（P4-04，2026-11-04 – 11-06 完成，筆記 `P4-04-soft-delete-and-cache-eviction.md`）：** 4 步：① `resolveForRedirect`＋`RedirectTarget`（重構）② cache port＋ArchUnit（重構）
+  ③ redirect 檢查 `is_active`＋決定回應碼 ④ 擁有者停用端點＋逐出 cache。開課時發現：**redirect 兩條路徑都不看 `is_active`**（DB 路徑只查過期，`Url.isAvailable()` 無人呼叫）。
+  ① 決策：`RedirectTarget(Long id, String originalUrl)` 放 **`domain/model`**（前提：cache port 照 `UrlRepository` 慣例放 `domain/port`——Step 2 若改放 application 要重評；
+  學習者首答 `application/dto`，「型別放在所有使用者裡最內層」的三步法＋`UrlStatsResponse` 對照後答對）；**`RedisCacheService.get` 直接回傳 `RedirectTarget`**（學習者選 B：在半空 `Url` 誕生處消滅它）；
+  `set(code, Url)` 不變（要 `expiresAt` 算 TTL）；`CachedUrl` 保留不併入 `RedirectTarget`（§F8：不序列化 domain 型別）；參數改名 `code`。
+  **Step 1 完成（2026-11-04，commit `04804a5`）。**
+  ② **Step 2（2026-11-05，156 綠＋`check`）：** port `domain/port/UrlCache`（`get(code)` → `Optional<RedirectTarget>`、`set(code, Url)`；get／set 型別不對稱是刻意的——set 要 `expiresAt`）；
+  `evict` 留到 Step 4 連同測試加。ArchUnit 選 B：`application_does_not_depend_on_infrastructure`（先加、實測紅 4 處：constructor 參數／欄位／`get`／`set` 呼叫）＋
+  `domain_does_not_depend_on_outer_layers`（`resideInAnyPackage`，一開始就綠）。未選 `layeredArchitecture()`：今天會紅在 **`AuthController`（interfaces）→ `JwtTokenProvider`（infrastructure）**
+  ——候選問題，未登記。ArchUnit 讀 bytecode：**沒用到的 import 不算依賴**（mutation 要真的用到型別）。
+  預測題「第二個 `UrlCache` 實作＋`@Component`」學習者答「Spring 隨便挑一個」→ 實際是啟動失敗（`NoUniqueBeanDefinitionException`）——又一個「編譯過、啟動才失敗」（同 P4-03 ambiguous handler）
+  （commits `ea5cd85`、`bb74e72`）
+  ③ **Step 3（2026-11-05，159 綠＋`check`）：** 軟刪除理由（學習者兩題預測都對）：硬刪除 → `click_events` `ON DELETE CASCADE` 清掉統計；
+  釋放 alias → 舊傳單轉去陌生人（同 P3.5-01 的傷害）。**定案：停用的 code 永不釋放**（列還在 → UNIQUE 照擋）→ 不構成 P3.5-01「改登記表」的觸發條件。
+  代價：每條讀取路徑都要過濾 `is_active`。回應 **410 ＋ 新 type `/problems/url-deactivated`、title `"URL Deactivated"`**（學習者選 C，additive）；
+  不選 404：alias 建立的 409 已洩漏存在，藏不住；不選沿用 `url-expired`：type 說謊（client 可能提示延長期限）。
+  `findAndCache` 順序：**停用 → 過期 → `set`**（停用優先：延長期限救不回停用的連結；`set` 在最後：寫進 cache 後命中路徑不檢查）。學習者自行把 `ifPresent`＋`map` 合成一個 `map`（等價）。
+  測試：`UrlServiceTest` T1（`never().set` 才是承重斷言——mutation 把 `set` 移前時 `assertThatThrownBy` 照綠）、T2（停用＋過期 → Deactivated）、
+  `RedirectControllerTest` T3（`$.type`＋`$.title`）；三個 mutation 都看過紅。整合測試留到 Step 4。停用的 410 不記點擊（同過期）（commits `7b9d74a`、`4db8b29`）
+  ④ **Step 4 決策（2026-11-05，學習者拍板）：** 端點 **`DELETE /api/urls/{code}` → 204**（選 A，對照 Google AIP-164 軟刪除用標準 Delete；未選 PATCH `{"active":false}`＝提前承諾復原、
+  未選 `POST …/deactivate`＝URL 帶動詞）。`UrlService.deactivate(code, email)`：`findByCodeIncludingExpired`（過期也能停用；`resolveForRedirect` 給不了 `isOwnedBy`＝Step 1 的型別擋下）
+  → 擁有者檢查（找不到請求者／非擁有者同為 403，同 stats；**擁有者檢查在停用狀態檢查之前**，否則可探測）→ `Url.deactivate()`＋`save`。
+  **重複停用 → 204（選 A，Azure 派）**：學習者先問「冪等是不是就要 A」→ 更正：冪等＝伺服器狀態（RFC 9110 §9.2.2；Zalando #149「不要求相同狀態碼」）。
+  業界對照（2026-11-05 讀原文）：Azure「DELETE 不存在也回 204、不要 404」；Google AIP-135／164「預設 404，`allow_missing=true` 才成功」；Zalando #148「失敗 404，traceably deleted 410」。
+  未選 410（D，合理）：第一個 client 重試不用特別處理較實用。
+  **evict：** port 加 `evict(Url)`（選 B：key 組法只有 adapter 知道）；**清 shortCode＋alias 兩個 key**（key＝請求時的 code，預測題答對）。
+  **evict 在 commit 之後 → `deactivate` 不加 `@Transactional`**（`saveAndFlush` 自帶交易、return 前 commit）；預測題答對「commit 前 evict → 讀到 true（MVCC 讀不被寫擋）→ 寫回 cache」。
+  **剩餘競態明文接受（選 A）：** redirect `SELECT`（commit 前）→ `COMMIT` → `evict` → redirect `set` → 舊值最多 12h；擁有者再停用一次可修（所以**重複停用也照樣 evict**）。
+  升級觸發：停用被用於緊急下架（檢舉釣魚）→ 延遲二次刪除。未選縮短 TTL（全體命中率換罕見情況）
+  **Step 4 實作（commit `88183c6`，164 綠＋`check`）：** `Url.deactivate()`；`RedisCacheService.evict` 一次 `DEL` 兩個 key；`UrlController` `@ResponseStatus(NO_CONTENT)`＋`@DeleteMapping`。
+  測試：`UrlDeactivationIntegrationTest`（`userService.register`＋`generateShortUrl`＋`jwtTokenProvider.generateToken` 建資料——避開三個限流端點；
+  兩個 key 的前提斷言 → 用 alias 停用 → 兩個 code 都 410；mutation：拿掉 short code 那行 → `expected:<410> but was:<302>`）、
+  `UrlServiceTest` U1（captor：**抓的是參照，看不到「先 save 再 deactivate」的順序錯誤**→ 由 I1 守）／U2（已停用：`never().save`＋仍 `evict`）／U3（非擁有者：`verifyNoInteractions(mockUrlCache)`）、
+  `UrlControllerTest` C1（`principal(...)`）。mutation 全看過紅。課中錯誤：測試名與斷言不符兩次（T2 `shouldThrowExpired`、C1 `shouldReturn403`）→ 名字也要驗收；
+  學習者問「U1～U3 是不是放整合測試」→ 測試計畫表要寫清楚**檔案**欄。`Url.isAvailable()` 仍無人呼叫（未動）
+  **插曲（2026-11-07，P4-05 開課前，學習者要求深入第 ⑦ 點）：** MVCC、列鎖、隔離等級、異常家族（dirty read／read skew／lost update／write skew 對到 P3-02、P3.5-01）。
+  做法 2 程式碼：`TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() { afterCommit() {...} })`——介面方法全是 `default` → 不能寫 lambda（spring-tx 6.2.16 javap）。
+  **兩種做法怕的危險改動相反（P4-04 課中只比了「多一個 API」）：** 做法 1 被**加上** `@Transactional` → 靜默（只在競態時留舊值，測試測不到）；
+  做法 2 被**刪掉** → `registerSynchronization` 當場 `IllegalStateException`（`TransactionSynchronizationManager:276-277`；`save` 已自行 commit → 每次 500、cache 沒清、I1 立刻紅）→ 大聲失敗。
+  維持做法 1＋承重註解。`afterCommit` 丟例外會傳回呼叫端（Javadoc；DB 已 commit → 500），兩種做法一樣，屬 B-08。
+  學習者答錯兩題（都是少知道一個事實）：沒交易時登記 → 答「靜默不執行」；lost update 交錯 → 答「被列鎖擋住報錯」（列鎖只在交易期間、只讓寫入排隊不報錯）。
+  **候選設計債：** 日後加「修改 URL」寫入路徑時，`save` 整列寫回會 lost update（edit 悄悄取消停用）→ 屆時用 `@Version` 樂觀鎖或只更新變動欄位的 `UPDATE`
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
@@ -472,11 +506,12 @@
   （`ServletContextInitializerBeans:242-254`），預設看不到 → 這個不變式只能靠 ArchUnit（P2.5-07）守
   ③ 坑 2 是**誤攔不是繞過**：`POST /api/urls/` 與 `POST /API/URLS` 都會 404（Boot 3 關閉 trailing-slash 比對、
   路徑比對 case-sensitive）。對外別講成安全漏洞。真正會炸的時機是**第一次加 `/api/urls` 底下的 POST 子資源**
-  （最可能是 P4-04 若做成 `POST /api/urls/{id}/deactivate`）。
+  （最可能是 P4-04 若做成 `POST /api/urls/{id}/deactivate`）。→ 已不成立：`RateLimitFilter` 改用 `PathPatternRequestMatcher` 精確比對 `POST /api/urls`，
+  P4-04 也選了 `DELETE /api/urls/{code}`。
   ④ **決策：現在不要開 `server.forward-headers-strategy`。** 沒有 proxy 卻信任 `X-Forwarded-For`
   = 任何人可偽造 IP 繞過限流，並讓 in-memory map 無限成長（OOM）。等 **P4-06** 真有 Nginx 再開（P4-02 沒有加 Nginx），
   且選 `native`（Tomcat `RemoteIpValve` 有 `internalProxies` 信任清單；Spring `ForwardedHeaderFilter` **沒有**）。
-  **同一時機要一起做（P3-04 決策）：`X-Request-Id` 改成信任 proxy 傳來的值**（現在一律自己產生）。
+  ~~同一時機要一起做：`X-Request-Id` 改成信任 proxy 傳來的值~~ → P4-06 改成 nginx 記錄 app 回傳的 id（見 P3-04 段 ④、B-12）。**P4-06 已開 `native`**（信任清單＝Boot 預設私有網段）。
 - ⚠️ **`AntPathRequestMatcher` 在 Spring Security 6.5.8 已 `@Deprecated(forRemoval = true)`**——
   要寫路徑比對請用 `org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher`
   （`withDefaults()` 會自動處理 context path）。教學給 snippet 前先確認 API 現況。
@@ -524,8 +559,8 @@
   JSON 雙向轉換都封裝在 `RedisCacheService`，對外只出現 `Url`；`ObjectMapper` 用注入的（Spring 版已關
   `FAIL_ON_UNKNOWN_PROPERTIES`，自己 `new` 的預設是開）；value 解析失敗 → `Optional.empty()` 當 miss 退回 DB＋WARN（外部資料錯 → 降級）；
   `set` 序列化失敗 → 包成 `IllegalStateException` 往上丟（只有程式寫錯才會發生且必定重現 → fail fast 讓測試／CI 抓）。
-  **P4-04 加 `isActive` 不需升 v3**：缺欄位一律當 `true`（P4-04 前沒有任何停用管道）。版本號只留給 breaking change。
-  ⚠️ 實作後要更新 CLAUDE.md 的 cache key 描述。P4-04 soft delete 仍需 cache invalidation
+  版本號只留給 breaking change。~~P4-04 加 `isActive` 不需升 v3~~ → **P4-04 沒有把 `isActive` 放進 cache**：停用時 `evict`，DB 路徑先檢查停用才 `set`
+  → cache 裡只會有啟用中的連結；value 仍是 `{"id","originalUrl"}`、key 仍是 v2（CLAUDE.md 已更新）
 - **P3-01 設計決策（2026-10-01）：** 由 `RedirectController` 在查到 URL 後呼叫 `ClickService.record(urlId, ip, ua)`
   （查詢不帶副作用——放進 `findByShortCode` 會讓 P3-03 stats 查詢也算點擊）；`ClickService` 在 `application/service`，
   `@EnableAsync` ＋ `ThreadPoolTaskExecutorCustomizer` 在 `infrastructure/config/AsyncConfig`（不放 main class，避免 slice test 帶入）。
@@ -727,7 +762,7 @@
   原問題：手動 `mock(...)`／`openMocks` 沒有 strict stubs → stub 錯參數（`findByShortCode("b")`）因 `Optional.empty()` 預設值而假綠，學習者犯過兩次。
   **單元測試慣例（自 P3.5-07）：** `@ExtendWith(MockitoExtension.class)`＋`@Mock` 欄位；被測物在 `@BeforeEach` **手動 `new`**（不用 `@InjectMocks`）；
   `setUp` 不放 `when(...)`；`lenient()` 只用在說得出理由的單行。切換時浮出的無效 stub：0 個。Mockito 行為細節見上方「Mockito 地雷（P3.5-07）」
-- ⚠️ **待辦（2026-10-07，P3-02 收尾後；2026-10-16 掛到 P4-04 開工第一件事，§F9@10-16——P4-04 停用端點若用它查擁有者，cache 命中時 `userId == null` → 隨 cache 狀態忽好忽壞的 403）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
+- ✅ **已完成（P4-04 Step 1，commit `04804a5`；Javadoc 沒寫，改由型別表達）。原待辦（2026-10-07，P3-02 收尾後；2026-10-16 掛到 P4-04 開工第一件事，§F9@10-16——P4-04 停用端點若用它查擁有者，cache 命中時 `userId == null` → 隨 cache 狀態忽好忽壞的 403）：`UrlService.findByShortCode` 改名＋專用回傳型別。**
   現在的名字有三個問題：① 看不出 cache 命中時回傳的 `Url` **只有 `id`、`originalUrl`**（P3-02 主題 5 踩到的坑）、也看不出會擋過期；
   ② 也會用 alias 查，「ShortCode」名不副實（`UrlServiceTest` 已有參數改名 `code` 的 TODO）；③ 與 `UrlRepository.findByShortCode`
   同名但語意不同（後者只查 `short_code` 欄、不走 cache、回完整物件）。
@@ -1009,6 +1044,68 @@
 - **P4-03 已完成實作**（授課 2026-10-31 – 11-02；學習者自己 commit，message 由導師提供：Step 1 `9453f9b`、Step 2 `8c4ca5b`、Step 3 `33ef471`、Step 4 `539508f`（cause＋actuator 測試）＋註解修正；
   筆記 `P4-03-problem-details-error-contract.md`；全套 154 綠；Step 3 以 compose curl 驗過 401／429）。課中新增 **B-10**（constraint name 翻譯）、B-09 拿掉 `ErrorResponse`；
   CLAUDE.md 的架構段與「Error contract」設計決策已更新。**checkbox 由學習者自行勾選。** 決策 ①–⑪ 見架構決策「錯誤格式」。前緣 → **P4-04**（先還 §F9 的設計債）
+- **P4-04 已完成**（授課 2026-11-04 – 11-06；學習者自己 commit，message 由導師提供：`04804a5`、`ea5cd85`、`7b9d74a`、`88183c6`＋各 step 的 docs(tutor)；
+  筆記 `P4-04-soft-delete-and-cache-eviction.md`；全套 164 綠＋`check`）。學習者自己勾 checkbox。CLAUDE.md 架構段（port、ArchUnit 規則、最內層原則）、
+  redirect／cache 決策、新增「Soft delete」決策已更新。決策見架構決策「URL soft delete」。前緣 → **P4-05**（README；review 10-16 其他觀察：open redirect 立場、CORS 描述）
+- **P4-05 已完成**（2026-11-07；筆記 `P4-05-readme-and-technical-writing.md`；學習者授權導師直接 commit；**checkbox 由學習者自行勾選**；前緣 → **P4-06**）：學習者拍板 ① 優先讀者＝面試官（倒金字塔：讀得最少的人決定開頭）② API 段落＝端點表＋怎麼開 Swagger（Swagger 預設關、只有 `dev` profile 開，
+  GitHub 上看不到）；**不 commit OpenAPI 規格檔**（副本會過時；需要時用測試比對產生的與 commit 的）——候選 Backlog，觸發：有人需要細節卻無法自己跑後端（例：P4-06 部署後對外）。
+  1a 學習者抓到 Features 的 Analytics 誇大、經提示抓到「Custom Short Codes」用詞錯（short code ≠ alias）。**之後學習者要求「README 交給導師寫、自己確認」**（docs，非 `backend/src`）→
+  導師依骨架寫完整 README（第一屏一段話＋技術棧＋架構圖＋設計決策表、Quick start curl 流程、Local development、API 表＋錯誤 type 表、Design notes、Scope and known limitations），
+  並改 `analysis.md` §7 CORS 行（「Not configured」）。**open redirect 立場（學習者選 B）：README 寫「out of scope」＋下一步是建立時查威脅情資服務；登記 B-11**
+  （三層：自建清單＝幾乎擋不住；建立時查外部服務＝B-11，最難的是 fail open/closed 政策；轉址時查＝本地同步資料庫，學習者判斷太複雜 → 只寫成 B-11 的升級觸發）。
+  **Step 5 Quick start 實跑（2026-11-07，學習者要求導師代跑）：** `up -d --build --wait` 1 分 27 秒 Healthy；`alice@example.com` 在 dev DB 已存在（不同密碼）→ 409／401 連鎖；
+  換專屬 email／alias 重跑第 3～9 步全部符合（302、`allTimeClicks` 1、204、410 `url-deactivated`）。副作用：dev DB 多了 user 37、URL `cq`（已停用）；app 容器仍在跑（佔 8080）。
+  修正 README：`cp .env.example .env` 加註「first time only: overwrites」（導師跑時刻意跳過，否則會蓋掉學習者的 `.env`）。
+  學習者 LGTM 後要求中文版 → `README.zh-TW.md`（導師翻譯；兩檔頂端互相連結；「以英文版為準」的註記學習者要求拿掉）。結構逐項對齊（標題 26、表格列 31、程式碼區塊 14，指令只差 TOKEN 佔位字）。
+  **之後改 README 任一份都要同步另一份**（同「單一來源」的代價：翻譯是副本）。學習者選擇跳過 2 分鐘讀者測試。
+  `analysis.md` §7 其餘過時描述也對齊現況（學習者選 A）：refresh token（stub，B-01）、限流（三條規則、in-memory、B-02）、驗證 annotation（無 `@URL`）、URL 過濾（allowlist＋B-11）
+- **P4-06 進行中**（開課 2026-11-07，跳過暖身）：學習者雲端經驗「很久以前開過 VM」→ **當新手教，會一點 Linux**。網域在 **Cloudflare**（橘色雲＝第二層 proxy → Step 2 開頭先決定開不開，影響信任清單）。
+  路線：1 compose 加 proxy → 2 app 認真 IP（`forward-headers-strategy: native`＋`X-Request-Id` 信任，P2.5-03／P3-04 的觸發條件）→ 3 開 VM／防火牆／SSH 金鑰 → 4 裝 Docker、送程式 → 5 `.env`、網域、HTTPS → 6 外網驗收。Step 1–2 在本機、不花錢。
+  **決策：proxy ＝ Nginx（學習者選，理由：普及；導師原推薦 Caddy）**→ 代價：Step 5 要 certbot＋續約後 reload、`proxy_set_header` 手寫。
+  **Step 1 完成（2026-11-07，未 commit）**：`nginx/default.conf`（只有 `proxy_pass http://app:8080`，刻意不加 header）、compose `nginx:1.30-alpine` 綁 `127.0.0.1:80`、`depends_on app service_healthy`；
+  app 的 `ports:` 刪掉（導師建議 B：`exec` 仍可直連；留著＝主機經 docker-proxy 來源是閘道 `172.18.0.1`（dev DB 11-06 實測）→ 落在 Tomcat 內部 IP 範圍 → Step 2 後可偽造 XFF）。
+  學習者卡過：healthcheck 的 `CMD` 在哪執行（答主機；listen vs publish 沒分清）→ 推論＋追蹤表後懂了。
+  **導師失誤（再犯 P4-01）：** 預測 `127.0.0.1:8080` 會 `Connection refused`，這台實際 `curl: (28)` 逾時 → **這台機器連沒人聽的 localhost port 是逾時，檢查點預期要寫「逾時或拒絕」。**
+  Step 2 實測：經 nginx 的 redirect 記到 `172.18.0.5`（nginx 容器 IP）→ 限流 key 全世界共用。學習者選 C（只信直接連進來的自己的 proxy＝Tomcat `internalProxies`）。
+  **決策：Cloudflare 橘色雲（學習者選；導師推薦灰色雲，理由一層 proxy 就學得到信任模型；學習者未給理由）。** 鏈＝user → Cloudflare → nginx → app。
+  後續要做：nginx `realip`（`set_real_ip_from` Cloudflare 範圍＋`real_ip_header CF-Connecting-IP`）、app 只信 nginx；防火牆 80/443 只收 Cloudflare IP；SSL/TLS 模式必須 Full (strict)（Flexible＝Cloudflare→VM 明文）；
+  origin 憑證三選一（certbot HTTP-01／certbot DNS-01 `certbot-dns-cloudflare`／Cloudflare Origin CA）待 Step 5 決定。**Step 3／5 要提 Cloudflare Tunnel（`cloudflared`，不開任何入站 port）當替代方案**——它會拿掉 certbot 與防火牆白名單的學習量，讓學習者自己權衡。
+  決策：Cloudflare 範圍清單放 **nginx**（B；學習者先答「都可以」，用「Cloudflare 新增範圍那天」的流程 X／Y 情境後答對）——Tomcat 的 `internal-proxies` 是 regex（Boot 3.5.11 `ServerProperties.Remoteip:1069`，含 `172.16/12`、`100.64/10`），yaml 在 image 裡。
+  **2a 完成（2026-11-07，未 commit）**：`server.forward-headers-strategy: native`（學習者自己寫註解）＋`ForwardedHeadersIntegrationTest`（RANDOM_PORT、XFF `203.0.113.7`、`queryForList`＋`containsExactly` 在 `untilAsserted` 裡）；紅燈實驗做過；全套 165 綠＋spotless。
+  草稿錯誤：`untilAsserted` 裡沒斷言（只 `queryForObject`）、表名 `click_event`、沒斷言 302。**又一次**紅燈實驗後 yaml 沒改回（磁碟上仍是 `#`）→ 檢查點要求 `git diff`。
+  ⚠️ **Step 5 要提：** nginx 送 `X-Forwarded-Proto: https` → valve 讓 `request.isSecure()` 為 true → Spring Security 預設 HSTS（`max-age=31536000 ; includeSubDomains`，只在 secure 請求寫）開始出現 → 學習者 Cloudflare 網域的其他子網域若只有 HTTP 會被瀏覽器強制 HTTPS（先查證 Security 6.5.8 預設值）。
+  **2b／2c 完成（2026-11-07，未 commit）**：nginx `proxy_set_header X-Forwarded-For $remote_addr`（**覆蓋**，學習者選；附加在本機可偽造——實測 `1.2.3.4` 被採用，覆蓋後 `172.18.0.1`）；
+  `nginx/cloudflare-realip.conf`（22 行 `set_real_ip_from`＋`real_ip_header CF-Connecting-IP`，掛在 `/etc/nginx/`、不放 `conf.d/`）＋`default.conf` 的 `server` 內 `include`。
+  **正向檢查（暫時信任 `172.16.0.0/12`）抓到學習者漏寫 `real_ip_header`**——預設是 `X-Real-IP`，`nginx -t` 照過、偽造檢查照「過」→ 上 VM 會靜默失效。這個「暫時改 → 驗 → 改回 → `grep -c`」模式值得沿用。
+  指令地雷：zsh 貼上時在網址後的 `;` 前自動加 `\`（P4-02 同症狀）→ 指令裡網址後不要緊接 `;`（改多行 `for`）。新檔未追蹤時 `git diff` 看不到 → 用 `grep -c`。學習者會跳過「重跑檢查 2」這類收尾步驟（導師代跑：`172.18.0.1` ✓）。
+  🔴 **單檔 bind mount 地雷（導師踩到，2026-11-07）：** 這台是 **Docker Desktop（WSL 整合）**，單檔掛載經 `/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/...` 代理；
+  檔案被「寫新檔再改名」（導師 Edit 工具）取代後，`docker compose restart nginx` 直接失敗（`error mounting ... no such file or directory`，容器停住、站掛掉）→ `docker compose up -d --force-recreate nginx` 修復。
+  學習者用 IntelliJ 改同一檔案時 `restart` 沒出事。→ **之後改 nginx 設定的檢查點一律用 `up -d --force-recreate nginx`**（不用 `restart`／`reload`）。
+  學習者要求導師替兩個 nginx 檔加註解（只此一次）；問「清單是不是每次自動產生」→ 不是：產生一次、commit，Cloudflare 改範圍時重跑（指令寫在檔頭）。
+  **2d 決策：requestId 選 C（app 產生、nginx `log_format with_ids` 記 `$upstream_http_x_request_id`＋`$http_cf_ray`）；學習者對 B 有興趣 → 登記 B-12。** 實測 `rid=` 與回應 header 同一個 UUID。
+  **Step 1–2 commit（2026-11-07，學習者授權導師改 `RateLimitFilter` 的 TODO 註解並代為 commit）：** `e1c2fb0` feat(deploy)＋一個 docs commit（README 兩份、CLAUDE.md、analysis.md B-12、本檔）。
+  下一步 → **Step 3**（選雲端業者、機器大小、開 VM、防火牆、SSH 金鑰）：要提 Cloudflare Tunnel 當替代、防火牆 80/443 只收 Cloudflare（第二份清單，和 `cloudflare-realip.conf` 一起改）、記憶體（app 1g＋PG＋Redis vs 1 GB 免費機型）。
+  **Step 3 決策（2026-11-07）：** 3a＝**P（開 port、防火牆只收 Cloudflare）**，導師推薦；T（Tunnel）的觸發＝零入站或機器沒有公開 IP。學習者問「能不能全放 Cloudflare」→ 登記 **B-13**（Containers GA 2026-04、DB/Redis 只能用合作夥伴）。
+  3b＝**AWS `t4g.small`（ARM、2 GB）台北 `ap-east-2`**（導師推薦；B＝GCP e2-small x86 最單純）。3c 實測（幾乎無流量）：app 383 MB／PG 61／nginx 17／Redis 7 ≈ 470 MB＋OS／Docker ≈ 300 MB → 1 GB 太緊、2 GB 原設定可跑。
+  學習者有 **Raspberry Pi 4B 4 GB**（ARM、家用網路 → 走 T；當 P4-06 後的延伸）。市佔（Synergy 2026 Q3）AWS 26／Azure 19／Google 16。
+  ⚠️ Step 4 要處理：**arm64 image**（筆電是 x86）→ VM 上 build、或 buildx 跨平台＋registry。台北區域要 opt-in。AWS Organizations 會把 Free plan 升成 Paid（不可逆）→ 日常帳號用 IAM user＋MFA。
+  **導師失誤（3d-1）：** 照舊版主控台教「IAM user＋console 密碼」——2026 的 IAM「new experience」**不能建立有主控台登入的 IAM user**（AWS IAM docs `id_users.html`、`id_users_create.html`）；
+  學習者截圖：Security credentials 分頁沒有 Console sign-in／MFA 段落、左側只有 Roles／Policies／IAM users／Root access management。人用帳號 AWS 推 Identity Center，
+  但 organization instance 需要 AWS Organizations → **Free plan 自動升 Paid，且 Free Tier 額度立即失效**（AWS Billing `free-tier-plans.html`）。→ **雲端主控台的步驟先查證現況再教，不憑記憶。**
+  **學習者的帳號是「AWS (new)」新版體驗（2026-09 推出；AWS Account Management `sign-in-new.html`、`project-regions.html`、`activate-advanced-features.html`）：**
+  帳號＝project（`Assembly Required`）、**沒有 root user**（Builder ID＝Google/GitHub/Apple/Amazon 登入擁有 project）、IAM user 只能程式存取；
+  **Region 依聯絡地址國家自動指定且不可改（只有 us-east-2／eu-north-1／ap-southeast-2；台灣 → 雪梨 `ap-southeast-2`）**、不能用 opt-in 區域（台北）；EC2／EBS／VPC 在 Free Tier 清單內。
+  要台北 → 先升 Paid 再「activate advanced features」：**不可逆**、花費上限被移除、額度是否保留文件沒寫。AWS 自己的 assistant 也這樣回答（學習者轉貼）。
+  Paid plan 在新版可設每月花費上限（$20 起，到上限暫停 project）。→ 3b 的「台北價格」作廢，改查雪梨。MFA 要開在 Builder ID（AWS Settings）。
+  **Step 3 完成（2026-11-07）：** VM `i-0d491974fed9c3c9f`（`url-shortener`）、雪梨、`t4g.small`、Ubuntu 24.04.5（`aarch64`、1.8 Gi、19G）、20 GiB gp3、Credit Standard、IMDSv2 required、無 IAM role；
+  公開 IP `52.64.177.204` 為**自動指派**（stop/start 會換；reboot 不會）→ Step 5 決定 Elastic IP。SSH 金鑰：WSL `~/.ssh/url-shortener-aws`（學習者曾用 Bitwarden 產生、後來改回本機檔案，「當作沒有 Bitwarden」）。
+  Security group：22 ← `1.173.174.104/32`；443 ← prefix list `pl-051a9337dff8b52a4`（`cloudflare-ipv4`，15 筆、max 20，CloudShell `create-managed-prefix-list` 建）。80 未開（看 Step 5 憑證方式）。
+  學習者答對「防火牆限 Cloudflare 的主要理由＝不讓人繞過 Cloudflare（DDoS 等）」——realip 管正確性、防火牆管入口，縱深防禦。
+  ⚠️ 導師曾未經詢問掃學習者的家目錄（`/mnt/c/Users/*/.ssh`）→ 被拒絕。**專案以外的檔案先問再看。**
+  **Step 4 決策：image 由 GitHub Actions 在 ARM runner build、推 GHCR，VM pull。** repo `San-Zero/url-shortener` 是 **PRIVATE** → arm runner 吃每月免費分鐘數；GHCR package 預設 private → VM 要 classic PAT（`read:packages`，GitHub 文件：GHCR 只支援 classic）。
+  現有 `.github/workflows/ci.yml`（push main／PR、`./gradlew check`）。
+  本機只能測「偽造被忽略」（本機來源 `172.18.0.1` 不在 Cloudflare 範圍），信任 Cloudflare 的正向路徑要到 Step 6 在 VM 上驗。
+  待教地雷：Nginx 啟動時解析 `proxy_pass` 主機名一次 → app 容器重建換 IP 後 502（候選解：compose `depends_on.restart: true`，需實測）；`/readyz`、`/livez` 經 8080 對外可見；README Quick start 的 `localhost:8080` 要改（兩份 README 同步）。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

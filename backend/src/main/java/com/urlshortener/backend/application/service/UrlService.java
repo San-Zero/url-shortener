@@ -4,13 +4,17 @@ import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
+import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
+import com.urlshortener.backend.domain.exception.UrlNotFoundException;
+import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
+import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.port.UserRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
-import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.Set;
@@ -23,7 +27,7 @@ public class UrlService {
 
     private final UrlRepository urlRepository;
     private final UserRepository userRepository;
-    private final RedisCacheService cacheService;
+    private final UrlCache urlCache;
     private static final Set<String> RESERVED = Set.of(
             "error",
             "actuator",
@@ -42,10 +46,10 @@ public class UrlService {
             "assets",
             "docs");
 
-    public UrlService(UrlRepository urlRepository, UserRepository userRepository, RedisCacheService cacheService) {
+    public UrlService(UrlRepository urlRepository, UserRepository userRepository, UrlCache urlCache) {
         this.urlRepository = urlRepository;
         this.userRepository = userRepository;
-        this.cacheService = cacheService;
+        this.urlCache = urlCache;
     }
 
     @Transactional
@@ -111,25 +115,48 @@ public class UrlService {
                 .build();
     }
 
-    public Optional<Url> findByShortCode(String shortCode) {
-        return cacheService.get(shortCode).or(() -> findAndCache(shortCode));
-    }
-
     public Optional<Url> findByCodeIncludingExpired(String code) {
         return urlRepository.findByShortCode(code).or(() -> urlRepository.findByCustomAlias(code));
     }
 
-    private Optional<Url> findAndCache(String code) {
-        Optional<Url> storedUrlOptional = findByCodeIncludingExpired(code);
+    public Optional<RedirectTarget> resolveForRedirect(String code) {
+        return urlCache.get(code).or(() -> findAndCache(code));
+    }
 
-        storedUrlOptional.ifPresent(url -> {
+    private Optional<RedirectTarget> findAndCache(String code) {
+        return findByCodeIncludingExpired(code).map(url -> {
+            if (!url.isActive()) {
+                throw new UrlDeactivatedException("This url has been deactivated.");
+            }
             if (url.isExpired()) {
                 throw new UrlExpiredException("This url has expired.");
             }
-            cacheService.set(code, url);
+            urlCache.set(code, url);
+            return new RedirectTarget(url.getId(), url.getOriginalUrl());
         });
+    }
 
-        return storedUrlOptional;
+    // 不可加 @Transactional：evict 必須在 commit 之後。commit 之前 evict 的話，同時進來的 redirect
+    // 會讀到還沒 commit 的舊值（is_active = true）再寫回 cache。save 自己帶交易，return 時已經 commit
+    public void deactivate(String code, String requesterEmail) {
+        Url url = findByCodeIncludingExpired(code)
+                .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + code));
+
+        Long requesterId =
+                userRepository.findByEmail(requesterEmail).map(User::getId).orElse(null);
+
+        // 找不到請求者 → null → false → 403
+        if (!url.isOwnedBy(requesterId)) {
+            throw new UrlAccessDeniedException("You do not have permission to deactivate this URL.");
+        }
+
+        if (url.isActive()) {
+            url.deactivate();
+            urlRepository.save(url);
+        }
+
+        // 已經停用也照樣清：redirect 的 set 晚於上一次 evict 時，再停用一次就能修好
+        urlCache.evict(url);
     }
 
     private boolean isTaken(String code) {

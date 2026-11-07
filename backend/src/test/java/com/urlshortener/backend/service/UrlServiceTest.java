@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -14,11 +15,14 @@ import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
+import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
+import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
+import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.port.UserRepository;
-import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,14 +47,14 @@ public class UrlServiceTest {
     UserRepository mockUserRepository;
 
     @Mock
-    RedisCacheService mockRedisCacheService;
+    UrlCache mockUrlCache;
 
     UrlService service;
 
     @BeforeEach
     void setUp() {
         // 每個測試前都重新建立 → 測試之間不共享狀態
-        service = new UrlService(mockRepo, mockUserRepository, mockRedisCacheService);
+        service = new UrlService(mockRepo, mockUserRepository, mockUrlCache);
     }
 
     /**
@@ -209,21 +213,21 @@ public class UrlServiceTest {
      * 未 stub 的 repository 方法預設回 Optional.empty()，最後一樣落到 cache、回傳一樣的結果。
      */
     @Test
-    void findByShortCode_shouldReturnCachedUrlWithoutQueryingDb_whenCacheHit() {
+    void resolveForRedirect_shouldReturnCachedUrlWithoutQueryingDb_whenCacheHit() {
         // ── Arrange ──────────────────────────────
-        Url cached = Url.builder().id(1L).originalUrl("https://example.com").build();
+        RedirectTarget cachedTarget = new RedirectTarget(1L, "https://example.com");
         // 值不可能是 null → 用 Optional.of；ofNullable 會讓讀者以為這裡可能是 null
-        when(mockRedisCacheService.get("abc")).thenReturn(Optional.of(cached));
+        when(mockUrlCache.get("abc")).thenReturn(Optional.of(cachedTarget));
 
         // ── Act ──────────────────────────────────
-        Optional<Url> result = service.findByShortCode("abc");
+        Optional<RedirectTarget> result = service.resolveForRedirect("abc");
 
         // ── Assert ───────────────────────────────
         // assertThat(optional).isPresent() 失敗時會說「Optional 是空的」；
         // 寫成 assertThat(result.isPresent()).isTrue() 只會說 expected true but was false
         assertThat(result).isPresent();
-        assertThat(result.get().getId()).isEqualTo(cached.getId()); // §F8 之前，cache 命中拼出來的 Url 沒有 id
-        assertThat(result.get().getOriginalUrl()).isEqualTo(cached.getOriginalUrl());
+        assertThat(result.get().id()).isEqualTo(cachedTarget.id()); // §F8 之前，cache 命中拼出來的 Url 沒有 id
+        assertThat(result.get().originalUrl()).isEqualTo(cachedTarget.originalUrl());
 
         // ⚠️ 靈魂：命中路徑只能碰 Redis。
         //    比逐一寫 verify(mockRepo, never()).findByXxx(any()) 更強 —— repository 將來新增的方法也涵蓋。
@@ -238,7 +242,7 @@ public class UrlServiceTest {
      * 紅燈實驗：把 findAndCache 的 key 改回 url.getShortCode() → Argument(s) are different!（Wanted "my-blog"，實際 "b"）
      */
     @Test
-    void findByShortCode_shouldCacheUnderRequestAlias_whenFoundByAlias() {
+    void resolveForRedirect_shouldCacheUnderRequestAlias_whenFoundByAlias() {
         // ── Arrange ──────────────────────────────
         // shortCode "b" 與 alias "my-blog" 刻意不同 —— 兩者相同的話，分不出 key 用的是哪一個
         Url stored = Url.builder()
@@ -250,7 +254,7 @@ public class UrlServiceTest {
 
         // Mockito 預設值：沒 stub 的方法，回傳 Optional → Optional.empty()、數字 → 0、一般物件 → null。
         // 下面兩行即使刪掉結果也一樣（預設就是 empty），寫出來是為了讓「cache miss、short code 查不到」的情境一眼可見
-        when(mockRedisCacheService.get("my-blog")).thenReturn(Optional.empty()); // cache miss
+        when(mockUrlCache.get("my-blog")).thenReturn(Optional.empty()); // cache miss
 
         // ⚠️ 為什麼是 findByShortCode("my-blog") 而不是 findByShortCode("b")？
         //
@@ -270,14 +274,11 @@ public class UrlServiceTest {
         //    stub 了 service 從沒問過的參數（例如 "b"），那行 stub 永遠不會生效 ——
         //    測試照樣綠，只是因為預設值剛好也是 empty。跟上面那個 cache key bug 是同一個誤解：
         //    查詢用的永遠是「使用者傳進來的值」，不是「DB 裡存的值」。
-        //
-        //    容易搞混的根源：UrlService 的參數名叫 shortCode，裝的其實是「使用者打的 code（short code 或 alias）」。
-        //    TODO: 之後可考慮把 UrlService.findByShortCode / findAndCache 的參數改名為 code
         when(mockRepo.findByShortCode("my-blog")).thenReturn(Optional.empty()); // short code 查不到
         when(mockRepo.findByCustomAlias("my-blog")).thenReturn(Optional.of(stored)); // alias 查得到
 
         // ── Act ──────────────────────────────────
-        service.findByShortCode("my-blog");
+        service.resolveForRedirect("my-blog");
 
         // ── Assert ───────────────────────────────
         // Mockito 規則：只要有一個參數用了 matcher（captor.capture() 也是 matcher），其他參數也必須全是 matcher
@@ -286,9 +287,43 @@ public class UrlServiceTest {
         // 也不寫成 set("my-blog", stored)：那會多綁「必須是同一個物件」（Url 沒覆寫 equals），
         //   哪天寫入 cache 前先複製一份 Url，行為正確測試卻會紅 → over-specified
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
-        verify(mockRedisCacheService).set(eq("my-blog"), captor.capture()); // ⚠️ 靈魂：eq("my-blog")
+        verify(mockUrlCache).set(eq("my-blog"), captor.capture()); // ⚠️ 靈魂：eq("my-blog")
         assertThat(captor.getValue().getId()).isEqualTo(stored.getId());
         assertThat(captor.getValue().getOriginalUrl()).isEqualTo(stored.getOriginalUrl());
+    }
+
+    @Test
+    void resolveForRedirect_shouldThrowDeactivatedAndNotCache_whenUrlIsInactive() {
+        // ── Arrange ──────────────────────────────
+        Url inactive = Url.builder()
+                .id(1L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .isActive(false)
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactive));
+
+        // ── Act + Assert ─────────────────────────
+        assertThatThrownBy(() -> service.resolveForRedirect("b")).isInstanceOf(UrlDeactivatedException.class);
+        verify(mockUrlCache, never()).set(any(), any());
+    }
+
+    @Test
+    void resolveForRedirect_shouldThrowDeactivated_whenUrlIsInactiveAndExpired() {
+        // ── Arrange ──────────────────────────────
+        Url inactiveAndExpired = Url.builder()
+                .id(1L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .isActive(false)
+                .expiresAt(ZonedDateTime.now().minusDays(1))
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactiveAndExpired));
+
+        // ── Act + Assert ─────────────────────────
+        assertThatThrownBy(() -> service.resolveForRedirect("b")).isInstanceOf(UrlDeactivatedException.class);
     }
 
     @Test
@@ -310,7 +345,7 @@ public class UrlServiceTest {
 
         // ── Assert ───────────────────────────────
         assertThat(result).containsSame(expired);
-        verifyNoInteractions(mockRedisCacheService); // cache 不應該被碰到
+        verifyNoInteractions(mockUrlCache); // cache 不應該被碰到
     }
 
     @Test
@@ -332,6 +367,74 @@ public class UrlServiceTest {
 
         // ── Assert ───────────────────────────────
         assertThat(result).containsSame(stored);
-        verifyNoInteractions(mockRedisCacheService); // cache 不應該被碰到
+        verifyNoInteractions(mockUrlCache); // cache 不應該被碰到
+    }
+
+    @Test
+    void deactivate_shouldSaveInactiveUrlAndEvict_whenOwnerDeactivatesActiveUrl() {
+        // ── Arrange ──────────────────────────────
+        User owner = User.builder().id(10L).email("owner@example.com").build();
+        Url active = Url.builder()
+                .id(1L)
+                .userId(10L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(active));
+        when(mockUserRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+
+        // ── Act ──────────────────────────────────
+        service.deactivate("b", "owner@example.com");
+
+        // ── Assert ───────────────────────────────
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockRepo).save(captor.capture());
+        assertThat(captor.getValue().isActive()).isFalse();
+        verify(mockUrlCache).evict(active);
+    }
+
+    @Test
+    void deactivate_shouldEvictWithoutSaving_whenAlreadyInactive() {
+        // ── Arrange ──────────────────────────────
+        User owner = User.builder().id(10L).email("owner@example.com").build();
+        Url inactive = Url.builder()
+                .id(1L)
+                .userId(10L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .isActive(false)
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactive));
+        when(mockUserRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+
+        // ── Act ──────────────────────────────────
+        service.deactivate("b", "owner@example.com");
+
+        // ── Assert ───────────────────────────────
+        verify(mockRepo, never()).save(any());
+        verify(mockUrlCache).evict(inactive);
+    }
+
+    @Test
+    void deactivate_shouldThrowException_whenUserIsNotOwner() {
+        // ── Arrange ──────────────────────────────
+        User other = User.builder().id(99L).email("other@example.com").build();
+        Url active = Url.builder()
+                .id(1L)
+                .userId(10L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .build();
+
+        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(active));
+        when(mockUserRepository.findByEmail("other@example.com")).thenReturn(Optional.of(other));
+
+        // ── Act + Assert ──────────────────────────────────
+        assertThatThrownBy(() -> service.deactivate("b", "other@example.com"))
+                .isInstanceOf(UrlAccessDeniedException.class);
+        verify(mockRepo, never()).save(any());
+        verifyNoInteractions(mockUrlCache);
     }
 }

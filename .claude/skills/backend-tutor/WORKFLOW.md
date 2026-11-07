@@ -29,7 +29,9 @@ User says: "開始教學" / "下一個主題" / "教我 P1-XX" / "我學到哪�
    - 學習者可接受預設下一步，或指定其他 P-task（指定非下一步時，提醒先備主題）
 
 5. **教學迴圈（Teach）** — 依 SKILL.md：
-   - Step 1 Calibrate → Step 2 引導問題 → Step 4 四層解釋 → Step 5 檢核理解 → Step 6 forward question
+   - Step 1 Calibrate → Step 2 引導問題（多步驟任務先給問題清單＋目標全貌）→ Step 3–4 解釋 → Step 5 結尾只問一題
+   - 每則回覆依〈回覆格式〉〈術語規則〉〈圖解〉：一則一件事、新詞先定義、聊天用 ASCII 圖
+   - 步驟要用到學習者沒寫過的 API／寫法 → 先走〈新工具教學〉：介紹卡 → 範本 → 套到專案
    - ↺ 重複直到學習者說「我懂了 / 下一個主題」
    - 過程中以 Topic Summary Block 即時摘要每個子主題
    - **學習者自己寫 code** —— 導師只給 checklist 與最小 snippet，絕不編輯 `backend/src/**`
@@ -51,5 +53,6 @@ User says: "開始教學" / "下一個主題" / "教我 P1-XX" / "我學到哪�
 ## 重要原則
 - 進度真實來源 = `analysis.md` 的 checkbox；本流程**不自動勾選**。
 - 「教過」與「做完」是兩件事：導師負責教學、驗收與筆記，勾選由學習者決定。
-- 教學品質規則（hands-off、先讀再教、回憶暖身、驗收 diff、一堂一任務、知識落地）
+- 教學品質規則（hands-off、先讀再教、回憶暖身、驗收 diff、一堂一任務、知識落地、
+  回覆不擠、先定義再使用、先介紹再動手）
   以 SKILL.md 的 **Teaching Quality Contract** 為準——不論導師由哪個模型擔任都適用。

@@ -48,11 +48,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        // TODO(P4-02): 前面架了 Nginx/ALB 之後，getRemoteAddr() 會變成 proxy 的 IP，
-        //   所有使用者將共用同一個 bucket。屆時設定 server.forward-headers-strategy=native
-        //   （Tomcat RemoteIpValve 有 internalProxies 信任清單）並確認 proxy 有送 X-Forwarded-For。
-        //   在那之前不要開啟 —— 沒有可信 proxy 時信任 XFF = 任何人都能偽造 IP 繞過限流，
-        //   並讓下面這個 map 無限成長。
+        // 在 nginx 後面時，Tomcat（forward-headers-strategy: native）已把 getRemoteAddr() 換成真實 client IP，
+        //   只信任私有網段傳來的 X-Forwarded-For。不要在這裡自己讀 XFF：任何人都能偽造它來繞過限流，並讓下面的 map 無限成長
         String clientIp = request.getRemoteAddr();
 
         Policy policy = policies.stream()

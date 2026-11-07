@@ -5,6 +5,7 @@ import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
+import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import java.net.URI;
@@ -81,6 +82,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(UrlAccessDeniedException.class)
     public ProblemDetail handleAccessDenied(UrlAccessDeniedException ex) {
         return problem(HttpStatus.FORBIDDEN, "access-denied", "Access Denied", ex.getMessage());
+    }
+
+    @ExceptionHandler(UrlDeactivatedException.class)
+    public ProblemDetail handleUrlDeactivated(UrlDeactivatedException ex) {
+        return problem(HttpStatus.GONE, "url-deactivated", "URL Deactivated", ex.getMessage());
     }
 
     @ExceptionHandler(Exception.class)

@@ -3,7 +3,7 @@ package com.urlshortener.backend.interfaces.rest;
 import com.urlshortener.backend.application.service.ClickService;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
-import com.urlshortener.backend.domain.model.Url;
+import com.urlshortener.backend.domain.model.RedirectTarget;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -40,7 +40,7 @@ public class RedirectController {
                     @Header(name = "Location", description = "原始網址", schema = @Schema(type = "string", format = "uri")))
     @ApiResponse(
             responseCode = "410",
-            description = "短網址已過期",
+            description = "短網址已過期或已停用",
             content =
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
@@ -60,14 +60,14 @@ public class RedirectController {
     public ResponseEntity<Void> redirectToOriginal(@PathVariable String shortCode, HttpServletRequest request) {
         ZonedDateTime clickedAt = ZonedDateTime.now();
 
-        Url url = urlService
-                .findByShortCode(shortCode)
+        RedirectTarget redirectTarget = urlService
+                .resolveForRedirect(shortCode)
                 .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + shortCode));
 
-        clickService.record(url.getId(), clickedAt, request.getRemoteAddr(), request.getHeader("User-Agent"));
+        clickService.record(redirectTarget.id(), clickedAt, request.getRemoteAddr(), request.getHeader("User-Agent"));
 
         return ResponseEntity.status(HttpStatus.FOUND)
-                .location(URI.create(url.getOriginalUrl()))
+                .location(URI.create(redirectTarget.originalUrl()))
                 .build();
     }
 }
