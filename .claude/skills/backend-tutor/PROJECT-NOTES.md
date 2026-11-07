@@ -1133,7 +1133,7 @@
   zsh 貼上 `\;` 第三次 → 建議 oh-my-zsh `DISABLE_MAGIC_FUNCTIONS="true"`（學習者自行決定）。導師多次「通過的理由可能是錯的」提醒有效（realip 正向檢查、HSTS 改前改後）。
   本機只能測「偽造被忽略」（本機來源 `172.18.0.1` 不在 Cloudflare 範圍），信任 Cloudflare 的正向路徑要到 Step 6 在 VM 上驗。
   待教地雷：Nginx 啟動時解析 `proxy_pass` 主機名一次 → app 容器重建換 IP 後 502（候選解：compose `depends_on.restart: true`，需實測）；`/readyz`、`/livez` 經 8080 對外可見；README Quick start 的 `localhost:8080` 要改（兩份 README 同步）。
-- **B-17 完成實作與部署**（2026-11-07 – 11-08，跳過暖身；checkbox 由學習者自行勾）：
+- **B-17 已完成**（2026-11-07 – 11-08，跳過暖身；學習者已自行勾 checkbox；筆記 `B-17-production-hygiene-and-registration-toggle.md`；下一步建議 Phase 4 phase review → B-16）：
   **Step 1（VM 上手動，不改程式）：** 盤點（只有 smoke、`b`/`hello`，nginx log 除了學習者和 VM 自己沒有陌生 IP）→ 學習者註冊真帳號 id 2（`read -rs PW`，密碼不進歷史檔／對話）→
   交易內 `UPDATE urls SET user_id = 2 WHERE custom_alias = 'hello' AND user_id = 1`（id 寫死不用子查詢：email 打錯 → `NULL` → 孤兒列）→ 確認 0 列後 `DELETE` smoke（`ON DELETE SET NULL`）→ 外網 302＋stats 200。
   改擁有者不用清快取（`CachedUrl` 只有 id、originalUrl；通則：改到快取裡的欄位才要清，`original_url`／`is_active` 要清兩個 key）。
