@@ -1,0 +1,8 @@
+services:
+  app:
+    build: !reset null
+    image: ghcr.io/san-zero/url-shortener:${IMAGE_TAG:?請在 .env 設定要部署的 sha tag}
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
