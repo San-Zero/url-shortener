@@ -2,9 +2,11 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
+**Live:** <https://url.sanzero.me> — try `curl -sI https://url.sanzero.me/hello`
+
 A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request.
 
-**Stack:** Java 21 · Spring Boot 3.5 (Web, Security, Data JPA, Data Redis, Validation, Actuator) · PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5, Mockito, Testcontainers, ArchUnit · Gradle (Kotlin DSL), Spotless · Docker Compose · Nginx · GitHub Actions
+**Stack:** Java 21 · Spring Boot 3.5 (Web, Security, Data JPA, Data Redis, Validation, Actuator) · PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5, Mockito, Testcontainers, ArchUnit · Gradle (Kotlin DSL), Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
 
 ## Features
 
@@ -56,6 +58,30 @@ The dependency direction is a test, not a convention: `ArchitectureTest` (ArchUn
 | Clicks recorded `@Async`, best-effort | The redirect never waits for an INSERT | Clicks can be dropped when the queue is full or lost on restart |
 | Nginx in front; the app trusts `X-Forwarded-For` only from private-network peers | One entry point; per-client rate limits still work behind the proxy, and a forged header from anyone else is ignored | Behind Cloudflare, nginx keeps Cloudflare's IP ranges in a hand-maintained list ([details](#client-ip-behind-the-proxy)) |
 | Errors are RFC 9457 `application/problem+json` with a stable `type` | Clients branch on `type`, not on message text | Renaming a `type` is a breaking change |
+| Images built in CI on an ARM runner, deployed by commit tag (`sha-…`) | The VM runs exactly a tested commit; a rollback is a tag change | Every deploy restarts the only instance (a short outage) |
+
+## Deployment
+
+The live service runs on one AWS EC2 instance behind Cloudflare:
+
+```mermaid
+flowchart LR
+    user(["Browser / curl"]) -- "HTTPS" --> cf["Cloudflare<br/>TLS · DDoS protection"]
+    cf -- "HTTPS · Origin CA · Full (strict)" --> nginx
+    subgraph vm["AWS EC2 t4g.small (ARM) · Docker Compose"]
+        nginx["nginx<br/>real client IP from Cloudflare"] --> app["Spring Boot"]
+        app --> pg[("PostgreSQL")]
+        app --> redis[("Redis")]
+    end
+    ci["GitHub Actions<br/>ARM runner"] -- "sha-tagged image" --> ghcr[("GHCR")]
+    ghcr -.-> app
+```
+
+- Cloudflare terminates TLS for browsers; the instance's firewall accepts port 443 only from Cloudflare's IP ranges, so nobody can bypass it.
+- nginx takes the client IP from Cloudflare's header only when the connection really comes from Cloudflare, and passes a single trusted value on to the app ([details](#client-ip-behind-the-proxy)).
+- Merging into `main` builds an arm64 image and pushes it to GHCR tagged with the commit; the VM pins that tag in its `.env`.
+
+Deploy, rollback and maintenance steps: [`docs/deploy.md`](docs/deploy.md).
 
 ## Quick start (Docker Compose)
 
@@ -234,8 +260,9 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 
 ## Scope and known limitations
 
-- **Open redirect**: destinations are restricted to `http`/`https`, but they are not screened for malicious sites (no blocklist, no warning page). That is out of scope for this project; the likely next step is checking each new destination against a threat-intelligence service such as Google Safe Browsing.
+- **Open redirect**: registration is open and destinations are restricted to `http`/`https`, but they are not screened for malicious sites (no blocklist, no warning page). That is out of scope for this project; the likely next step is checking each new destination against a threat-intelligence service such as Google Safe Browsing.
 - **Single instance**: rate-limit buckets live in memory, so limits are per instance.
+- **Operations**: one VM, manual deploys, no database backups and no monitoring yet ([`docs/deploy.md`](docs/deploy.md#known-gaps)).
 - **Redis is required** for redirects: if it is down, redirects fail instead of falling back to the database.
 - **No refresh tokens**: `refreshToken` in the login response is always empty; log in again after 15 minutes.
 - **No CORS configuration**: browser apps on another origin cannot call the API yet.

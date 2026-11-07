@@ -2,9 +2,11 @@
 
 [English](README.md) | **繁體中文**
 
+**線上版：** <https://url.sanzero.me>——試試 `curl -sI https://url.sanzero.me/hello`
+
 一個用 **Java 21 / Spring Boot 3.5** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查。
 
-**技術棧：** Java 21 · Spring Boot 3.5（Web、Security、Data JPA、Data Redis、Validation、Actuator）· PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5、Mockito、Testcontainers、ArchUnit · Gradle（Kotlin DSL）、Spotless · Docker Compose · Nginx · GitHub Actions
+**技術棧：** Java 21 · Spring Boot 3.5（Web、Security、Data JPA、Data Redis、Validation、Actuator）· PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5、Mockito、Testcontainers、ArchUnit · Gradle（Kotlin DSL）、Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
 
 ## 功能
 
@@ -56,6 +58,30 @@ infrastructure   JPA adapters ───────► PostgreSQL 16 (schema by 
 | 點擊用 `@Async` 盡力記錄 | 轉址不必等 INSERT | 佇列滿了會丟棄點擊，重啟時佇列中的點擊會遺失 |
 | 前面放 Nginx；app 只相信私有網段直接連進來時帶的 `X-Forwarded-For` | 只有一個入口；在 proxy 後面仍能依 client 限流，其他人偽造的 header 會被忽略 | 經過 Cloudflare 時，Nginx 要手動維護 Cloudflare 的 IP 範圍清單（[細節](#proxy-後面的-client-ip)） |
 | 錯誤採 RFC 9457 `application/problem+json`，並有穩定的 `type` | client 依 `type` 分辨錯誤，不必解析訊息文字 | 改 `type` 的名字就是 breaking change |
+| image 由 CI 在 ARM 機器上 build，依 commit 的 tag（`sha-…`）部署 | VM 上跑的一定是測過的那個 commit；退版只要改 tag | 每次部署都會重啟唯一的 instance（短暫中斷） |
+
+## 部署
+
+線上服務跑在一台 AWS EC2 上，前面是 Cloudflare：
+
+```mermaid
+flowchart LR
+    user(["Browser / curl"]) -- "HTTPS" --> cf["Cloudflare<br/>TLS · DDoS protection"]
+    cf -- "HTTPS · Origin CA · Full (strict)" --> nginx
+    subgraph vm["AWS EC2 t4g.small (ARM) · Docker Compose"]
+        nginx["nginx<br/>real client IP from Cloudflare"] --> app["Spring Boot"]
+        app --> pg[("PostgreSQL")]
+        app --> redis[("Redis")]
+    end
+    ci["GitHub Actions<br/>ARM runner"] -- "sha-tagged image" --> ghcr[("GHCR")]
+    ghcr -.-> app
+```
+
+- 瀏覽器的 TLS 由 Cloudflare 處理；機器的防火牆只讓 Cloudflare 的 IP 範圍連 443，所以沒有人能繞過它。
+- nginx 只有在連線真的來自 Cloudflare 時，才採用 Cloudflare header 裡的 client IP，再把這一個可信的值交給 app（[細節](#proxy-後面的-client-ip)）。
+- merge 進 `main` 會 build arm64 的 image，以 commit 為 tag 推到 GHCR；VM 在 `.env` 裡指定要跑哪個 tag。
+
+部署、退版與維運步驟：[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md)。
 
 ## 快速開始（Docker Compose）
 
@@ -234,8 +260,9 @@ user ──► Cloudflare ──► nginx ────────────�
 
 ## 範圍與已知限制
 
-- **Open redirect**：目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。這超出本專案範圍；可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
+- **Open redirect**：任何人都能註冊；目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。這超出本專案範圍；可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
 - **只支援單一 instance**：限流的 bucket 存在記憶體裡，所以限制是以 instance 為單位。
+- **維運**：只有一台 VM、手動部署，目前沒有資料庫備份，也沒有監控（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
 - **轉址必須有 Redis**：Redis 掛掉時，轉址會失敗，不會退回查資料庫。
 - **沒有 refresh token**：登入回應裡的 `refreshToken` 永遠是空字串；15 分鐘後要重新登入。
 - **沒有 CORS 設定**：其他來源（origin）上的瀏覽器應用程式目前無法呼叫這個 API。

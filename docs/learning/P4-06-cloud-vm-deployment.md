@@ -1,13 +1,17 @@
-# 📚 學習筆記：部署到雲端 VM（上）——反向代理與 proxy 後面的 client IP
+# 📚 學習筆記：部署到雲端 VM——反向代理、proxy 後面的 client IP 與上線
 
-> **學習日期：** 2026-11-07（Step 1–2；Step 3–6 完成後補在本篇後半）
+> **學習日期：** 2026-11-07（Step 1–6 一天完成；§0–§11 寫於 Step 2 結束時，§12 起是 Step 3–6）
 > **涵蓋主題：** P4-06 Step 1–2：為什麼要 reverse proxy、Nginx vs Caddy、容器網路（listen vs publish、容器裡的 localhost）、
 > proxy 後面的 client IP 與信任模型、`server.forward-headers-strategy: native`（Tomcat `RemoteIpValve`）、XFF 覆蓋 vs 附加、
-> Cloudflare 橘色雲與 Nginx `realip`、requestId 往哪個方向流
+> Cloudflare 橘色雲與 Nginx `realip`、requestId 往哪個方向流；
+> Step 3–6：開 port vs Tunnel、選雲與規格、AWS 新版帳號、EC2／SSH／Elastic IP、prefix list 防火牆、GitHub Actions（ARM）→ GHCR、compose override、
+> Cloudflare Origin CA 與 HTTPS、`X-Forwarded-Proto` 與 HSTS、外網驗收、log 輪替
 > **學習者程度：** 雲端是新手（很久以前開過 VM），會一點 Linux；Spring／Docker 是 Intermediate（P4-01、P4-02 做過 image 與 compose）
 >
 > **成果：** `e1c2fb0` `feat(deploy): put nginx in front of the app and trust forwarded client IPs`、
-> `bda0f90` `docs: describe the nginx proxy and client-IP trust chain, add B-12`（全套 165 綠＋`spotlessCheck`）
+> `bda0f90` `docs: describe the nginx proxy and client-IP trust chain, add B-12`（全套 165 綠＋`spotlessCheck`）、
+> `1101c2a` `ci: build the arm64 image on main and push it to GHCR`（PR #10 → `3bb7b93`）、`84c74a3` 正式環境 compose override、
+> `510b21e` HTTPS（Origin CA）＋`X-Forwarded-Proto`、`d6d2d66` log 輪替。**上線：https://url.sanzero.me**
 
 ---
 
@@ -24,7 +28,20 @@
 9. [這堂課踩到的地雷](#9-這堂課踩到的地雷)
 10. [決策總表](#10-決策總表)
 11. [主題關聯圖](#11-主題關聯圖)
-12. [建議的下一步](#12-建議的下一步)
+12. [第二部分的整條線（Step 3–6）](#12-第二部分的整條線step-36)
+13. [流量怎麼進 VM：開 port 還是 Tunnel](#13-流量怎麼進-vm開-port-還是-tunnel)
+14. [選雲：先量記憶體，再挑機器](#14-選雲先量記憶體再挑機器)
+15. [AWS 新版帳號：照舊版教就會卡住](#15-aws-新版帳號照舊版教就會卡住)
+16. [開 VM：架構、點數、金鑰、固定 IP](#16-開-vm架構點數金鑰固定-ip)
+17. [防火牆：prefix list 與縱深防禦](#17-防火牆prefix-list-與縱深防禦)
+18. [部署管線：ARM 機器 build、GHCR、sha tag](#18-部署管線arm-機器-buildghcrsha-tag)
+19. [正式環境的 compose：override、`!reset`、新的秘密](#19-正式環境的-composeoverridereset新的秘密)
+20. [HTTPS：兩段加密與 Origin CA](#20-https兩段加密與-origin-ca)
+21. [`X-Forwarded-Proto` 與 HSTS：同一條原則的第二次](#21-x-forwarded-proto-與-hsts同一條原則的第二次)
+22. [外網驗收與上線後的衛生](#22-外網驗收與上線後的衛生)
+23. [決策總表（Step 3–6）](#23-決策總表step-36)
+24. [地雷與導師失誤（Step 3–6）](#24-地雷與導師失誤step-36)
+25. [建議的下一步](#25-建議的下一步)
 
 ---
 
@@ -622,17 +639,400 @@ B-02 Redis buckets (IPv6 /64, bucket expiry) ◄── per-client keys now work 
 
 ---
 
-## 12. 建議的下一步
+## 12. 第二部分的整條線（Step 3–6）
 
-1. **實作（P4-06 Step 3）：** 選雲端業者（AWS EC2 或 GCP Compute Engine）、機器大小（app 1 GB＋PostgreSQL＋Redis，免費 1 GB 機型裝不下）、
-   開 VM、防火牆（22 只收自己的 IP；80／443 只收 Cloudflare——Cloudflare 清單的第二份副本）、SSH 金鑰登入。
-   也要比較 **Cloudflare Tunnel**（VM 不開任何入站 port、不需要 certbot）。
-2. **閱讀：** Spring Boot how-to「Use Behind a Front-end Proxy Server」；nginx `ngx_http_realip_module`、`ngx_http_proxy_module` 文件；
-   Cloudflare「Restoring original visitor IPs」與 SSL/TLS encryption modes（Full (strict) vs Flexible）。
-3. **思考：**
-   - Step 5 Nginx 會送 `X-Forwarded-Proto: https`，`native` 會讓 `request.isSecure()` 變成 true。Spring Security 有哪些行為只在 secure 請求才出現？對你 Cloudflare 網域上的其他子網域有什麼影響？
-   - `/readyz`、`/livez` 經過 Nginx 對外公開了。它們會洩漏什麼？該不該在 Nginx 擋掉？
-   - IPv6 下一個 client 能擁有整個 `/64`：限流 key 用完整 IPv6 位址，會發生什麼事？（B-02）
+---
+
+**最後上線的樣子（https://url.sanzero.me）：**
+
+```mermaid
+flowchart LR
+    user(["Browser / curl"]) -- "HTTPS" --> cf["Cloudflare edge<br/>TLS · DDoS · Always Use HTTPS"]
+    cf -- "HTTPS :443 · Origin CA · Full (strict)" --> sg
+    subgraph aws["AWS Sydney · EC2 t4g.small (ARM, 2 GB) · Elastic IP"]
+        sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP"}}
+        sg --> nginx["nginx<br/>realip · X-Forwarded-For/Proto"]
+        nginx -- "HTTP :8080" --> app["app (sha tag)"]
+        app --> pg[("PostgreSQL")]
+        app --> redis[("Redis")]
+    end
+    gha["GitHub Actions<br/>ARM runner"] -- "sha-tagged image" --> ghcr[("GHCR")]
+    ghcr -. "docker pull" .-> app
+```
+
+| Step | 做了什麼 | 解開 §0 的第幾題 |
+|------|---------|----------------|
+| 3 | 選流量入口、雲端、規格；開 VM、SSH 金鑰、防火牆 | #4、#6 |
+| 4 | VM 裝 Docker；CI 在 ARM 機器 build image 推 GHCR；正式環境的 compose override；VM 上產生新的秘密 | #1、#5 |
+| 5 | Elastic IP、網域、Origin CA 憑證、nginx 443、Cloudflare Full (strict)、`X-Forwarded-Proto` | #2 後半 |
+| 6 | 外網驗收；log 輪替 | 全部 |
+
+**名詞表（第二部分）**
+
+| 名詞 | 全名／中文 | 白話定義 | 出現在 |
+|------|-----------|---------|--------|
+| inbound／outbound | 入站／出站 | 外面主動連進來的連線／VM 主動往外連的連線 | §13 |
+| Cloudflare Tunnel | — | VM 上的 `cloudflared` 主動連到 Cloudflare，請求沿著這條連線送進來；VM 不必開任何入站 port | §13 |
+| AMI | Amazon Machine Image | VM 開機用的作業系統映像檔；架構（x86／ARM）要和機型一致 | §16 |
+| burstable／CPU credit | 可爆發／CPU 點數 | `t` 系列平常只保證一小部分 CPU，閒置存點數、忙時用點數全速跑 | §16 |
+| IMDSv2 | Instance Metadata Service v2 | VM 向 AWS 查自身資訊時必須先拿 token，擋掉一類 SSRF 攻擊 | §16 |
+| host key／TOFU | 主機金鑰／Trust On First Use | 伺服器證明「我是我」的金鑰；第一次連線時信任並記進 `known_hosts` | §16 |
+| Elastic IP | — | 屬於帳號的固定公開 IP；綁著或沒綁都照收公開 IPv4 費 | §16 |
+| prefix list | 受管理的前綴清單 | 有名字的 IP 範圍清單，security group 規則可以引用；配額按 max-entries 計 | §17 |
+| CloudShell | — | AWS 主控台裡的瀏覽器終端機，內建已登入的 AWS CLI | §17 |
+| defense in depth | 縱深防禦 | 每層各管一件事，一層失效另一層還在 | §17 |
+| Builder ID | AWS Builder ID | AWS 新版帳號的擁有者身分（用 Google／GitHub／Apple／Amazon 登入） | §15 |
+| AWS Organizations | — | 管理多個 AWS 帳號的功能；Free plan 加入會自動升 Paid、額度立即失效 | §15 |
+| GHCR | GitHub Container Registry | GitHub 存 Docker image 的地方；private repo 推的 image 預設 private | §18 |
+| classic PAT | Personal Access Token（classic） | GitHub 的舊版個人權杖；GHCR 只支援這種，權限只能粗分（`read:packages`） | §18 |
+| `GITHUB_TOKEN` | — | 每次 workflow 執行時 GitHub 臨時發的權杖，跑完就失效 | §18 |
+| tag／digest | 標籤／摘要 | tag 是可移動的名字（`latest` 會移動、`sha-…` 綁 commit）；digest 是內容的雜湊，永遠不變 | §18 |
+| override file | 覆蓋檔 | 第二個 compose 檔，只寫差異，後讀的蓋過先讀的；`ports`／`volumes` 會附加 | §19 |
+| `!reset` | — | compose 合併時「把前一個檔案的這個欄位整個清掉」的 YAML 標記 | §19 |
+| command substitution | 指令替換 | shell 先執行 `$(...)` 裡的指令、再用輸出取代它；編輯器不會做這件事 | §19 |
+| Origin CA | — | Cloudflare 發給 origin 的免費憑證，只有 Cloudflare 信任，效期最長 15 年 | §20 |
+| ACME／HTTP-01／DNS-01 | — | Let's Encrypt 自動發證的協定／用 port 80 證明控制網域／用 DNS 紀錄證明（B-14） | §20 |
+| HSTS | HTTP Strict Transport Security | 回應 header，要瀏覽器在 `max-age` 內只用 HTTPS；`includeSubDomains` 連子網域一起 | §21 |
+| PoP | Point of Presence | CDN 的機房；`CF-Ray` 結尾的機場代碼（`SJC`＝聖荷西）就是哪一個 | §22 |
+| log rotation | log 輪替 | 檔案到上限就換新檔、刪最舊的；Docker 預設的 json-file 不做 | §22 |
+| YAML anchor | 錨點 | `&name` 替一段設定取名字，`*name` 貼過來 | §22 |
+
+---
+
+## 13. 流量怎麼進 VM：開 port 還是 Tunnel
+
+---
+
+**核心概念**
+入口有兩種：讓 Cloudflare **連進來**（開 443），或讓 VM **連出去**（Tunnel）。選開 port（P），因為憑證與防火牆白名單正是這一步最值得學的。
+
+**實際應用**
+
+```
+P (open ports):  user ──► Cloudflare ──inbound :443──► firewall (Cloudflare only) ──► nginx
+T (Tunnel):      user ──► Cloudflare ◄──outbound── cloudflared on VM ──► nginx
+```
+
+| | P（選） | T |
+|---|---|---|
+| 防火牆 | 443 只收 Cloudflare 的 15 段 IPv4 | 不開 80／443 |
+| VM 上的憑證 | 要（§20） | 不用 |
+| `cloudflare-realip.conf` | 照用 | 改成信任 `cloudflared` 容器 |
+| 學到的 | TLS、白名單（到哪都用得到） | 零入站架構 |
+
+T 的觸發條件：**想要零入站 port，或機器沒有公開 IP**（學習者的 Raspberry Pi 4B 4 GB 在家用網路 → 之後走 T）。
+
+學習者問「能不能整組放 Cloudflare」：app 可以放 Cloudflare Containers（2026-04 GA，要 Workers 付費方案、前面一定要 Worker、閒置休眠 → JVM 冷啟動），**PostgreSQL／Redis 不行**（容器磁碟是暫時的，Cloudflare 沒有自家 Postgres，只能用 PlanetScale／Neon／Supabase）。那就沒有 VM，P／T 都不適用 → 登記 **B-13**。
+
+**一句話記憶法**
+> P 是開一扇只認 Cloudflare 的門，T 是自己打電話出去不開門。
+
+---
+
+## 14. 選雲：先量記憶體，再挑機器
+
+---
+
+**核心概念**
+規格不是猜的：在本機用 `docker stats` 量出實際用量，再決定買多大的機器。
+
+**運作原理**
+- 本機（幾乎沒流量）：app 383 MB、PostgreSQL 61、nginx 17、Redis 7 ≈ **470 MB**；VM 上還有作業系統＋Docker ≈ 300 MB；JVM heap 上限 768 MB 會隨流量長。
+- 1 GB 機型（GCP e2-micro 永久免費、Azure 12 個月免費的 B 系列）：要把 app 壓到 512 MB＋加 swap，用穩定性換免費 → 不選。
+- 2 GB：AWS `t4g.small`（ARM）／GCP `e2-small`（x86），台灣機房都約 $14／月。
+
+| | AWS | GCP | 其他 |
+|---|---|---|---|
+| 市佔（Synergy 2026 Q3） | 26% | 16%（Azure 19% 第二） | — |
+| 免費 | 新帳號額度 $100–200，Free plan 最多 6 個月 | $300／90 天；e2-micro 永久免費（美國） | Oracle 永久免費 ARM 2 核 12 GB（低用量會被回收） |
+| 選 | **`t4g.small`（學習者選 A）** | 最單純（x86，image 直接能用） | — |
+
+選 ARM 的代價：筆電（x86）build 的 image 不能直接跑 → §18 讓 CI 在 ARM 機器上 build。
+
+上 VM 後實測：總 1.8 Gi，跑起來四個容器約 390 MB，`available` 969 Mi。`free` 欄只剩幾十 MB 不用怕——Linux 拿閒置記憶體當磁碟快取，要看的是 **`available`**。
+
+**一句話記憶法**
+> 先量再買；看 available，不看 free。
+
+---
+
+## 15. AWS 新版帳號：照舊版教就會卡住
+
+---
+
+**核心概念**
+2026-09 起新註冊的是「AWS (new)」：帳號叫 project、**沒有 root user**、**IAM user 不能登入主控台**、**Region 自動指派且不能改**。
+
+**運作原理**
+- 擁有者是 **Builder ID**（Google／GitHub／Apple／Amazon 登入）→ MFA 開在 Builder ID 上（AWS Settings）。
+- IAM user 只能給程式用（AWS IAM 文件：「in our new experience, you cannot create IAM users with console access」）。人用帳號 AWS 推 Identity Center，但它需要 AWS Organizations → **Free plan 自動升 Paid、Free Tier 額度立即失效** → 本帳號只用 Builder ID＋MFA。
+- Region 依聯絡地址的國家決定（只有俄亥俄／斯德哥爾摩／雪梨），**台灣 → 雪梨**。要台北得先升 Paid 再「activate advanced features」，**不可逆**、花費上限被移除 → 學習者選留在雪梨（B 的觸發：真的有台灣使用者在意延遲）。
+
+**常見誤解**
+- ❌ 誤解：網路上「先建一個管理員 IAM user、平常不用 root」的教學一定適用。
+- ✅ 正解：雲端主控台變化很快；這次的步驟一半是舊版的。**先查官方文件或看實際畫面，再照做。**
+
+**一句話記憶法**
+> 雲端主控台以「今天的畫面」為準，不以教學文章為準。
+
+---
+
+## 16. 開 VM：架構、點數、金鑰、固定 IP
+
+---
+
+**實際應用**
+
+| 設定 | 選擇 | 理由 |
+|------|------|------|
+| AMI | Ubuntu 24.04 LTS，**64-bit (Arm)** | 架構要和 `t4g` 一致，選 x86 清單裡就沒有 `t4g` |
+| Credit specification | **Standard** | 預設 Unlimited：點數用完繼續全速、超出另收費；Standard 只降速 |
+| Default AWS service access | 不勾 | VM 不呼叫 AWS 服務 → 不給權限 |
+| SSH 來源 | **My IP**（精靈預設是 `0.0.0.0/0`） | 22 對全世界開 → 幾分鐘內被掃 |
+| 磁碟 | 20 GiB gp3 | image＋資料庫綽綽有餘 |
+
+- **SSH 金鑰**：自己用 `ssh-keygen -t ed25519` 產生、只上傳公鑰（私鑰從頭到尾不離開筆電）。第一次連線出現 host key 指紋 → TOFU；換 IP 後 ssh 說「這把 host key 也是 `52.64.177.204` 的」→ 同一台機器，不是冒充。
+- **Elastic IP**：自動指派的 IP 在 stop/start 後會換（reboot 不會）→ DNS 會悄悄指錯 → 換成 Elastic IP `15.134.22.31`。費用不變（2024 起所有公開 IPv4 都收費），但**沒綁機器時照樣收** → 刪 VM 要記得 release。
+
+**一句話記憶法**
+> 架構對齊、點數設上限、鑰匙自己打、IP 要固定。
+
+---
+
+## 17. 防火牆：prefix list 與縱深防禦
+
+---
+
+**核心概念**
+nginx 的 realip 管「相信誰說的 IP」（正確性），防火牆管「誰能連進來」（入口）。學習者答對：限制 443 只收 Cloudflare 的主要理由是**不讓人繞過 Cloudflare**（DDoS 防護、藏 IP），不是防偽造 IP——那件事 realip 已經擋了。
+
+**實際應用**
+- CloudShell 一行建清單（指令替換把 15 段變成 15 個參數）：
+
+```bash
+aws ec2 create-managed-prefix-list --prefix-list-name cloudflare-ipv4 --address-family IPv4 \
+  --max-entries 20 --entries $(curl -s https://www.cloudflare.com/ips-v4 | grep . | sed 's/^/Cidr=/' | tr '\n' ' ')
+```
+
+- 只要 IPv4：VM 沒有 IPv6 位址，Cloudflare 只能用 IPv4 連過來。
+- 規則：22 ← `1.173.174.104/32`；443 ← `pl-051a…`。80 不開（§20 選了不需要 80 的憑證）。
+- 主控台錯誤「You may not specify a prefix list for an existing IPv4 CIDR rule」：改到既有規則了 → Add rule 新增一列。
+- 驗證「逾時」的意義：防火牆放行但沒人聽 → 立刻 `refused`；**逾時＝封包在防火牆被丟掉**。
+- Cloudflare 清單現在有**兩份**（`cloudflare-realip.conf`＋prefix list），要一起改。
+
+**一句話記憶法**
+> 一層管「信誰」，一層管「誰進得來」；壞一層還有一層。
+
+---
+
+## 18. 部署管線：ARM 機器 build、GHCR、sha tag
+
+---
+
+**核心概念**
+CI 只發布**測過的** commit，tag 用 commit 的 sha；VM 永遠指定 sha，退版就是換 tag。
+
+**實際應用**
+
+```yaml
+# 📍 Where: .github/workflows/ci.yml
+  image:
+    needs: test                                   # 測試沒過就不 build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm                     # 原生 arm64，不用模擬
+    permissions: { contents: read, packages: write }
+    # login-action@v4（GITHUB_TOKEN）→ setup-buildx@v4 → metadata-action@v6（type=sha、latest）
+    # → build-push-action@v7（context ./backend、platforms linux/arm64、cache type=gha）
+```
+
+| tag | 部署寫什麼 | 退版 |
+|-----|-----------|------|
+| 只有 `latest` | `:latest` | 不知道上一版是誰（被蓋掉了） |
+| **`sha-1a2b3c4`＋`latest`（選）** | `:sha-…` | 改回上一個 sha |
+
+- repo 是 private → ARM runner 吃每月免費分鐘數；GHCR image 預設 private → VM 要 **classic PAT**（GitHub 文件：GHCR 只支援 classic），**只勾 `read:packages`、設到期**（學習者選半年，約 2027-05）。用 `read -rs` 讀進變數再 `--password-stdin`，token 不進 shell 歷史；`~/.docker/config.json` 只編碼不加密。
+- 實測：PR #10 merge → `sha-3bb7b93`；兩個 tag 同一個 digest（`sha256:a6c1…`），所以拉 `latest` 沒下載任何東西；`linux/arm64`、620 MB（壓縮 181 MB）。
+
+**一句話記憶法**
+> `latest` 會移動，sha 不會；部署寫 sha，退版改 sha。
+
+---
+
+## 19. 正式環境的 compose：override、`!reset`、新的秘密
+
+---
+
+**實際應用**
+
+```yaml
+# 📍 Where: docker-compose.prod.yaml（只寫和本機不同的地方）
+x-logging: &logging               # §22
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+services:
+  app:
+    logging: *logging
+    build: !reset null            # VM 不 build，也沒有原始碼
+    image: ghcr.io/san-zero/url-shortener:${IMAGE_TAG:?請在 .env 設定要部署的 sha tag}
+  postgres: { logging: *logging, ports: !reset [] }   # 正式環境不發布 DB port
+  redis:    { logging: *logging, ports: !reset [] }
+  nginx:
+    logging: *logging
+    ports: ["443:443"]            # 附加在 base 的 127.0.0.1:80 後面
+    volumes:
+      - ./nginx/tls.conf:/etc/nginx/server.d/tls.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+```
+
+- 選 override（A），不另寫完整一份（B）：共同的部分只有一份，否則兩個環境會悄悄分岔——和「副本會過時」同一件事。
+- VM 的 `.env` 設 `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml` → 直接 `docker compose …` 就讀兩個檔（導師在暫存資料夾實測 `!reset`、`COMPOSE_FILE`、`ports`／`volumes` 附加）。
+- `.env` 在 VM 上**重新產生**（`umask 077`、`openssl rand`），不沿用筆電的：筆電外洩不影響正式環境，本機簽的 JWT 也登不進正式環境。
+- 指令替換的兩次對照：在 4a 用 vim 貼 `$(...)` → 原樣寫進 `docker.sources`、apt 404；在 4d 用 shell 的 `cat > .env <<EOF` → `$(openssl …)` 先被換成隨機字串。
+
+**一句話記憶法**
+> override 只寫差異；秘密在哪個環境用，就在哪個環境生。
+
+---
+
+## 20. HTTPS：兩段加密與 Origin CA
+
+---
+
+**核心概念**
+橘色雲下加密分兩段；第二段（Cloudflare → VM）用 **Cloudflare Origin CA**，因為防火牆本來就只讓 Cloudflare 進來，「只有 Cloudflare 信任它」這個缺點用不上。
+
+**運作原理**
+
+```
+browser ──HTTPS①──► Cloudflare ──HTTPS②──► nginx ──HTTP──► app
+        Cloudflare's cert       Origin CA (url.sanzero.me, to 2041)
+                                Full (strict): Cloudflare verifies it
+```
+
+| | Origin CA（選） | Let's Encrypt HTTP-01 | Let's Encrypt DNS-01 |
+|---|---|---|---|
+| 續約 | 不用（15 年） | 約 60 天，續約後 reload | 同左 |
+| VM 上的秘密 | 私鑰 | 私鑰 | 私鑰＋能改整個 `sanzero.me` DNS 的 token（包括 email 的 MX） |
+| 代價 | 只有 Cloudflare 信任 | 要開 80；第一次申請和 Always Use HTTPS 互卡 | VM 被入侵 → DNS 被改 |
+
+都不花錢，差在要維護的東西 → B、C 登記 **B-14**（觸發：origin 要被瀏覽器直接信任，例如灰色雲或 Pi）。
+
+**實際應用**
+- 憑證 Hostnames **只填 `url.sanzero.me`**（預設 `*.sanzero.me`）：私鑰外洩時影響範圍最小。
+- 檢查憑證和私鑰是同一對：兩邊的公鑰 `sha256sum` 要一樣。
+- **本機沒有憑證** → `default.conf` 留一個插槽 `include /etc/nginx/server.d/*.conf;`：本機目錄空的＝沒有這行；正式環境 override 掛 `tls.conf`（`listen 443 ssl` ＋ 兩個憑證路徑）。導師實測空目錄、不存在、有檔案三種情況 `nginx -t` 都過。
+- 憑證只放 VM，`nginx/certs/` 進 `.gitignore`；掛整個目錄（換檔不會遇到單檔掛載的問題）。
+- Cloudflare 的 SSL 模式是**整個網域共用**：先看 DNS 紀錄——`sanzero.me` 的 13 筆都是 DNS only 的 MX／TXT（email），改 Full (strict) 不影響。Always Use HTTPS 讓 HTTP 在邊緣就 301。
+
+**一句話記憶法**
+> 門只開給 Cloudflare，鎖就只要 Cloudflare 認得。
+
+---
+
+## 21. `X-Forwarded-Proto` 與 HSTS：同一條原則的第二次
+
+---
+
+**核心概念**
+nginx 沒寫 `X-Forwarded-Proto`，HSTS 卻已經出現了：**Cloudflare 送的 header 被 nginx 原封不動轉給 app**，Tomcat 的 valve 相信了它（學習者答對 B）。結果碰巧正確，但這是「nginx 沒把關」。
+
+**運作原理**
+- nginx 預設把 client 送來的 header 全部轉給 upstream，只有 `proxy_set_header` 寫的才被改。
+- 線索：`max-age=31536000 ; includeSubDomains` 分號前有空格＝Spring Security 的格式；它只在 `request.isSecure()` 為 true 時才寫（spring-security-web 6.5.8 `HstsHeaderWriter`：一年、`includeSubDomains`、`SecureRequestMatcher`）。
+
+**實際應用**
+
+```nginx
+# 📍 Where: nginx/default.conf，location / 裡
+        proxy_set_header X-Forwarded-Proto $scheme;   # nginx 自己這條連線的協定：正式 443＝https、本機 80＝http
+```
+
+| | 本機偽造 `X-Forwarded-Proto: https` |
+|---|---|
+| 改之前 | app 加了 HSTS（HTTP 回應帶 HSTS） |
+| 改之後 | 沒有 |
+
+- 正式環境「HSTS 還在」改前改後都一樣，**證明不了新設定生效** → 改看容器裡讀到的設定（`grep`）。
+- HSTS 留著：`includeSubDomains` 只管 `*.url.sanzero.me`——這是選子網域的回報；選主網域的話 `blog`、`dev` 也會被強制 HTTPS。
+
+**一句話記憶法**
+> 要交給 app 的 header 由 nginx 自己寫，XFF 是這樣，Proto 也是。
+
+---
+
+## 22. 外網驗收與上線後的衛生
+
+---
+
+**實際應用：驗收總表**
+
+| # | 檢查 | 結果 |
+|---|------|------|
+| 1 | HTTPS／HTTP／redirect | `UP`／`301`／`302` |
+| 2 | 點擊記到真實 IP | `1.173.174.104`（Step 2 的正向路徑在這裡第一次真的跑到） |
+| 3 | 偽造 `CF-Connecting-IP` | **Cloudflare 邊緣 403**（`error code: 1000`），請求根本沒到 VM |
+| 4 | 偽造 `X-Forwarded-For` | nginx 覆蓋，記到真實 IP |
+| 5 | 限流以 IP 為單位 | 筆電 `401×5 → 429`，同時 VM 照樣 `200`（Step 1 結束時的全世界共用額度修好了） |
+| 6 | 對外 port | 只有 22（限你的 IP）；80、443（限 Cloudflare）、5432、6379、8080、8081 都連不到 |
+| 7 | 重開機 | 1 分鐘內自己恢復 |
+
+- 重開機時是 **Docker daemon** 依 `restart: unless-stopped` 把容器開回來，compose 不參與 → `depends_on` 的順序不保證，app 可能先起來、連不上 DB 就結束、被重開到 DB 好為止。
+- `cf_ray` 結尾 `SJC`：從台灣連線被送到**聖荷西**的 PoP，再連雪梨——常見於網路業者與 Cloudflare 的線路安排、免費方案。只影響延遲。
+
+**上線後的衛生**
+- **log 輪替（已做）**：Docker 的 json-file 預設**不輪替**，會長到磁碟滿、PostgreSQL 寫不進資料 → override 用 YAML 錨點替四個服務設 `max-size: 10m`、`max-file: 3`（合計最多約 120 MB）。改 logging 會重建四個容器（短暫中斷，資料在 volume 裡）。
+- 還沒做、已登記：自動部署（**B-15**）、備份與監控（**B-16**）、測試帳號與公開註冊（**B-17**：`smoke@example.com` 的密碼出現在對話紀錄；開放註冊＝任何人都能在你的網域上建轉址，被濫用會讓整個 `sanzero.me` 被瀏覽器黑名單標記）。
+- 部署、退版、同步設定檔、到期日：`docs/deploy.md`。
+
+**一句話記憶法**
+> 上線不是終點：log 會長、資料會壞、網站會掛——先處理會最快咬人的那個。
+
+---
+
+## 23. 決策總表（Step 3–6）
+
+| # | 決策 | 選擇 | 未選與理由 |
+|---|---|---|---|
+| 11 | 流量入口 | 開 443 只收 Cloudflare（P） | Tunnel（學不到憑證與白名單；觸發：零入站或無公開 IP）；整組放 Cloudflare（B-13） |
+| 12 | 雲端／機型 | AWS `t4g.small`（ARM、2 GB） | GCP e2-small（最單純，x86）；1 GB 免費機型（要壓 app＋swap）；Pi（不是雲） |
+| 13 | 區域 | 雪梨（新版帳號自動指派） | 台北（要升 Paid＋advanced features，不可逆） |
+| 14 | 人用身分 | Builder ID＋MFA | Identity Center（要 Organizations → 額度失效） |
+| 15 | image 來源 | CI 在 ARM runner build → GHCR | VM 上 build（要 swap）；筆電跨平台（模擬很慢） |
+| 16 | tag | `sha-…`＋`latest`，部署寫 sha | 只有 `latest`（不能退版） |
+| 17 | GHCR token | classic PAT `read:packages`、半年 | 90 天（較短的外洩窗口，學習者選對齊 Free plan） |
+| 18 | 正式環境 compose | override＋`!reset`＋`COMPOSE_FILE` | 完整第二份（會分岔） |
+| 19 | 固定 IP | Elastic IP | 自動指派（stop/start 後 DNS 指錯） |
+| 20 | 網址 | `url.sanzero.me`（子網域） | 主網域（HSTS 會強制所有子網域）；`s.`（學習者要可讀性） |
+| 21 | origin 憑證 | Cloudflare Origin CA，只含 `url.sanzero.me` | Let's Encrypt HTTP-01／DNS-01（B-14） |
+| 22 | `X-Forwarded-Proto` | nginx 用 `$scheme` 覆蓋 | 轉傳 client 的（偽造可讓 app 誤判 HTTPS） |
+| 23 | log | json-file 10 MB × 3 | 預設（不輪替，磁碟會滿） |
+| 24 | README | 放線上網址 | 不放（學習者要讓面試官能點；代價見 B-17） |
+
+---
+
+## 24. 地雷與導師失誤（Step 3–6）
+
+| 地雷 | 症狀 | 怎麼辦 |
+|------|------|--------|
+| **導師照舊版 AWS 教**（IAM user＋console 密碼、root MFA、啟用台北區域） | Security credentials 沒有 Console sign-in；設定頁沒有 Regions | 新版帳號：Builder ID、Region 固定。**雲端步驟先查文件或看畫面** |
+| 導師未經詢問翻學習者的家目錄（找 SSH 金鑰） | 被拒絕 | 專案以外的檔案先問 |
+| vim 貼上含 `$(...)` 的內容 | apt 讀到 `Suites: $(./etc/os-release …)` → 404 | 編輯器不做指令替換；改字面值或交給 shell 的 heredoc |
+| zsh 在網址後的 `;` 前加 `\`（第三次） | `parse error near done`、curl 靜默失敗 | 網址後別緊接 `;`；或 oh-my-zsh 的 `DISABLE_MAGIC_FUNCTIONS="true"` |
+| security group 規則改到既有那條 | 「may not specify a prefix list for an existing IPv4 CIDR rule」 | Add rule 新增一列 |
+| 「通過」證明不了新設定（HSTS 改前改後都在） | 以為部署成功 | 看容器裡讀到的設定（`grep`）；導師預期 `grep -c` 為 1，實際 2（註解也含那個字） |
+| `docker compose exec nginx nginx -t` 檢查舊檔 | 單檔掛載被取代後，執行中的容器看到舊內容 | `docker compose run --rm --no-deps nginx nginx -t`，再 `--force-recreate` |
+
+---
+
+## 25. 建議的下一步
+
+1. **收尾：** 到 `docs/url-shortener-analysis.md` 勾 **P4-06**（由你自己勾）。Phase 4 全部完成 → 可以跑一次 **phase review**。
+2. **最急的 Backlog：** B-17（測試帳號、是否關閉公開註冊——網址已經放在 README 上）→ B-16（備份＋監控）→ B-15（自動部署）。
+3. **閱讀：** Cloudflare「Origin CA certificates」「Restoring original visitor IPs」「SSL/TLS encryption modes」；Docker「Configure logging drivers」；GitHub「Working with the Container registry」；AWS「Managed prefix lists」。
+4. **思考：**
+   - `/readyz`、`/livez` 經過 nginx 對外公開了。它們會洩漏什麼？該不該在 nginx 擋掉？
+   - IPv6 下一個 client 能擁有整個 `/64`：限流 key 用完整 IPv6 位址會怎樣？（B-02；目前 VM 沒有 IPv6，但 Cloudflare 的使用者有）
+   - 部署時 app 重建的那 20–30 秒，Cloudflare 會回什麼給使用者？要做到零停機，至少需要什麼？
 
 ---
 
@@ -651,6 +1051,13 @@ B-02 Redis buckets (IPv6 /64, bucket expiry) ◄── per-client keys now work 
 - **導師代跑：** 全套 `./gradlew test`（165 綠）＋`spotlessCheck`；最後一次「偽造 `CF-Connecting-IP` 被忽略」（`172.18.0.1`）。
 - **課中更正：** 導師預測 `127.0.0.1:8080` 會 `Connection refused`，實際逾時；導師說用 `git diff nginx/` 確認，但新檔未追蹤看不到 → 改 `grep -c`；
   導師改 nginx 檔後 `restart` 讓容器起不來 → `up -d --force-recreate nginx` 修復（之後導師改檔改成原地寫入）。
+- **Step 3–6 查證（2026-11-07）：**
+  - 官方文件：AWS Account Management（`sign-in-new.html`、`project-regions.html`、`activate-advanced-features.html`）、AWS IAM（`id_users.html`）、AWS Billing（`free-tier-plans.html`：Organizations → 升 Paid、額度立即失效）、Docker（Ubuntu 安裝：deb822 `docker.sources`；post-install：docker 群組＝root 權限）、GitHub Docs（GHCR 只支援 classic PAT）、Cloudflare（Origin CA）。價格多來自第三方彙整網站（雪梨 `t4g.small` 主控台顯示 $0.0212／小時）。
+  - action 版本：`gh api repos/<action>/releases/latest`（login v4.8.0、setup-buildx v4.4.1、build-push v7.4.0、metadata v6.2.0、checkout v7.0.1）。
+  - 暫存資料夾實測：compose `build: !reset null`、`ports: !reset []`、`.env` 的 `COMPOSE_FILE`、`${IMAGE_TAG:?}` 拒絕啟動、override 的 `ports`／`volumes` 附加、`x-logging` 錨點；nginx 1.30 空目錄／不存在／有 TLS 的 `include` 皆通過 `nginx -t`；`docker compose run --rm --no-deps nginx nginx -t` 可用。
+  - spring-security-web 6.5.8 `HstsHeaderWriter`：`DEFAULT_MAX_AGE_SECONDS = 31536000`、預設 `includeSubDomains`、`SecureRequestMatcher` → `request.isSecure()`。
+  - 外網：`curl -H 'CF-Connecting-IP: 1.2.3.4'` → `HTTP/2 403`、`server: cloudflare`、`error code: 1000`（導師從學習者筆電重送確認）。
+- **Step 3–6 學習者實測：** 3c `docker stats`；VM `uname`／`free`／`df`；prefix list 15 筆；筆電直連 443 逾時；`hello-world`；GHCR pull 兩個 tag 同 digest、`linux/arm64`；VM 冒煙測試（使用者 id 1、短碼 `b`、302）；`nginx -t`、`s_client` 的 SAN；外網 `readyz`／301／302；nginx log 的真實 IP 與 `cf_ray`；HSTS 偽造前後；點擊 IP、限流 429／VM 200、port 掃描、重開機；`docker inspect` 的 log 設定。
 
 ---
 
