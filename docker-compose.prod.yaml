@@ -1,12 +1,22 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
+    logging: *logging
     build: !reset null
     image: ghcr.io/san-zero/url-shortener:${IMAGE_TAG:?請在 .env 設定要部署的 sha tag}
   postgres:
+    logging: *logging
     ports: !reset []
   redis:
+    logging: *logging
     ports: !reset []
   nginx:
+    logging: *logging
     ports:
       - "443:443"
     volumes:
