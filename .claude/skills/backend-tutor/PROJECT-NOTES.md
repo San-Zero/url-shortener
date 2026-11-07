@@ -184,7 +184,7 @@
   ③ `requestId` 放**最外層 servlet filter**（security chain `-100` 之前）——401/429 在 security chain 內就回應，interceptor/controller 拿不到；
   `userId` 最早只能在 `JwtAuthenticationFilter` 之後 put。兩個 key 誕生時間不同，別混成一個位置（學習者首答「驗證與限流之後」）。
   ④ **`requestId` 一律自己產生（選項 A），不吃 client 的 `X-Request-Id`**；回應 header 帶回 `X-Request-Id`。
-  **升級觸發（選項 C）：P4 加 Nginx 時改成只信任可信 proxy 傳來的值（Nginx `$request_id`）**——與 `forward-headers-strategy` 同一時機、同一原則
+  ~~升級觸發：P4 加 Nginx 時改成信任 proxy 傳來的值~~ → **P4-06 重新決定（2026-11-07，學習者選 C）：app 照舊自己產生，nginx 用 `$upstream_http_x_request_id` 記進 access log**（id 往外流、不用信任外來 header）；「nginx 產生、app 採用」登記為 **B-12**（觸發：第二個服務）
   ⑤ MDC 底層是 Logback 1.5.32 `LogbackMDCAdapter:47` 的普通 `ThreadLocal`（非 Inheritable）；清理必須在 `finally`
   ⑥ **MDC 生命週期由最外層 `RequestIdFilter` 的 `finally { MDC.clear(); }` 統一負責**（選項 B：結構兜底、不靠每個 put 的人記得 remove）；
   內層只 put。`clear()` 依賴「我在最外層」→ 註解寫在 `clear()` 那行；`JwtAuthenticationFilter` 的 put 旁也註明「不需要 remove」
@@ -511,7 +511,7 @@
   ④ **決策：現在不要開 `server.forward-headers-strategy`。** 沒有 proxy 卻信任 `X-Forwarded-For`
   = 任何人可偽造 IP 繞過限流，並讓 in-memory map 無限成長（OOM）。等 **P4-06** 真有 Nginx 再開（P4-02 沒有加 Nginx），
   且選 `native`（Tomcat `RemoteIpValve` 有 `internalProxies` 信任清單；Spring `ForwardedHeaderFilter` **沒有**）。
-  **同一時機要一起做（P3-04 決策）：`X-Request-Id` 改成信任 proxy 傳來的值**（現在一律自己產生）。
+  ~~同一時機要一起做：`X-Request-Id` 改成信任 proxy 傳來的值~~ → P4-06 改成 nginx 記錄 app 回傳的 id（見 P3-04 段 ④、B-12）。**P4-06 已開 `native`**（信任清單＝Boot 預設私有網段）。
 - ⚠️ **`AntPathRequestMatcher` 在 Spring Security 6.5.8 已 `@Deprecated(forRemoval = true)`**——
   要寫路徑比對請用 `org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher`
   （`withDefaults()` 會自動處理 context path）。教學給 snippet 前先確認 API 現況。
@@ -1059,6 +1059,34 @@
   學習者 LGTM 後要求中文版 → `README.zh-TW.md`（導師翻譯；兩檔頂端互相連結；「以英文版為準」的註記學習者要求拿掉）。結構逐項對齊（標題 26、表格列 31、程式碼區塊 14，指令只差 TOKEN 佔位字）。
   **之後改 README 任一份都要同步另一份**（同「單一來源」的代價：翻譯是副本）。學習者選擇跳過 2 分鐘讀者測試。
   `analysis.md` §7 其餘過時描述也對齊現況（學習者選 A）：refresh token（stub，B-01）、限流（三條規則、in-memory、B-02）、驗證 annotation（無 `@URL`）、URL 過濾（allowlist＋B-11）
+- **P4-06 進行中**（開課 2026-11-07，跳過暖身）：學習者雲端經驗「很久以前開過 VM」→ **當新手教，會一點 Linux**。網域在 **Cloudflare**（橘色雲＝第二層 proxy → Step 2 開頭先決定開不開，影響信任清單）。
+  路線：1 compose 加 proxy → 2 app 認真 IP（`forward-headers-strategy: native`＋`X-Request-Id` 信任，P2.5-03／P3-04 的觸發條件）→ 3 開 VM／防火牆／SSH 金鑰 → 4 裝 Docker、送程式 → 5 `.env`、網域、HTTPS → 6 外網驗收。Step 1–2 在本機、不花錢。
+  **決策：proxy ＝ Nginx（學習者選，理由：普及；導師原推薦 Caddy）**→ 代價：Step 5 要 certbot＋續約後 reload、`proxy_set_header` 手寫。
+  **Step 1 完成（2026-11-07，未 commit）**：`nginx/default.conf`（只有 `proxy_pass http://app:8080`，刻意不加 header）、compose `nginx:1.30-alpine` 綁 `127.0.0.1:80`、`depends_on app service_healthy`；
+  app 的 `ports:` 刪掉（導師建議 B：`exec` 仍可直連；留著＝主機經 docker-proxy 來源是閘道 `172.18.0.1`（dev DB 11-06 實測）→ 落在 Tomcat 內部 IP 範圍 → Step 2 後可偽造 XFF）。
+  學習者卡過：healthcheck 的 `CMD` 在哪執行（答主機；listen vs publish 沒分清）→ 推論＋追蹤表後懂了。
+  **導師失誤（再犯 P4-01）：** 預測 `127.0.0.1:8080` 會 `Connection refused`，這台實際 `curl: (28)` 逾時 → **這台機器連沒人聽的 localhost port 是逾時，檢查點預期要寫「逾時或拒絕」。**
+  Step 2 實測：經 nginx 的 redirect 記到 `172.18.0.5`（nginx 容器 IP）→ 限流 key 全世界共用。學習者選 C（只信直接連進來的自己的 proxy＝Tomcat `internalProxies`）。
+  **決策：Cloudflare 橘色雲（學習者選；導師推薦灰色雲，理由一層 proxy 就學得到信任模型；學習者未給理由）。** 鏈＝user → Cloudflare → nginx → app。
+  後續要做：nginx `realip`（`set_real_ip_from` Cloudflare 範圍＋`real_ip_header CF-Connecting-IP`）、app 只信 nginx；防火牆 80/443 只收 Cloudflare IP；SSL/TLS 模式必須 Full (strict)（Flexible＝Cloudflare→VM 明文）；
+  origin 憑證三選一（certbot HTTP-01／certbot DNS-01 `certbot-dns-cloudflare`／Cloudflare Origin CA）待 Step 5 決定。**Step 3／5 要提 Cloudflare Tunnel（`cloudflared`，不開任何入站 port）當替代方案**——它會拿掉 certbot 與防火牆白名單的學習量，讓學習者自己權衡。
+  決策：Cloudflare 範圍清單放 **nginx**（B；學習者先答「都可以」，用「Cloudflare 新增範圍那天」的流程 X／Y 情境後答對）——Tomcat 的 `internal-proxies` 是 regex（Boot 3.5.11 `ServerProperties.Remoteip:1069`，含 `172.16/12`、`100.64/10`），yaml 在 image 裡。
+  **2a 完成（2026-11-07，未 commit）**：`server.forward-headers-strategy: native`（學習者自己寫註解）＋`ForwardedHeadersIntegrationTest`（RANDOM_PORT、XFF `203.0.113.7`、`queryForList`＋`containsExactly` 在 `untilAsserted` 裡）；紅燈實驗做過；全套 165 綠＋spotless。
+  草稿錯誤：`untilAsserted` 裡沒斷言（只 `queryForObject`）、表名 `click_event`、沒斷言 302。**又一次**紅燈實驗後 yaml 沒改回（磁碟上仍是 `#`）→ 檢查點要求 `git diff`。
+  ⚠️ **Step 5 要提：** nginx 送 `X-Forwarded-Proto: https` → valve 讓 `request.isSecure()` 為 true → Spring Security 預設 HSTS（`max-age=31536000 ; includeSubDomains`，只在 secure 請求寫）開始出現 → 學習者 Cloudflare 網域的其他子網域若只有 HTTP 會被瀏覽器強制 HTTPS（先查證 Security 6.5.8 預設值）。
+  **2b／2c 完成（2026-11-07，未 commit）**：nginx `proxy_set_header X-Forwarded-For $remote_addr`（**覆蓋**，學習者選；附加在本機可偽造——實測 `1.2.3.4` 被採用，覆蓋後 `172.18.0.1`）；
+  `nginx/cloudflare-realip.conf`（22 行 `set_real_ip_from`＋`real_ip_header CF-Connecting-IP`，掛在 `/etc/nginx/`、不放 `conf.d/`）＋`default.conf` 的 `server` 內 `include`。
+  **正向檢查（暫時信任 `172.16.0.0/12`）抓到學習者漏寫 `real_ip_header`**——預設是 `X-Real-IP`，`nginx -t` 照過、偽造檢查照「過」→ 上 VM 會靜默失效。這個「暫時改 → 驗 → 改回 → `grep -c`」模式值得沿用。
+  指令地雷：zsh 貼上時在網址後的 `;` 前自動加 `\`（P4-02 同症狀）→ 指令裡網址後不要緊接 `;`（改多行 `for`）。新檔未追蹤時 `git diff` 看不到 → 用 `grep -c`。學習者會跳過「重跑檢查 2」這類收尾步驟（導師代跑：`172.18.0.1` ✓）。
+  🔴 **單檔 bind mount 地雷（導師踩到，2026-11-07）：** 這台是 **Docker Desktop（WSL 整合）**，單檔掛載經 `/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/...` 代理；
+  檔案被「寫新檔再改名」（導師 Edit 工具）取代後，`docker compose restart nginx` 直接失敗（`error mounting ... no such file or directory`，容器停住、站掛掉）→ `docker compose up -d --force-recreate nginx` 修復。
+  學習者用 IntelliJ 改同一檔案時 `restart` 沒出事。→ **之後改 nginx 設定的檢查點一律用 `up -d --force-recreate nginx`**（不用 `restart`／`reload`）。
+  學習者要求導師替兩個 nginx 檔加註解（只此一次）；問「清單是不是每次自動產生」→ 不是：產生一次、commit，Cloudflare 改範圍時重跑（指令寫在檔頭）。
+  **2d 決策：requestId 選 C（app 產生、nginx `log_format with_ids` 記 `$upstream_http_x_request_id`＋`$http_cf_ray`）；學習者對 B 有興趣 → 登記 B-12。** 實測 `rid=` 與回應 header 同一個 UUID。
+  **Step 1–2 commit（2026-11-07，學習者授權導師改 `RateLimitFilter` 的 TODO 註解並代為 commit）：** `e1c2fb0` feat(deploy)＋一個 docs commit（README 兩份、CLAUDE.md、analysis.md B-12、本檔）。
+  下一步 → **Step 3**（選雲端業者、機器大小、開 VM、防火牆、SSH 金鑰）：要提 Cloudflare Tunnel 當替代、防火牆 80/443 只收 Cloudflare（第二份清單，和 `cloudflare-realip.conf` 一起改）、記憶體（app 1g＋PG＋Redis vs 1 GB 免費機型）。
+  本機只能測「偽造被忽略」（本機來源 `172.18.0.1` 不在 Cloudflare 範圍），信任 Cloudflare 的正向路徑要到 Step 6 在 VM 上驗。
+  待教地雷：Nginx 啟動時解析 `proxy_pass` 主機名一次 → app 容器重建換 IP 後 502（候選解：compose `depends_on.restart: true`，需實測）；`/readyz`、`/livez` 經 8080 對外可見；README Quick start 的 `localhost:8080` 要改（兩份 README 同步）。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

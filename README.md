@@ -4,7 +4,7 @@
 
 A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request.
 
-**Stack:** Java 21 · Spring Boot 3.5 (Web, Security, Data JPA, Data Redis, Validation, Actuator) · PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5, Mockito, Testcontainers, ArchUnit · Gradle (Kotlin DSL), Spotless · Docker Compose · GitHub Actions
+**Stack:** Java 21 · Spring Boot 3.5 (Web, Security, Data JPA, Data Redis, Validation, Actuator) · PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5, Mockito, Testcontainers, ArchUnit · Gradle (Kotlin DSL), Spotless · Docker Compose · Nginx · GitHub Actions
 
 ## Features
 
@@ -21,6 +21,9 @@ A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise back
 
 ```
 client
+  │
+  ▼
+nginx            reverse proxy, the app's only entry point; passes the client IP as X-Forwarded-For
   │
   ▼
 filters          RequestIdFilter → RateLimitFilter → JwtAuthenticationFilter
@@ -51,6 +54,7 @@ The dependency direction is a test, not a convention: `ArchitectureTest` (ArchUn
 | Cache-aside in Redis; deactivation evicts **after** the DB commit | Redirects are read-heavy; the DB stays the source of truth | One narrow race can leave a deactivated link cached for up to 12 h; a repeat `DELETE` repairs it |
 | Soft delete (`is_active = false`) | Click history survives, and a retired code is never handed to someone else | Every read path must check `is_active`; rows are never removed |
 | Clicks recorded `@Async`, best-effort | The redirect never waits for an INSERT | Clicks can be dropped when the queue is full or lost on restart |
+| Nginx in front; the app trusts `X-Forwarded-For` only from private-network peers | One entry point; per-client rate limits still work behind the proxy, and a forged header from anyone else is ignored | Behind Cloudflare, nginx keeps Cloudflare's IP ranges in a hand-maintained list ([details](#client-ip-behind-the-proxy)) |
 | Errors are RFC 9457 `application/problem+json` with a stable `type` | Clients branch on `type`, not on message text | Renaming a `type` is a breaking change |
 
 ## Quick start (Docker Compose)
@@ -62,35 +66,35 @@ cp .env.example .env    # first time only: this overwrites an existing .env
 # Edit .env: set DB_NAME, DB_USER and DB_PASSWORD,
 # and set JWT_SECRET to the output of: openssl rand -base64 32
 docker compose up -d --build --wait
-curl -fsS http://127.0.0.1:8080/readyz
+curl -fsS http://127.0.0.1/readyz
 ```
 
-Compose refuses to start until `DB_*` and `JWT_SECRET` are set (an empty `JWT_SECRET=` counts as missing). Every published port binds to `127.0.0.1`; the Actuator port `8081` is not published.
+Compose refuses to start until `DB_*` and `JWT_SECRET` are set (an empty `JWT_SECRET=` counts as missing). Requests go through Nginx on `127.0.0.1:80`; the app's own port is not published, and neither is the Actuator port `8081`. Every published port binds to `127.0.0.1`.
 
 Try the main flow:
 
 ```bash
 # 1. Register, then log in
-curl -s -X POST http://127.0.0.1:8080/api/auth/register \
+curl -s -X POST http://127.0.0.1/api/auth/register \
   -H 'Content-Type: application/json' \
   -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
-curl -s -X POST http://127.0.0.1:8080/api/auth/login \
+curl -s -X POST http://127.0.0.1/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
 TOKEN='<accessToken from the login response>'
 
 # 2. Create a link with an alias
-curl -s -X POST http://127.0.0.1:8080/api/urls \
+curl -s -X POST http://127.0.0.1/api/urls \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"originalUrl":"https://example.com/docs","customAlias":"docs"}'
 
 # 3. Follow it (302), then read its stats
-curl -si http://127.0.0.1:8080/docs | head -n 5
-curl -s http://127.0.0.1:8080/api/urls/docs/stats -H "Authorization: Bearer $TOKEN"
+curl -si http://127.0.0.1/docs | head -n 5
+curl -s http://127.0.0.1/api/urls/docs/stats -H "Authorization: Bearer $TOKEN"
 
 # 4. Deactivate it (204); the redirect now returns 410
-curl -si -X DELETE http://127.0.0.1:8080/api/urls/docs -H "Authorization: Bearer $TOKEN" | head -n 1
-curl -si http://127.0.0.1:8080/docs | head -n 1
+curl -si -X DELETE http://127.0.0.1/api/urls/docs -H "Authorization: Bearer $TOKEN" | head -n 1
+curl -si http://127.0.0.1/docs | head -n 1
 ```
 
 Clicks are recorded asynchronously, so the stats may lag the redirect by a moment.
@@ -108,7 +112,7 @@ set -a; source ../.env; set +a          # Spring does not read .env itself
 ./gradlew bootRun --args='--spring.profiles.active=dev'    # plain-text logs, SQL logging, Swagger UI
 ```
 
-Stop the Compose `app` service first if it is running — both use port 8080.
+`bootRun` listens on `localhost:8080`. The Compose stack can keep running alongside it: its `app` publishes no port and is reached only through Nginx on port 80.
 
 ### Tests and checks
 
@@ -209,6 +213,21 @@ Redirects use cache-aside: look up `url:v2:{code}` in Redis; on a miss, read Pos
 
 Deactivating a link evicts both of its keys (short code and alias) after the database commit — evicting before the commit would let a concurrent redirect re-cache the old row.
 
+### Client IP behind the proxy
+
+Rate limits and click analytics key on the client IP, so the app must still see it behind proxies. Each layer trusts only its direct neighbour:
+
+```
+user ──► Cloudflare ──► nginx ──────────────► app
+         trusted by nginx                    trusts nginx only
+         (IP ranges in                       (Boot's default private-network
+          nginx/cloudflare-realip.conf)       list, which covers Docker networks)
+```
+
+- **Nginx** takes the client IP from `CF-Connecting-IP` only when the connection comes from a Cloudflare IP range, then **overwrites** `X-Forwarded-For` with that single value. Appending instead would let a client on a private network forge its IP, because Tomcat skips private addresses while reading the header from right to left.
+- **The app** sets `server.forward-headers-strategy: native`: Tomcat's `RemoteIpValve` replaces `getRemoteAddr()` with the `X-Forwarded-For` value only when the direct peer is a private address. The app's port is not published, so only Nginx can be that peer. `ForwardedHeadersIntegrationTest` pins this on a real Tomcat (MockMvc never runs Tomcat valves).
+- **Request IDs** flow outward: the app generates one per request and returns it in `X-Request-ID`; Nginx writes it, together with Cloudflare's `CF-Ray`, into its access log. A line there leads to the app's logs without trusting any incoming header.
+
 ### Learning notes
 
 Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditional Chinese) covering the options considered, the decision and how it is tested.
@@ -216,7 +235,7 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 ## Scope and known limitations
 
 - **Open redirect**: destinations are restricted to `http`/`https`, but they are not screened for malicious sites (no blocklist, no warning page). That is out of scope for this project; the likely next step is checking each new destination against a threat-intelligence service such as Google Safe Browsing.
-- **Single instance**: rate-limit buckets live in memory, so limits are per instance; client IP is the socket address, since no trusted proxy is configured yet.
+- **Single instance**: rate-limit buckets live in memory, so limits are per instance.
 - **Redis is required** for redirects: if it is down, redirects fail instead of falling back to the database.
 - **No refresh tokens**: `refreshToken` in the login response is always empty; log in again after 15 minutes.
 - **No CORS configuration**: browser apps on another origin cannot call the API yet.

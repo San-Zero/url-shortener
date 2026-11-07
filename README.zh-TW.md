@@ -4,7 +4,7 @@
 
 一個用 **Java 21 / Spring Boot 3.5** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查。
 
-**技術棧：** Java 21 · Spring Boot 3.5（Web、Security、Data JPA、Data Redis、Validation、Actuator）· PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5、Mockito、Testcontainers、ArchUnit · Gradle（Kotlin DSL）、Spotless · Docker Compose · GitHub Actions
+**技術棧：** Java 21 · Spring Boot 3.5（Web、Security、Data JPA、Data Redis、Validation、Actuator）· PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5、Mockito、Testcontainers、ArchUnit · Gradle（Kotlin DSL）、Spotless · Docker Compose · Nginx · GitHub Actions
 
 ## 功能
 
@@ -21,6 +21,9 @@
 
 ```
 client
+  │
+  ▼
+nginx            reverse proxy, the app's only entry point; passes the client IP as X-Forwarded-For
   │
   ▼
 filters          RequestIdFilter → RateLimitFilter → JwtAuthenticationFilter
@@ -51,6 +54,7 @@ infrastructure   JPA adapters ───────► PostgreSQL 16 (schema by 
 | Redis cache-aside；停用時在 DB commit **之後**才清快取 | 轉址以讀為主；DB 仍是資料正本 | 一個很窄的競態可能讓已停用的連結在快取裡多留最多 12 小時；再 `DELETE` 一次即可修復 |
 | 軟刪除（`is_active = false`） | 點擊紀錄保得住，退役的 code 也不會交給別人 | 每條讀取路徑都必須檢查 `is_active`；資料列永遠不刪 |
 | 點擊用 `@Async` 盡力記錄 | 轉址不必等 INSERT | 佇列滿了會丟棄點擊，重啟時佇列中的點擊會遺失 |
+| 前面放 Nginx；app 只相信私有網段直接連進來時帶的 `X-Forwarded-For` | 只有一個入口；在 proxy 後面仍能依 client 限流，其他人偽造的 header 會被忽略 | 經過 Cloudflare 時，Nginx 要手動維護 Cloudflare 的 IP 範圍清單（[細節](#proxy-後面的-client-ip)） |
 | 錯誤採 RFC 9457 `application/problem+json`，並有穩定的 `type` | client 依 `type` 分辨錯誤，不必解析訊息文字 | 改 `type` 的名字就是 breaking change |
 
 ## 快速開始（Docker Compose）
@@ -62,35 +66,35 @@ cp .env.example .env    # 只有第一次：會覆蓋既有的 .env
 # 編輯 .env：設定 DB_NAME、DB_USER、DB_PASSWORD，
 # 並把 JWT_SECRET 設成這個指令的輸出：openssl rand -base64 32
 docker compose up -d --build --wait
-curl -fsS http://127.0.0.1:8080/readyz
+curl -fsS http://127.0.0.1/readyz
 ```
 
-`DB_*` 和 `JWT_SECRET` 沒設定時，Compose 會拒絕啟動（空的 `JWT_SECRET=` 也算沒設定）。所有對外的 port 都只綁 `127.0.0.1`；Actuator 的 `8081` 不對外。
+`DB_*` 和 `JWT_SECRET` 沒設定時，Compose 會拒絕啟動（空的 `JWT_SECRET=` 也算沒設定）。請求經過 `127.0.0.1:80` 的 Nginx；app 自己的 port 不對外，Actuator 的 `8081` 也不對外。所有對外的 port 都只綁 `127.0.0.1`。
 
 走一遍主要流程：
 
 ```bash
 # 1. 註冊，然後登入
-curl -s -X POST http://127.0.0.1:8080/api/auth/register \
+curl -s -X POST http://127.0.0.1/api/auth/register \
   -H 'Content-Type: application/json' \
   -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
-curl -s -X POST http://127.0.0.1:8080/api/auth/login \
+curl -s -X POST http://127.0.0.1/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
 TOKEN='<登入回應裡的 accessToken>'
 
 # 2. 建立一個帶 alias 的連結
-curl -s -X POST http://127.0.0.1:8080/api/urls \
+curl -s -X POST http://127.0.0.1/api/urls \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"originalUrl":"https://example.com/docs","customAlias":"docs"}'
 
 # 3. 打開它（302），再看統計
-curl -si http://127.0.0.1:8080/docs | head -n 5
-curl -s http://127.0.0.1:8080/api/urls/docs/stats -H "Authorization: Bearer $TOKEN"
+curl -si http://127.0.0.1/docs | head -n 5
+curl -s http://127.0.0.1/api/urls/docs/stats -H "Authorization: Bearer $TOKEN"
 
 # 4. 停用它（204）；之後轉址回 410
-curl -si -X DELETE http://127.0.0.1:8080/api/urls/docs -H "Authorization: Bearer $TOKEN" | head -n 1
-curl -si http://127.0.0.1:8080/docs | head -n 1
+curl -si -X DELETE http://127.0.0.1/api/urls/docs -H "Authorization: Bearer $TOKEN" | head -n 1
+curl -si http://127.0.0.1/docs | head -n 1
 ```
 
 點擊是非同步記錄的，所以統計可能比轉址晚一點點才更新。
@@ -108,7 +112,7 @@ set -a; source ../.env; set +a          # Spring 不會自己讀 .env
 ./gradlew bootRun --args='--spring.profiles.active=dev'    # 純文字 log、SQL log、Swagger UI
 ```
 
-如果 Compose 的 `app` 服務正在跑，先停掉它——兩者都用 port 8080。
+`bootRun` 聽 `localhost:8080`。Compose 那一組可以同時開著：它的 `app` 不對外發布 port，只能經過 port 80 的 Nginx 連到。
 
 ### 測試與檢查
 
@@ -209,6 +213,21 @@ Short code 是把**資料庫配發的 ID 做 Base62 編碼**而來。
 
 停用連結時，會在資料庫 commit **之後**清掉它的兩個 key（short code 和 alias）——如果在 commit 之前清，同時進來的轉址可能把舊資料重新寫回快取。
 
+### Proxy 後面的 client IP
+
+限流和點擊統計都以 client IP 為單位，所以 app 在 proxy 後面仍然要認得它。每一層只信任它直接的鄰居：
+
+```
+user ──► Cloudflare ──► nginx ──────────────► app
+         trusted by nginx                    trusts nginx only
+         (IP ranges in                       (Boot's default private-network
+          nginx/cloudflare-realip.conf)       list, which covers Docker networks)
+```
+
+- **Nginx** 只有在連線來自 Cloudflare 的 IP 範圍時，才從 `CF-Connecting-IP` 取出 client IP，然後用這一個值**覆蓋** `X-Forwarded-For`。如果改成附加，私有網段上的 client 就能偽造自己的 IP，因為 Tomcat 由右往左讀這個 header 時會跳過私有位址。
+- **app** 設定 `server.forward-headers-strategy: native`：只有在直接連進來的是私有位址時，Tomcat 的 `RemoteIpValve` 才會用 `X-Forwarded-For` 的值取代 `getRemoteAddr()`。app 的 port 不對外，所以這個「直接連進來的」只可能是 Nginx。`ForwardedHeadersIntegrationTest` 在真的 Tomcat 上釘住這件事（MockMvc 不會執行 Tomcat 的 valve）。
+- **Request ID 往外傳**：app 替每個請求產生一個 id，放在回應的 `X-Request-ID`；Nginx 把它和 Cloudflare 的 `CF-Ray` 一起寫進 access log。從那一行就能找到 app 的 log，而且不必信任任何傳進來的 header。
+
 ### 學習筆記
 
 每個任務在 [`docs/learning/`](docs/learning/) 都有一份詳細筆記，記錄考慮過的選項、最後的決定，以及怎麼測試。
@@ -216,7 +235,7 @@ Short code 是把**資料庫配發的 ID 做 Base62 編碼**而來。
 ## 範圍與已知限制
 
 - **Open redirect**：目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。這超出本專案範圍；可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
-- **只支援單一 instance**：限流的 bucket 存在記憶體裡，所以限制是以 instance 為單位；client IP 取自連線的 socket 位址，因為還沒有設定可信任的 proxy。
+- **只支援單一 instance**：限流的 bucket 存在記憶體裡，所以限制是以 instance 為單位。
 - **轉址必須有 Redis**：Redis 掛掉時，轉址會失敗，不會退回查資料庫。
 - **沒有 refresh token**：登入回應裡的 `refreshToken` 永遠是空字串；15 分鐘後要重新登入。
 - **沒有 CORS 設定**：其他來源（origin）上的瀏覽器應用程式目前無法呼叫這個 API。
