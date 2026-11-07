@@ -46,6 +46,9 @@ logging:
 
 server:
   port: 8080
+  # 在 nginx 後面：取 X-Forwarded-For 當 client IP，但只信任私有網段直接連進來的請求（Tomcat預設清單）
+  # 刪掉 → 全部使用者共用限流額度；不用 framework（它沒有信任清單，誰帶都信）
+  forward-headers-strategy: native
 
 jwt:
   secret: ${JWT_SECRET}
