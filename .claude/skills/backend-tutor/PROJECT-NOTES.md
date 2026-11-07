@@ -1085,6 +1085,25 @@
   **2d 決策：requestId 選 C（app 產生、nginx `log_format with_ids` 記 `$upstream_http_x_request_id`＋`$http_cf_ray`）；學習者對 B 有興趣 → 登記 B-12。** 實測 `rid=` 與回應 header 同一個 UUID。
   **Step 1–2 commit（2026-11-07，學習者授權導師改 `RateLimitFilter` 的 TODO 註解並代為 commit）：** `e1c2fb0` feat(deploy)＋一個 docs commit（README 兩份、CLAUDE.md、analysis.md B-12、本檔）。
   下一步 → **Step 3**（選雲端業者、機器大小、開 VM、防火牆、SSH 金鑰）：要提 Cloudflare Tunnel 當替代、防火牆 80/443 只收 Cloudflare（第二份清單，和 `cloudflare-realip.conf` 一起改）、記憶體（app 1g＋PG＋Redis vs 1 GB 免費機型）。
+  **Step 3 決策（2026-11-07）：** 3a＝**P（開 port、防火牆只收 Cloudflare）**，導師推薦；T（Tunnel）的觸發＝零入站或機器沒有公開 IP。學習者問「能不能全放 Cloudflare」→ 登記 **B-13**（Containers GA 2026-04、DB/Redis 只能用合作夥伴）。
+  3b＝**AWS `t4g.small`（ARM、2 GB）台北 `ap-east-2`**（導師推薦；B＝GCP e2-small x86 最單純）。3c 實測（幾乎無流量）：app 383 MB／PG 61／nginx 17／Redis 7 ≈ 470 MB＋OS／Docker ≈ 300 MB → 1 GB 太緊、2 GB 原設定可跑。
+  學習者有 **Raspberry Pi 4B 4 GB**（ARM、家用網路 → 走 T；當 P4-06 後的延伸）。市佔（Synergy 2026 Q3）AWS 26／Azure 19／Google 16。
+  ⚠️ Step 4 要處理：**arm64 image**（筆電是 x86）→ VM 上 build、或 buildx 跨平台＋registry。台北區域要 opt-in。AWS Organizations 會把 Free plan 升成 Paid（不可逆）→ 日常帳號用 IAM user＋MFA。
+  **導師失誤（3d-1）：** 照舊版主控台教「IAM user＋console 密碼」——2026 的 IAM「new experience」**不能建立有主控台登入的 IAM user**（AWS IAM docs `id_users.html`、`id_users_create.html`）；
+  學習者截圖：Security credentials 分頁沒有 Console sign-in／MFA 段落、左側只有 Roles／Policies／IAM users／Root access management。人用帳號 AWS 推 Identity Center，
+  但 organization instance 需要 AWS Organizations → **Free plan 自動升 Paid，且 Free Tier 額度立即失效**（AWS Billing `free-tier-plans.html`）。→ **雲端主控台的步驟先查證現況再教，不憑記憶。**
+  **學習者的帳號是「AWS (new)」新版體驗（2026-09 推出；AWS Account Management `sign-in-new.html`、`project-regions.html`、`activate-advanced-features.html`）：**
+  帳號＝project（`Assembly Required`）、**沒有 root user**（Builder ID＝Google/GitHub/Apple/Amazon 登入擁有 project）、IAM user 只能程式存取；
+  **Region 依聯絡地址國家自動指定且不可改（只有 us-east-2／eu-north-1／ap-southeast-2；台灣 → 雪梨 `ap-southeast-2`）**、不能用 opt-in 區域（台北）；EC2／EBS／VPC 在 Free Tier 清單內。
+  要台北 → 先升 Paid 再「activate advanced features」：**不可逆**、花費上限被移除、額度是否保留文件沒寫。AWS 自己的 assistant 也這樣回答（學習者轉貼）。
+  Paid plan 在新版可設每月花費上限（$20 起，到上限暫停 project）。→ 3b 的「台北價格」作廢，改查雪梨。MFA 要開在 Builder ID（AWS Settings）。
+  **Step 3 完成（2026-11-07）：** VM `i-0d491974fed9c3c9f`（`url-shortener`）、雪梨、`t4g.small`、Ubuntu 24.04.5（`aarch64`、1.8 Gi、19G）、20 GiB gp3、Credit Standard、IMDSv2 required、無 IAM role；
+  公開 IP `52.64.177.204` 為**自動指派**（stop/start 會換；reboot 不會）→ Step 5 決定 Elastic IP。SSH 金鑰：WSL `~/.ssh/url-shortener-aws`（學習者曾用 Bitwarden 產生、後來改回本機檔案，「當作沒有 Bitwarden」）。
+  Security group：22 ← `1.173.174.104/32`；443 ← prefix list `pl-051a9337dff8b52a4`（`cloudflare-ipv4`，15 筆、max 20，CloudShell `create-managed-prefix-list` 建）。80 未開（看 Step 5 憑證方式）。
+  學習者答對「防火牆限 Cloudflare 的主要理由＝不讓人繞過 Cloudflare（DDoS 等）」——realip 管正確性、防火牆管入口，縱深防禦。
+  ⚠️ 導師曾未經詢問掃學習者的家目錄（`/mnt/c/Users/*/.ssh`）→ 被拒絕。**專案以外的檔案先問再看。**
+  **Step 4 決策：image 由 GitHub Actions 在 ARM runner build、推 GHCR，VM pull。** repo `San-Zero/url-shortener` 是 **PRIVATE** → arm runner 吃每月免費分鐘數；GHCR package 預設 private → VM 要 classic PAT（`read:packages`，GitHub 文件：GHCR 只支援 classic）。
+  現有 `.github/workflows/ci.yml`（push main／PR、`./gradlew check`）。
   本機只能測「偽造被忽略」（本機來源 `172.18.0.1` 不在 Cloudflare 範圍），信任 Cloudflare 的正向路徑要到 Step 6 在 VM 上驗。
   待教地雷：Nginx 啟動時解析 `proxy_pass` 主機名一次 → app 容器重建換 IP 後 502（候選解：compose `depends_on.restart: true`，需實測）；`/readyz`、`/livez` 經 8080 對外可見；README Quick start 的 `localhost:8080` 要改（兩份 README 同步）。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
