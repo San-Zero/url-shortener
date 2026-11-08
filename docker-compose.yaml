@@ -2,7 +2,8 @@ name: url-shortener
 
 services:
   postgres:
-    image: postgres:16
+    build: ./docker/postgres
+    image: url-shortener-postgres:dev
     container_name: postgres_db
     restart: unless-stopped
     environment:
