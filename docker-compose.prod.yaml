@@ -53,3 +53,23 @@ services:
     volumes:
       - ./docker/nginx/tls.conf:/etc/nginx/server.d/tls.conf:ro
       - ./docker/nginx/certs:/etc/nginx/certs:ro # 掛整個目錄：換憑證時不會遇到單一檔案掛載的問題
+
+  vault-copy:
+    logging: *logging
+    image: rclone/rclone:1.75.2
+    profiles: ["backup"]
+    environment:
+      # remote "repo"：讀 pgBackRest 的 repo，和 pgBackRest 共用 backup token
+      RCLONE_CONFIG_REPO_TYPE: s3
+      RCLONE_CONFIG_REPO_PROVIDER: Cloudflare
+      RCLONE_CONFIG_REPO_ENDPOINT: https://${R2_ENDPOINT:?請在 .env 設定 R2_ENDPOINT (不含 https://)}
+      RCLONE_CONFIG_REPO_ACCESS_KEY_ID: ${BACKUP_R2_ACCESS_KEY_ID:?請在 .env 設定 BACKUP_R2_ACCESS_KEY_ID}
+      RCLONE_CONFIG_REPO_SECRET_ACCESS_KEY: ${BACKUP_R2_SECRET_ACCESS_KEY:?請在 .env 設定 BACKUP_R2_SECRET_ACCESS_KEY}
+      RCLONE_CONFIG_REPO_NO_CHECK_BUCKET: "true"   # token 只有物件權限，不讓 rclone 去檢查或建立 bucket
+      # remote "vault"：寫入上鎖的 vault，用 vault token
+      RCLONE_CONFIG_VAULT_TYPE: s3
+      RCLONE_CONFIG_VAULT_PROVIDER: Cloudflare
+      RCLONE_CONFIG_VAULT_ENDPOINT: https://${R2_ENDPOINT:?請在 .env 設定 R2_ENDPOINT (不含 https://)}
+      RCLONE_CONFIG_VAULT_ACCESS_KEY_ID: ${VAULT_R2_ACCESS_KEY_ID:?請在 .env 設定 VAULT_R2_ACCESS_KEY_ID}
+      RCLONE_CONFIG_VAULT_SECRET_ACCESS_KEY: ${VAULT_R2_SECRET_ACCESS_KEY:?請在 .env 設定 VAULT_R2_SECRET_ACCESS_KEY}
+      RCLONE_CONFIG_VAULT_NO_CHECK_BUCKET: "true"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run url-shortener-backup.service daily at 20:00 UTC (04:00 Asia/Taipei)
+
+[Timer]
+OnCalendar=*-*-* 20:00:00 UTC
+# 錯過的話（例如當時 VM 正在重開機），開機後補做一次
+Persistent=true
+
+[Install]
+WantedBy=timers.target
