@@ -2,7 +2,7 @@
 
 [English](README.md) | **繁體中文**
 
-**線上版：** <https://url.sanzero.me>——試試 `curl -sI https://url.sanzero.me/hello`
+**線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。線上版暫時關閉註冊；想試完整的 API，請照[快速開始](#快速開始docker-compose)在本機跑。
 
 一個用 **Java 21 / Spring Boot 3.5** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查。
 
@@ -177,7 +177,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 
 | Method | Path | 認證 | 成功 | 用途 |
 |---|---|---|---|---|
-| `POST` | `/api/auth/register` | — | `201` | 建立帳號（有限流） |
+| `POST` | `/api/auth/register` | — | `201` | 建立帳號（有限流）；註冊關閉時回 `403`，線上版目前暫時是這樣 |
 | `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token（有限流） |
 | `POST` | `/api/urls` | Bearer | `201` | 建立短網址；可選 `customAlias` 與 `expiresAt`（有限流） |
 | `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410` |
@@ -195,7 +195,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 |---|---|
 | `400` | `/problems/validation-error`（另含 `errors: [{"field", "detail"}]`）、`/problems/unreadable-body`、`/problems/invalid-alias` |
 | `401` | `/problems/invalid-credentials` |
-| `403` | `/problems/access-denied` |
+| `403` | `/problems/access-denied`、`/problems/registration-closed` |
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`、`/problems/duplicate-email` |
 | `410` | `/problems/url-expired`、`/problems/url-deactivated` |
@@ -247,7 +247,8 @@ Short code 是把**資料庫配發的 ID 做 Base62 編碼**而來。
 user ──► Cloudflare ──► nginx ──────────────► app
          trusted by nginx                    trusts nginx only
          (IP ranges in                       (Boot's default private-network
-          nginx/cloudflare-realip.conf)       list, which covers Docker networks)
+          docker/nginx/                       list, which covers Docker networks)
+          cloudflare-realip.conf)
 ```
 
 - **Nginx** 只有在連線來自 Cloudflare 的 IP 範圍時，才從 `CF-Connecting-IP` 取出 client IP，然後用這一個值**覆蓋** `X-Forwarded-For`。如果改成附加，私有網段上的 client 就能偽造自己的 IP，因為 Tomcat 由右往左讀這個 header 時會跳過私有位址。
@@ -260,7 +261,7 @@ user ──► Cloudflare ──► nginx ────────────�
 
 ## 範圍與已知限制
 
-- **Open redirect**：任何人都能註冊；目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。這超出本專案範圍；可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
+- **Open redirect**：能註冊的人就能建立連結。註冊預設關閉（`app.registration.enabled`），線上版暫時不開放；目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。這超出本專案範圍；可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
 - **只支援單一 instance**：限流的 bucket 存在記憶體裡，所以限制是以 instance 為單位。
 - **維運**：只有一台 VM、手動部署，目前沒有資料庫備份，也沒有監控（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
 - **轉址必須有 Redis**：Redis 掛掉時，轉址會失敗，不會退回查資料庫。

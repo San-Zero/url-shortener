@@ -60,6 +60,9 @@
   - P3.6-04：「HV」（Hibernate Validator）沒定義就用，還寫進註解。
   - P4-03：用「`switch` 兩個 `case 1:` 編譯不過」類比啟動期失敗 → 學習者記成編譯錯誤。**類比要對齊「何時失敗」。**
   - P3.6-01：步驟表與文字說明矛盾（Step 2／3 的「轉綠」）造成因果混淆。
+  - P4-06 → B-17 抓到：README 兩份、deploy.md 兩份寫了 `curl -sI .../hello  # HTTP/2 302`，**從沒跑過**——HEAD 不在 `permitAll`（只放 GET）→ 401。
+    B-17 任務原文「用真帳號建立 `/hello`」也沒想到 alias 永不釋放（P4-04）→ 只能 SQL 改擁有者。**寫進文件的指令一律實跑一次；寫任務描述時對照已定案的不變式。**
+  - B-17 開場直接丟問題清單＋選擇題，學習者回「我看不懂這次 Backlog 要解決的問題」→ 維運類任務先用白話故事（「從只有自己用變成公開」、詐騙流程圖），再出題。
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
@@ -375,6 +378,15 @@
   維持做法 1＋承重註解。`afterCommit` 丟例外會傳回呼叫端（Javadoc；DB 已 commit → 500），兩種做法一樣，屬 B-08。
   學習者答錯兩題（都是少知道一個事實）：沒交易時登記 → 答「靜默不執行」；lost update 交錯 → 答「被列鎖擋住報錯」（列鎖只在交易期間、只讓寫入排隊不報錯）。
   **候選設計債：** 日後加「修改 URL」寫入路徑時，`save` 整列寫回會 lost update（edit 悄悄取消停用）→ 屆時用 `@Version` 樂觀鎖或只更新變動欄位的 `UPDATE`
+- **註冊開關（B-17，2026-11-07 – 11-08，學習者拍板；commit `04e191c`、PR #12）：** `app.registration.enabled` **預設 false**（學習者先選「預設開：註冊是正常功能」，
+  看了「忘了設定時壞在哪、誰會發現」的對照表＋GitLab 13.6 改預設後改選 B，理由之一「和 api-docs 開關統一」）。yaml 寫 `false` ＋ `UserService` 建構子 `@Value("${app.registration.enabled:false}")`。
+  關閉 → 403 `/problems/registration-closed`（不沿用 `access-denied`：client 會以為換帳號有用）。檢查在 `UserService.register` **第一行**（放 `existsByEmail` 後面 → 關閉時 409 vs 403 列舉；
+  放 service 不放 controller：B-07 OAuth 建帳號也要經過）。測試：`UserServiceTest`（`verifyNoInteractions(userRepository)`；不可加 `verifyNoInteractions(passwordEncoder)`——建構子已 `encode("dummy")`）、
+  `AuthControllerTest`（新，`@WebMvcTest`＋`@MockitoBean JwtTokenProvider`）、`ApplicationYamlTest`（新，`YamlPropertySourceLoader` 讀 main yaml，`String.valueOf(v)` 斷言 `"false"`；
+  實測 Boot 3.5.11：`false` → `Boolean`、`"false"` → `String`、缺 key → `null`）、`IntegrationTestBase` 打開（6 個類別經 API 註冊）→ 共用 context 看不到預設值。
+  **「另開 context 設 false」釘不住預設值**（測試自己設值）。本機：`.env.example`＋`docker-compose.yaml` `${APP_REGISTRATION_ENABLED:-false}`；正式站：`docker-compose.prod.yaml` 寫死 `"false"`（學習者選 X＋Y 兩個都要）。
+  Spring 把 `APP_REGISTRATION_ENABLED` 自動對應到屬性（relaxed binding），yaml 不用 `${}`。部署順序不影響安全（新 image 無變數 → 預設關；舊 image 不讀變數）。
+  **學習者措辭：線上版是「暫時」不開放，不是「不開放」**（文件照此寫）。重新開放的條件未定；匿名建立 → **B-19**（前提 B-11＋管理員下架＋無主連結政策）。
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
 
@@ -1121,6 +1133,17 @@
   zsh 貼上 `\;` 第三次 → 建議 oh-my-zsh `DISABLE_MAGIC_FUNCTIONS="true"`（學習者自行決定）。導師多次「通過的理由可能是錯的」提醒有效（realip 正向檢查、HSTS 改前改後）。
   本機只能測「偽造被忽略」（本機來源 `172.18.0.1` 不在 Cloudflare 範圍），信任 Cloudflare 的正向路徑要到 Step 6 在 VM 上驗。
   待教地雷：Nginx 啟動時解析 `proxy_pass` 主機名一次 → app 容器重建換 IP 後 502（候選解：compose `depends_on.restart: true`，需實測）；`/readyz`、`/livez` 經 8080 對外可見；README Quick start 的 `localhost:8080` 要改（兩份 README 同步）。
+- **B-17 已完成**（2026-11-07 – 11-08，跳過暖身；學習者已自行勾 checkbox；筆記 `B-17-production-hygiene-and-registration-toggle.md`；下一步建議 Phase 4 phase review → B-16）：
+  **Step 1（VM 上手動，不改程式）：** 盤點（只有 smoke、`b`/`hello`，nginx log 除了學習者和 VM 自己沒有陌生 IP）→ 學習者註冊真帳號 id 2（`read -rs PW`，密碼不進歷史檔／對話）→
+  交易內 `UPDATE urls SET user_id = 2 WHERE custom_alias = 'hello' AND user_id = 1`（id 寫死不用子查詢：email 打錯 → `NULL` → 孤兒列）→ 確認 0 列後 `DELETE` smoke（`ON DELETE SET NULL`）→ 外網 302＋stats 200。
+  改擁有者不用清快取（`CachedUrl` 只有 id、originalUrl；通則：改到快取裡的欄位才要清，`original_url`／`is_active` 要清兩個 key）。
+  **Step 2–3：** 見架構決策「註冊開關」。學習者兩次提「匿名建立、登入才能指定 alias」→ 用「釣魚不需要 alias」＋「風險＝機率×損失，匿名功能的前提就是陌生人會來」拉回 → B-19。
+  學習者質疑「被發現機率低，需要現在想嗎」→ 合理，用 nginx log 實證；結論：repo 轉 public 前關掉。
+  部署：PR #12（導師應學習者要求開 PR；學習者 merge）→ `sha-413557d`；VM `printenv` false、`/hello` 302、註冊 403 `registration-closed`。
+  **學習者這堂：** 理由欄跳過 3 次（預設值、403 type、選 A 的「為什麼不是 B」）→ 導師直接補推論；要求導師加註解（3 處，只此一次）；要求導師開 PR；
+  `.env.example` 提前改且值寫成 `false`（照總表應為 `true`，3e-4 改正）；IntelliJ 新檔 `AM` 又出現（3e-5 重新 add）。
+  文件（學習者選 A：導師寫、學習者確認）：README 兩份（GET 指令、暫時關閉註冊、403 type）、deploy 兩份（驗收、註冊開關說明、**下架一條連結**——本機演練：只 UPDATE 仍 302、DEL 兩個 key 後 410）、
+  CLAUDE.md、analysis.md（B-07 提醒、**B-18** HEAD、**B-19** 匿名建立）。本機 dev DB 副作用：`b17-local@example.com`（密碼 `password123`）、URL `cr`／`b17-takedown`（已停用）。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

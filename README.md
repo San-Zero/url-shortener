@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-**Live:** <https://url.sanzero.me> — try `curl -sI https://url.sanzero.me/hello`
+**Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Registration on the live site is temporarily closed; to try the whole API, run it locally with the [Quick start](#quick-start-docker-compose).
 
 A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request.
 
@@ -177,7 +177,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 
 | Method | Path | Auth | Success | Purpose |
 |---|---|---|---|---|
-| `POST` | `/api/auth/register` | — | `201` | Create an account (rate-limited) |
+| `POST` | `/api/auth/register` | — | `201` | Create an account (rate-limited); `403` while registration is closed, as it temporarily is on the live site |
 | `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token (rate-limited) |
 | `POST` | `/api/urls` | Bearer | `201` | Create a short link; optional `customAlias` and `expiresAt` (rate-limited) |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated |
@@ -195,7 +195,7 @@ Every error is an RFC 9457 problem detail (`application/problem+json`). Errors w
 |---|---|
 | `400` | `/problems/validation-error` (adds `errors: [{"field", "detail"}]`), `/problems/unreadable-body`, `/problems/invalid-alias` |
 | `401` | `/problems/invalid-credentials` |
-| `403` | `/problems/access-denied` |
+| `403` | `/problems/access-denied`, `/problems/registration-closed` |
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`, `/problems/duplicate-email` |
 | `410` | `/problems/url-expired`, `/problems/url-deactivated` |
@@ -247,7 +247,8 @@ Rate limits and click analytics key on the client IP, so the app must still see 
 user ──► Cloudflare ──► nginx ──────────────► app
          trusted by nginx                    trusts nginx only
          (IP ranges in                       (Boot's default private-network
-          nginx/cloudflare-realip.conf)       list, which covers Docker networks)
+          docker/nginx/                       list, which covers Docker networks)
+          cloudflare-realip.conf)
 ```
 
 - **Nginx** takes the client IP from `CF-Connecting-IP` only when the connection comes from a Cloudflare IP range, then **overwrites** `X-Forwarded-For` with that single value. Appending instead would let a client on a private network forge its IP, because Tomcat skips private addresses while reading the header from right to left.
@@ -260,7 +261,7 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 
 ## Scope and known limitations
 
-- **Open redirect**: registration is open and destinations are restricted to `http`/`https`, but they are not screened for malicious sites (no blocklist, no warning page). That is out of scope for this project; the likely next step is checking each new destination against a threat-intelligence service such as Google Safe Browsing.
+- **Open redirect**: anyone who can register can create links. Registration is off by default (`app.registration.enabled`) and temporarily closed on the live site; destinations are restricted to `http`/`https`, but they are not screened for malicious sites (no blocklist, no warning page). That is out of scope for this project; the likely next step is checking each new destination against a threat-intelligence service such as Google Safe Browsing.
 - **Single instance**: rate-limit buckets live in memory, so limits are per instance.
 - **Operations**: one VM, manual deploys, no database backups and no monitoring yet ([`docs/deploy.md`](docs/deploy.md#known-gaps)).
 - **Redis is required** for redirects: if it is down, redirects fail instead of falling back to the database.

@@ -4,7 +4,7 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/
-nginx/certs/
+docker/nginx/certs/
 
 ### STS ###
 .apt_generated
