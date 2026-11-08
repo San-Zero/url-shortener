@@ -35,7 +35,7 @@ flowchart LR
 |---|---|---|
 | Cloudflare | DNS `url` → A `15.134.22.31`，開橘色雲（proxied）；SSL/TLS 模式 **Full (strict)**（整個網域共用）；Always Use HTTPS | Cloudflare 後台，網域 `sanzero.me` |
 | Security group | 443 只接受 prefix list `cloudflare-ipv4`（`pl-051a9337dff8b52a4`，目前 15 筆、上限 20）；22 只接受管理者的 IP | AWS 主控台 → EC2 → Security Groups |
-| nginx | 處理 TLS（`url.sanzero.me` 的 Origin CA 憑證，效期到 2041 年）；只有連線來自 Cloudflare 的 IP 範圍時才相信 `CF-Connecting-IP`；自己寫入 `X-Forwarded-For` 和 `X-Forwarded-Proto`，不轉傳 client 送來的 | `nginx/default.conf`、`nginx/cloudflare-realip.conf`、`nginx/tls.conf` |
+| nginx | 處理 TLS（`url.sanzero.me` 的 Origin CA 憑證，效期到 2041 年）；只有連線來自 Cloudflare 的 IP 範圍時才相信 `CF-Connecting-IP`；自己寫入 `X-Forwarded-For` 和 `X-Forwarded-Proto`，不轉傳 client 送來的 | `docker/nginx/default.conf`、`docker/nginx/cloudflare-realip.conf`、`docker/nginx/tls.conf` |
 | app | 只相信私有網段送來的 `X-Forwarded-*`（`server.forward-headers-strategy: native`）；不對外發布 port | `application.yaml`（打包在 image 裡） |
 | Compose | 正式環境 override：依 tag 使用 GHCR 的 image、不 build、PostgreSQL／Redis 不發布 port、發布 443、log 輪替 | `docker-compose.yaml` ＋ `docker-compose.prod.yaml` |
 
@@ -51,11 +51,12 @@ flowchart LR
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
 ├── .env                     # 只存在 VM 上，-rw-------；絕不從筆電複製
-└── nginx/
-    ├── default.conf
-    ├── cloudflare-realip.conf
-    ├── tls.conf
-    └── certs/               # 只存在 VM 上，drwx------：origin.pem、origin.key
+└── docker/
+    └── nginx/
+        ├── default.conf
+        ├── cloudflare-realip.conf
+        ├── tls.conf
+        └── certs/           # 只存在 VM 上，drwx------：origin.pem、origin.key
 ```
 
 VM 上的 `.env`：
@@ -106,7 +107,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
 ```bash
 # 筆電，repo 根目錄
 scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml ubuntu@15.134.22.31:~/url-shortener/
-scp -i ~/.ssh/url-shortener-aws nginx/*.conf ubuntu@15.134.22.31:~/url-shortener/nginx/
+scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
 ```
 
 ```bash
@@ -122,7 +123,7 @@ docker compose up -d --force-recreate nginx
 
 Cloudflare 的 IP 範圍存在兩個地方，改的時候要一起改：
 
-1. `nginx/cloudflare-realip.conf`：nginx 相信誰說的 client IP。用檔頭註解裡的指令重新產生。
+1. `docker/nginx/cloudflare-realip.conf`：nginx 相信誰說的 client IP。用檔頭註解裡的指令重新產生。
 2. AWS 的 prefix list `cloudflare-ipv4`：誰能連 443。在 CloudShell（雪梨區域）：
 
 ```bash

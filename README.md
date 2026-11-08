@@ -247,7 +247,8 @@ Rate limits and click analytics key on the client IP, so the app must still see 
 user ──► Cloudflare ──► nginx ──────────────► app
          trusted by nginx                    trusts nginx only
          (IP ranges in                       (Boot's default private-network
-          nginx/cloudflare-realip.conf)       list, which covers Docker networks)
+          docker/nginx/                       list, which covers Docker networks)
+          cloudflare-realip.conf)
 ```
 
 - **Nginx** takes the client IP from `CF-Connecting-IP` only when the connection comes from a Cloudflare IP range, then **overwrites** `X-Forwarded-For` with that single value. Appending instead would let a client on a private network forge its IP, because Tomcat skips private addresses while reading the header from right to left.

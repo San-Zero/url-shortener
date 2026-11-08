@@ -247,7 +247,8 @@ Short code 是把**資料庫配發的 ID 做 Base62 編碼**而來。
 user ──► Cloudflare ──► nginx ──────────────► app
          trusted by nginx                    trusts nginx only
          (IP ranges in                       (Boot's default private-network
-          nginx/cloudflare-realip.conf)       list, which covers Docker networks)
+          docker/nginx/                       list, which covers Docker networks)
+          cloudflare-realip.conf)
 ```
 
 - **Nginx** 只有在連線來自 Cloudflare 的 IP 範圍時，才從 `CF-Connecting-IP` 取出 client IP，然後用這一個值**覆蓋** `X-Forwarded-For`。如果改成附加，私有網段上的 client 就能偽造自己的 IP，因為 Tomcat 由右往左讀這個 header 時會跳過私有位址。

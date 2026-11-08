@@ -35,7 +35,7 @@ flowchart LR
 |---|---|---|
 | Cloudflare | DNS `url` → A `15.134.22.31`, proxied (orange cloud); SSL/TLS mode **Full (strict)** (zone-wide); Always Use HTTPS | Cloudflare dashboard, zone `sanzero.me` |
 | Security group | Inbound 443 only from prefix list `cloudflare-ipv4` (`pl-051a9337dff8b52a4`, 15 of max 20 entries); 22 only from the admin's IP | AWS console → EC2 → Security Groups |
-| nginx | Terminates TLS (Origin CA certificate for `url.sanzero.me`, valid to 2041); trusts `CF-Connecting-IP` only from Cloudflare ranges; overwrites `X-Forwarded-For` and `X-Forwarded-Proto` | `nginx/default.conf`, `nginx/cloudflare-realip.conf`, `nginx/tls.conf` |
+| nginx | Terminates TLS (Origin CA certificate for `url.sanzero.me`, valid to 2041); trusts `CF-Connecting-IP` only from Cloudflare ranges; overwrites `X-Forwarded-For` and `X-Forwarded-Proto` | `docker/nginx/default.conf`, `docker/nginx/cloudflare-realip.conf`, `docker/nginx/tls.conf` |
 | app | Trusts `X-Forwarded-*` only from private-network peers (`server.forward-headers-strategy: native`); publishes no port | `application.yaml` (baked into the image) |
 | Compose | Production override: GHCR image by tag, no build, no published PostgreSQL/Redis ports, 443 published, log rotation | `docker-compose.yaml` + `docker-compose.prod.yaml` |
 
@@ -51,11 +51,12 @@ flowchart LR
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
 ├── .env                     # VM only, -rw-------; never copied from a laptop
-└── nginx/
-    ├── default.conf
-    ├── cloudflare-realip.conf
-    ├── tls.conf
-    └── certs/               # VM only, drwx------: origin.pem, origin.key
+└── docker/
+    └── nginx/
+        ├── default.conf
+        ├── cloudflare-realip.conf
+        ├── tls.conf
+        └── certs/           # VM only, drwx------: origin.pem, origin.key
 ```
 
 `.env` on the VM:
@@ -106,7 +107,7 @@ These files are not in the image. After changing them in the repo:
 ```bash
 # laptop, repo root
 scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml ubuntu@15.134.22.31:~/url-shortener/
-scp -i ~/.ssh/url-shortener-aws nginx/*.conf ubuntu@15.134.22.31:~/url-shortener/nginx/
+scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
 ```
 
 ```bash
@@ -122,7 +123,7 @@ Check with `run`, not `exec`: the running container may still see the old file. 
 
 Cloudflare's ranges live in two places that must change together:
 
-1. `nginx/cloudflare-realip.conf` — whom nginx believes about the client IP. Regenerate with the command in its header.
+1. `docker/nginx/cloudflare-realip.conf` — whom nginx believes about the client IP. Regenerate with the command in its header.
 2. The AWS prefix list `cloudflare-ipv4` — who may connect to 443. In CloudShell (Sydney):
 
 ```bash
