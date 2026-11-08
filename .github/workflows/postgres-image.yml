@@ -1,0 +1,43 @@
+name: Postgres image
+
+on:
+  push:
+    paths:
+      - docker/postgres/**
+      - .github/workflows/postgres-image.yml
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm                     # ARM 機器：直接 build arm64，不用模擬
+    permissions:
+      contents: read
+      packages: write                             # 推 GHCR 需要；只給這個 job
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/san-zero/url-shortener-postgres  # 必須小寫
+          tags: |
+            type=sha
+            type=raw,value=latest
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: ./docker/postgres
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}  # 含 image 來源的 label，GHCR 靠它把 image 連到這個 repo
