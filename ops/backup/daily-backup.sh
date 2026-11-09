@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+: "${HC_DAILY_BACKUP_URL:?HC_DAILY_BACKUP_URL is not set}"
+trap 'curl -fsS -m 10 --retry 3 -o /dev/null "$HC_DAILY_BACKUP_URL/fail"' ERR
+curl -fsS -m 10 --retry 3 -o /dev/null "$HC_DAILY_BACKUP_URL/start" || true
+
 cd "$(dirname "$0")/../.."
 
 for _ in $(seq 30); do
@@ -15,4 +19,4 @@ docker compose run --rm -T vault-copy copy repo:url-shortener-backup/repo "vault
 
 echo "vault snapshot: $snap"
 
-# Step 5：在這裡向外部服務報到
+curl -fsS -m 10 --retry 3 -o /dev/null "$HC_DAILY_BACKUP_URL"

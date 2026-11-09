@@ -1,0 +1,9 @@
+[Unit]
+Description=Run url-shortener-health.service every 30 minutes
+
+[Timer]
+# 每小時的 :00 和 :30。不加 Persistent：錯過一次健康檢查不需要補做
+OnCalendar=*:0/30
+
+[Install]
+WantedBy=timers.target

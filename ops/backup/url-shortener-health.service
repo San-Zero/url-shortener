@@ -1,0 +1,12 @@
+[Unit]
+Description=url-shortener VM health check (WAL archiving, disk) reported to Healthchecks.io
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+EnvironmentFile=/etc/url-shortener/healthchecks.env
+Type=oneshot
+User=ubuntu
+ExecStart=/home/ubuntu/url-shortener/ops/backup/vm-health.sh
+TimeoutStartSec=5min
