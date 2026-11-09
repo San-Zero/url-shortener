@@ -91,6 +91,7 @@
 |--------|------|----------|------|------|
 | B-07 | OAuth 2.0 社群登入（Login with Google/GitHub） | OAuth 2.0 四種角色與 authorization code flow（+PKCE）、OAuth vs OIDC（access token vs id_token）、redirect URI 與 `state`/CSRF 防護、Spring Security `spring-boot-starter-oauth2-client` 接線、provider 身分 ↔ 本地 `User` 的帳號連結（link-or-create）、callback 後簽發自家 JWT 的混合策略 | P2-03, P2-04 | |
 | B-08 | Redis 降級為軟依賴 | 依賴失效的兩種形狀（快速失敗 vs 黑洞）、timeout 是黑洞的唯一防線、`DataAccessException` 階層與 catch 範圍、「外部依賴失效降級／程式錯誤 fail fast」分界（呼應 §F8）、降級的代價（DB 壓力、log 洪水 → counter＋取樣）、Testcontainers pause 模擬卡死、circuit breaker 概念 | P2-06, P3-05 | |
+| B-16 | 正式站備份＋監控 | source of truth 與 RPO、WAL 封存與 PITR（`archive_command` 在寫入路徑、`archive_timeout`）、故障範圍與最小權限（R2、token 分用途）、client-side 加密、pgBackRest 裝進自訂 image（CI path filter、Dependabot 忽略大版本）、bucket lock 為什麼鎖不住會改寫自己的工具 → append-only vault、retention／queue-max／bundle／「一個地方只有一個刪除者」、collation 與 glibc、systemd timer 與 `set -euo pipefail`、還原演練（還原點、timeline、序列陷阱）、black-box／white-box、死人開關 | P4-06 | [B-16](../../../docs/learning/B-16-backups-and-monitoring.md) |
 
 > B-07 建議拆 2–3 堂：①純概念（協議與角色，零 code）→ ②Spring 接線 → ③帳號連結
 > 與 token 策略設計。與 B-01（refresh token）有天然銜接點。
