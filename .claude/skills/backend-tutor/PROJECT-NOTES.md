@@ -1144,6 +1144,170 @@
   `.env.example` 提前改且值寫成 `false`（照總表應為 `true`，3e-4 改正）；IntelliJ 新檔 `AM` 又出現（3e-5 重新 add）。
   文件（學習者選 A：導師寫、學習者確認）：README 兩份（GET 指令、暫時關閉註冊、403 type）、deploy 兩份（驗收、註冊開關說明、**下架一條連結**——本機演練：只 UPDATE 仍 302、DEL 兩個 key 後 410）、
   CLAUDE.md、analysis.md（B-07 提醒、**B-18** HEAD、**B-19** 匿名建立）。本機 dev DB 副作用：`b17-local@example.com`（密碼 `password123`）、URL `cr`／`b17-takedown`（已停用）。
+- **B-16 進行中**（2026-11-08 開課，跳過暖身；步驟：1 備份什麼＋RPO → 2 方式與存放位置 → 3 還原演練 → 4 外部 uptime 檢查 → 5 磁碟／備份告警 → 6 deploy 兩份＋筆記）。
+  **Step 1 決策（學習者拍板）：** 只備份 PostgreSQL（Redis 快取＝衍生資料；`.env`、origin 憑證是可重新產生的密鑰，備份＝多一份外洩點；學習者初答 ABEF）。
+  **以「註冊開放」設計**（學習者：「這是基本功能」；導師原本建議照現況定 RPO＋寫升級觸發）。RPO＝**1 小時**，做法＝**完整備份＋WAL 封存（`archive_timeout` 3600）＝ PITR**，
+  理由「想學時間點還原」（不選每小時 dump：只能回到備份點）。已教的 B 代價：多零件（官方 image 沒上傳工具、改 `archive_mode` 要重啟）、
+  封存失敗 → `pg_wal` 堆積 → 磁碟滿 → PostgreSQL PANIC（5 分鐘 timeout 每天最多 4.6 GB、1 小時 384 MB）、低流量不切檔所以必須設 `archive_timeout`、還原較複雜。
+  已提：每次部署前手動備份（補錯誤 migration）。
+  **Step 2 決策：** 存放＝**Cloudflare R2**（故障範圍：同帳號 S3 躲不過 Free plan 到期／帳號被盜；學習者初答漏 C）＋**bucket lock**（VM 上的 token 把故障範圍接回去；
+  學習者初答「多出來的傷害＝讀走」→ 正解刪除，Code Spaces 2014 案例）。retention ≥ lock（學習者答對、沒寫理由）。工具＝**pgBackRest**（導師推薦，學習者採納；
+  `postgres:16` image 的 PGDG 來源實測可裝 2.60.0）。**未查證：** pgBackRest 和 R2 lock 是否相容——它每次改寫 `backup.info`／`archive.info`（＋`.copy`），
+  只能鎖寫一次的 prefix（WAL `archive/<stanza>/16-1/`、備份目錄），要在測試 bucket 實驗；R2 是否需要綁付款方式也待查。
+  pgBackRest 必須裝進 PostgreSQL 容器（`archive_command` 由 PostgreSQL 在自己容器裡執行；學習者初答「另開容器，掛了不影響 postgres」——兩個前提都錯，綁在一起的是回傳值）。
+  自訂 image：**CI 建 arm64 → GHCR**（學習者：「只需要建一次」→ 引導出 tag 會移動）。實測同一個 `postgres:16`：筆電 16.9／Debian 12（2025-06 抓的）、
+  VM **16.15／Debian 13 trixie**。**最終：`FROM postgres:16.15-trixie`（不加 digest）、`pgbackrest` 不寫死版本**——學習者 2-1 build 通過後推翻原本的 C：
+  「不需要常常重新 build postgres 的 image」（導師曾推薦 C＋apt 版本寫死；接受：trixie＋16.15 已固定作業系統大版本與小版本，collation 風險在 Debian 大版本）。
+  以下為原本 C 的討論紀錄：`FROM` 選 **`postgres:16.15-trixie@sha256:<index digest>`**（學習者選 C；理由導師補）＋ Dependabot 開 PR（同 tag 只換 digest 時會不會開 PR，
+  各方說法不一，要實際看到 PR 才算驗證）→ CI 只在 Dockerfile 改時重建（path filter）。B＋排程重建會讓 `sha-<commit>` 不再對應固定內容（學習者答對）。
+  已查證：`postgres:16.15-trixie` index digest `sha256:f9a7b9eb…`（2026-11-05 建）；**陷阱：各平台 manifest 有自己的 digest（amd64 `43f9275d…`），抄錯會鎖死單一架構**；
+  trixie-pgdg arm64 有 `pgbackrest 2.60.0-1.pgdg13+1`（也留著 2.59.3）。**Step 3 還原演練要用同架構（arm64）同 image**：實體備份跨架構／跨 glibc（collation）不保證可用，筆電是 amd64。
+  **插曲（2026-11-08）：`nginx/` → `docker/nginx/`**（學習者選 C「把 nginx 也搬進去」，導師推薦 A＝`postgres/` 與 `nginx/` 並列；自訂 PostgreSQL image 因此放 `docker/postgres/`）。
+  commit `55bfb8c`（導師寫文件、學習者確認並 commit）；VM 已切換（`docker inspect` 4 個掛載都是 `docker/nginx/`、外網 302）。**VM 上的檔案來自 dev，尚未進 main。**
+  課中地雷：① `git mv nginx docker/nginx` 時 `docker/nginx/` 已存在 → 搬進去變 `docker/nginx/nginx/`（`mv` 語意）；
+  ② `.gitignore` 的 `nginx/certs/` 中間有斜線＝從根目錄錨定 → 搬家後擋不到 `docker/nginx/certs/`（`git check-ignore` 實測 exit 1）→ 已改；
+  ③ compose 短語法 bind mount 的來源不存在時會**自動建立空資料夾** → VM 上必須先 `mv` 再送新 compose；
+  ④ **學習者把 VM 步驟跑在筆電上**（提示字元 `let02-desktop`），外網 302 照樣通過（舊容器掛著被搬走的同一個檔案）→「通過的理由是錯的」；
+  VM 步驟的檢查點要能證明「在 VM 上、真的重建了」：`docker inspect … {{.Mounts}}` 列出來源路徑。
+  **2-2 已查證：** pgBackRest 拒絕 root（`-u postgres`）；密鑰類選項不准放命令列（`[031] … could expose secrets in the process list`）→ 環境變數；
+  預設 host style 會把 bucket 拼進主機名稱（`b.e.invalid`）→ R2 用 `URI_STYLE=path`。**地雷 ⑤：官方 `postgres` image 沒有 `ca-certificates`**
+  （`/etc/ssl/certs` 只有 snakeoil；pgbackrest 的 Depends／Recommends 也沒有它）→ `repo-ls` 報 `[095] unable to get local issuer certificate`；
+  Dockerfile 加 `ca-certificates` 後 TLS 通過（假 token 實測換成認證錯誤 exit 39）。**2-2 通過**（學習者 `repo-ls` exit 0；只證明「能列」，寫入權限到 stanza-create 才驗）。
+  **2-3 實測（本機 posix repo）：** 未加密建好的 stanza 之後再開 `aes-256-cbc` → `CryptoError: cipher header invalid`，加密與否只能在建 repo 時決定；
+  **加密決策：B（client-side `aes-256-cbc`，passphrase 存密碼管理器）**——學習者先問「真的有需要到 B？」，導師答「不是必要」＋情境表
+  （VM 被入侵時 B 無效，passphrase 也在 VM；B 擋的是 token 單獨外洩／Cloudflare 帳號被盜／Cloudflare 端）→ 學習者選 B。測試與正式 bucket 各用一個 passphrase。
+  **2-3 實驗設計：** 拋棄式容器 `pgbr-lab`（`--rm`、不開 port、`-c archive_mode=on -c 'archive_command=pgbackrest archive-push %p'`），compose 留到 2-6；
+  導師以本機 posix＋加密 repo 預跑整套流程全數 exit 0（`backup` 會 WARN 沒設 `repo1-retention-full` → 2-5）。console 預設 log level＝warn，成功時沒有輸出。
+  **地雷 ⑥（2-3 實際發生）：學習者在 `backup` 沉默時按 Ctrl+C**——`docker exec`（沒 `-t`）不把 Ctrl+C 轉給容器內程序，backup 照跑
+  （導師看到 `pgbackrest backup` 程序仍在、info 61%→72%），而終端機印出 `exit=0`（是 docker client 的，不是 pgBackRest 的）。
+  慢的原因：空叢集 975 個檔、`repo1-bundle` 預設 n、`process-max` 預設 1 → 一檔一次 PUT 依序上傳約 2–3 分鐘（本機 posix 3 秒）、每次完整備份約千次 Class A → 2-5 參數。
+  **可教素材：** 容器 log 有 `archiving write-ahead log file "…01" failed too many times, will try again later`（stanza-create 之前 archive-push 失敗、PostgreSQL 重試，之後補上）。
+  **2-3 通過**（full backup `20261108-130657F`，2.9 MB 花 8 分 27 秒）。「正式 token 設 TTL 到期會怎樣」：學習者初答只到「寫不進 R2」，
+  提示後答出 pg_wal 堆積 → 磁碟滿 → PostgreSQL 掛。`pg_stat_archiver`（failed_count／last_failed_wal）在 lab 看得到 3 次失敗 → Step 5 監控素材。
+  **決策：設 `archive-push-queue-max`**（學習者選 B：「不能讓服務中斷」；數值在 2-5 定。超過上限就回報成功並丟掉 WAL，PITR 斷點、要新完整備份；
+  官方 help：「Better to lose the backup than have PostgreSQL go down」）。導師補：B 保住的是服務不是備份——token 失效時完整備份也會因 archive-check 等不到 WAL 而失敗。
+  **2-4 素材：** repo 版面（R2 上前面多 `repo/`）：`archive/main/16-1/<WAL>.gz`、`archive/main/archive.info(.copy)`、`backup/main/<label>/backup.manifest(.copy)＋pg_data/`、
+  `backup/main/backup.history/2026/<label>.manifest.gz`、`backup/main/backup.info(.copy)`。label 以數字開頭 → prefix `repo/backup/main/2` 只罩備份集，不罩 `backup.info`。
+  **導師實測（本機 posix，trace log 數寫入次數；一次 full backup＋expire）：** `archive.info(.copy)` 各 1 次（內容沒變也重寫）、`backup.info(.copy)` 各 2 次、
+  **`<label>/backup.manifest.copy` 同一次備份內寫 3 次**、`backup.manifest`／`backup.history/…manifest.gz`／WAL 各 1 次；expire 刪舊備份集與舊 WAL。
+  學習者答「`archive.info(.copy)` 會被改寫」→ 對，漏 `backup.info` 與 `manifest.copy`。
+  **R2 官方（bucket-locks 頁，2026-10-28 版）：** 擋刪除＋**覆寫**（409 `ObjectLockedByBucketPolicy`；DeleteObjects 回 200、錯誤寫在 body 每個 key）；
+  **既有物件也受保護**；只能用 prefix、沒有萬用字元；重疊取最長；可設 Indefinite；規則可被有「編輯 bucket 設定」權限的 token 刪除；上限 1,000 條；鎖規則存在時 bucket 不能清空。
+  學習者對「鎖 `repo/backup/main/2` 明天備份會怎樣」先答「不知道」→ 導師拆成三步時間軸 → 答出「覆寫被擋 409，備份失敗」。
+  計時起點（上傳時間 vs 規則建立）官方沒寫。**R2 實驗證實（2026-11-08 13:52–14:00 UTC）：** 測試 bucket 規則 `test-backup-sets`（prefix `repo/backup/main/2`、1 天）→
+  975 檔上傳完後 `PUT …/20261108-135250F/backup.manifest.copy` → `409 ObjectLockedByBucketPolicy` → `backup` exit 39。**同一個 bucket 用 prefix 鎖不住 pgBackRest 的備份集**，
+  失敗的備份集（975 個物件）留在 R2 被鎖 1 天。dashboard 的鎖規則對話框**預設 Indefinite＋空 scope＝整個 bucket 永久鎖**（導師提醒學習者改）。
+  pgBackRest 的 log 會自動把密鑰遮成 `<redacted>`。
+  **lock 重新設計（學習者一路推出來）：** 學習者兩度說「看不懂結論」「repo 和 vault 從哪來」→ 導師改用目錄樹＋帳本比喻（完整備份＝影本、WAL＝修改紀錄）。
+  結論：**`repo/` 不鎖（pgBackRest 工作區）＋ vault 每天把 repo 複製到新的 `<日期>/` 前綴（append-only，lock 不擋新建）並上鎖**；複製可在 VM 上跑（lock 不看 token）。
+  弱點 1：刪規則需要 bucket 設定權限 → VM token 只給 Object 權限、Cloudflare 帳號開 2FA。弱點 2（學習者答出）：停掉複製、等鎖到期 → 防線＝N 天內發現 →
+  **dead man's switch 告警必須在 VM 外**（Step 5）。學習者先答 N＝3 天或一週 → 導師以「週末＋沒看信、一趟出國」反駁 → **lock N＝14 天**（學習者選）。
+  實測：近乎空的 WAL 16 MB 壓縮後約 16 KB → vault 儲存成本幾乎 0（Step 1 的 5.4 GB 是 VM 上未壓縮的 pg_wal）。
+  **vault 位置：B 另開 bucket**（學習者選；整桶上鎖不用填 prefix）。測試：`url-shortener-vault-test`、規則 `vault-all`（scope 空、1 天）；`test-backup-sets` 已刪。
+  vault token＝Object R&W 只限 vault bucket；讀 repo 沿用 pgBackRest token（rclone 兩個 remote → 不走 server-side copy，資料經過機器）。
+  工具 **rclone `rclone/rclone:1.75.2`**（2026-10-09；1.76.0 才兩天），env 設定 `RCLONE_CONFIG_<REMOTE>_*`、`NO_CHECK_BUCKET=true`、endpoint 要 `https://`（pgBackRest 不要）。
+  快照目錄用 `date -u +%Y%m%dT%H%M%SZ`（只到日期 → 一天兩次會覆寫 → 409）。**2-4 驗證全通過：** `copy` 1949 物件／7.8 MiB 約 6.5 分、兩邊 `size` 相同；
+  vault token `deletefile backup.info` → 409 ×3、exit 1；`pgbackrest verify --verbose` 讀 vault 快照 → status ok、7 WAL、`130657F` 966 檔 valid，
+  `135250F`（lock 實驗失敗的那次）`in-progress`＋WARN「not in backup.info」，**exit 仍 0**。docker 多個 `--env-file` 後者覆蓋前者、`-e` 蓋全部（實測）。
+  學習者沒回答「哪個備份集被標註、為什麼」→ 導師直接解說。正式還原要用唯讀 token（存密碼管理器，不放 VM）。
+  **2-5 參數：** `repo1-retention-full=7`（每天完整備份；學習者「比 lock 短就可以了吧？先學會備份、展示用」→ 導師糾正：repo 不上鎖後 retention 與 lock 無關；
+  補充專業做法：發現時間／法規與隱私／GFS／`repo1-retention-archive`）。VM 實測（2026-11-08）：磁碟 19 GB 剩 15 GB、DB 7.9 MB、pg_wal 17 MB。
+  **`archive-push-queue-max=4GiB`**（約 10 天閒置 WAL；學習者原想 384 MB×14＝5.376 GB 對齊 lock → 兩個期限保護的東西不同，不必對齊）。`4GB`／`4GiB` 都能解析，用 GiB 免歧義。
+  **`repo1-bundle=y`＋`process-max=2`**（t4g.small 2 vCPU）：第一次帶參數時 pgBackRest **續做** lock 實驗留下的 `135250F`（WARN resumable … invalid files will be removed，
+  沿用舊 label），花 247 秒（多半在刪 975 個未打包檔；若 lock 還在，之後每次備份都會失敗）；新備份集 4 個物件（2 bundle＋2 manifest）vs 舊的 979。
+  第二次乾淨的完整備份 **17.6 秒**（原 8 分 27 秒）。
+  **lifecycle：vault 15 天；repo bucket 不設**（學習者答「repo 不留 vault 就不能備份」→ 導師導向「一個地方只能有一個負責刪除的人」：
+  expire 只在備份成功後跑、會更新 backup.info；lifecycle 照天數盲刪 → 備份停 10 天時連最新完整備份與 `archive.info` 都被刪，backup.info 還記著）。
+  **排程：每天台灣 04:00＝UTC 20:00**（VM 時鐘 UTC），備份後接著複製到 vault。**2-5 結束。**
+  **2-6 現況：** repo PRIVATE、GHCR package 預設 private，VM 已用 classic PAT（`read:packages`）登入 → 新 package 也拉得到。沒有 `.github/dependabot.yml`。
+  **2-6 CI：** 學習者答「workflow 層級 `paths` 只會多建 postgres image」→ 相反：整個 ci.yml 都不跑（main 沒測試、沒 app image；PR 照跑所以更難發現）→ 獨立
+  `.github/workflows/postgres-image.yml`（paths＝`docker/postgres/**`＋workflow 自己、`workflow_dispatch`、拿掉 cache 免得手動重建沿用舊 apt 層）。
+  學習者第一版**漏了 paths**（actionlint `rhysd/actionlint:1.7.12` 照樣 exit 0 → 語法檢查抓不到意圖）、不懂為何列 workflow 自己 → 導師解說。
+  **Dependabot：** `ignore` postgres `version-update:semver-major`（大版本資料目錄不相容）。學習者第一版把它寫成 key → `check-jsonschema==0.33.0 --builtin-schema vendor.dependabot` 抓到。
+  **PR #13 合併**（commits `bb4199b` image＋workflow、`2f26fdd` dependabot，連同 55bfb8c、B-17 文件；`--fill` 讓標題變成 `dev` → 導師建議 `gh pr edit`）。
+  `Postgres image` 產出 **`ghcr.io/san-zero/url-shortener-postgres:sha-6432984`**（tag 是 merge commit 的 sha），VM 上 pull＋驗證：aarch64、pgBackRest 2.60.0、
+  PG 16.15、ca-certificates installed；base 層都 Already exists（VM 的 `postgres:16` 就是 16.15-trixie）。學習者一度以為 PR 上的 CI 跑完就該有 Postgres image（只在 push main）。
+  **compose：** 封存設定只放 `docker-compose.prod.yaml`（學習者答「筆電沒辦法備份」→ 導師補完連鎖：重試、log 洗版、pg_wal 吃磁碟、筆電沒有 queue-max）。
+  base compose 改 `build: ./docker/postgres`＋`image: url-shortener-postgres:dev`（未 commit）。**地雷 ⑧（實際發生）：筆電 volume 是 `postgres:16`＝16.9／glibc 2.36 建的 →
+  換 trixie（2.41）出現 `collation version mismatch`**；學習者猜「資料版本不一樣」→ 導師解說 collation／索引順序／UNIQUE 失效；
+  三個 DB 都 `REINDEX DATABASE`＋`ALTER DATABASE … REFRESH COLLATION VERSION`（導師先在拋棄式 volume 演練）。VM 實測 `datcollversion` 全是 2.41 → 無此問題。
+  **prod compose（未 commit）：** `docker-compose.prod.yaml` postgres 加 `build: !reset null`、`image: …-postgres:${POSTGRES_IMAGE_TAG:?}`、`command` 列表、17 個 `PGBACKREST_*`
+  （.env 名稱：`R2_ENDPOINT`、`BACKUP_R2_ACCESS_KEY_ID`、`BACKUP_R2_SECRET_ACCESS_KEY`、`BACKUP_CIPHER_PASS`；學習者要求「更有辨識度」→ 導師建議 `用途_服務_欄位` 前綴）。
+  **地雷 ⑨：** 學習者第一版把 `archive_command=pgbackrest` 和 `archive-push %p` 拆成兩組 `-c` → 實測 `FATAL: -c archive-push %p requires a value`；
+  且**單獨的 `pgbackrest` exit 0** → 若能啟動會「假封存」。學習者問 `CIPHER_PASS` 是什麼（沒連到 2-3 的 passphrase）。`APP_IMAGE_TAG` 改名先記著不做。
+  **正式 R2：** `url-shortener-backup`（無 lock／lifecycle）、`url-shortener-vault`（lock 14 天、lifecycle 15 天）、兩把 token 無 TTL、prod passphrase、2FA（學習者回報「都完成了」）。
+  **VM 切換（2026-11-08 17:15–17:22 UTC）：** 保險 dump `~/pre-b16-20261108T171533Z.dump`（11.7 KB、4 張表；`exec -T`）→ `.env` 先改再 scp（compose 展開整個檔案）→
+  `config` 17 個 → `compose run --rm --no-deps -u postgres postgres pgbackrest repo-ls` exit 0 → `up -d --wait postgres` → archive_mode on／1h →
+  stanza-create／check／backup 全 0，**第一份正式備份 `20261108-172155F`（29.8 MB→3.9 MB、14.4 秒）**，外部 readyz UP、302。
+  compose 變更 commit `fb83e71`（學習者）。保險 dump 改為「Step 3 還原演練成功後再刪」（沒還原過的備份不算數）。
+  **排程：B systemd timer**（學習者選，沒說理由；cron 錯過不補、輸出寄本機郵件會消失、可能重疊）。設計：rclone 做成 prod compose 的 `vault-copy` 服務
+  （`profiles: ["backup"]`、endpoint `https://${R2_ENDPOINT}` 共用一個來源）→ 導師實測：profile 服務不在 `config --services`、`up` 不會啟動，但 `run` 可以直接執行。
+  **vault-copy 服務**：12 個 `RCLONE_CONFIG_*` 由導師代寫（學習者兩度要求：「environment 需要更清楚」→ 表格；「這 12 個變數你幫我加上」）。
+  VM 實測：`config --services` 不含 vault-copy；**地雷 ⑩：** 學習者貼上時 `copy` 指令被斷成兩行（沒有 `\`）→ rclone 只收到 1 個參數印 usage、
+  第二行被 bash 當指令 → `copy exit=127` 是第二行的 → vault size 0；重跑（`\` 續行）→ **第一份正式 vault 快照 `20261108T173528Z`：14 物件／7319696 B，與 repo 相同**（約 7 秒）。
+  compose 5.6.0 的 `exec` 在非 TTY 會自動偵測（筆電實測不加 `-T` 也 exit 0），腳本仍明確寫 `-T`。
+  **`ops/backup/daily-backup.sh`（學習者寫）：** 第一版 **shebang 與 `set -euo pipefail` 同一行**（實測 `env: 'bash set -euo pipefail': No such file` exit 127；ShellCheck SC2096）、
+  把 timer 的 `Persistent=true` 寫進腳本（SC2034）、最後留著 `; echo "copy exit=$?"`（`-e` 失效時腳本永遠 exit 0）→ 修正後 ShellCheck `koalaman/shellcheck:v0.11.0` exit 0。
+  內容：cd 到 repo 根、`pg_isready` 等最多 5 分鐘、backup、`vault-copy copy`、`echo "vault snapshot: $snap"`、Step 5 報到註解。
+  VM 手動執行 → vault `20261108T175023Z`；**地雷 ⑥ 重演：** 學習者先跑一次又按 Ctrl+C → 容器裡的 backup 照跑完、腳本已死沒複製 → 3 筆備份／2 份副本（導師追數字才問出來）。
+  **systemd units 由導師代寫**（學習者要求）：`.service`（oneshot、`User=ubuntu`、`Requires/After=docker.service`、`TimeoutStartSec=1h`）、
+  `.timer`（`OnCalendar=*-*-* 20:00:00 UTC`、`Persistent=true`）。筆電 `systemd-analyze verify` 因沒有 docker.service／VM 路徑而失敗（預期），要在 VM 上驗。
+  VM：verify exit 0、`enable --now` timer、手動 `systemctl start` service → `status=0/SUCCESS`、27 秒、vault `20261108T175749Z`（service 顯示 `static`＝沒有 [Install]，正常）。
+  commit `bab5c92`（compose vault-copy＋ops/backup 4 檔，100755）。**Step 2 完成（2026-11-08）。** 第一次 timer 觸發＝2026-11-08 20:00 UTC，Step 5 前要手動看 `list-timers` LAST＋journal。
+  **VM 上的檔案現在比 main 新**（fb83e71、bab5c92 還在 dev）；deploy.md 的 scp 清單要加 `ops/`（Step 6）。
+  **Step 3 開始：地點＝A（VM 上拋棄式容器＋獨立 volume；學習者「採用你的建議」）**，B（臨時 arm64 EC2）排成每半年／一年的完整災難演練。
+  規則：演練只用密碼管理器的東西（**唯讀 token**，範圍 backup＋vault、不設 TTL）＋passphrase，不讀 VM `.env`。
+  **演練設計（導師規劃）：** prod `pg_create_restore_point('b16-drill-1')` → curl `/hello` ×3（點擊 +3）→ `pg_switch_wal()` → 拋棄式容器
+  （env 檔放 `/dev/shm`、新 volume、**不帶 archive 設定**，否則提升後會把新 timeline 的 WAL 推進正式 repo）`pgbackrest restore --type=name --target=b16-drill-1 --target-action=promote`
+  → 比對 click 數＝還原點前的值；比對 `urls_id_seq`（序列陷阱）。DB／role 名稱都是 `urlshortener`。成功後刪保險 dump。
+  **唯讀 restore token 已建（學習者回報完成）。標記（2026-11-08 18:10:47 UTC）：** `/hello` 點擊 **N＝9 → 12**；還原點 `b16-drill-1` 在 `0/A0001B0`；
+  `pg_switch_wal` → `…0A` 於 18:11:09 封存、failed_count 0。導師本機 posix 預演整套 restore（新 volume、`--type=name --target-action=promote`）：
+  count 9、`selected new timeline ID: 2`、`postgresql.auto.conf` 被寫入 `restore_command = 'pgbackrest archive-get %f "%p"'`（靠容器 env）、沒帶 archive 設定。
+  （導師預演踩到：zsh 不會 word-split 未加引號的 `$E`、`sh -c '…$$…'` 的 `$$` 變 PID → 改寫 bash 腳本。）
+  **VM 演練（2026-11-08 18:20–18:30 UTC）：** `/dev/shm/b16-drill.env`（只用密碼管理器的值）→ `pgbackrest info` 看到 4 筆（密碼管理器的 token／passphrase 正確）→
+  第一次 restore 又被斷行（少了 `--log-level-console`，靜默成功）、第二次被 `[040] … contains files` 擋（`volume create` 同名不報錯）→ 刪 volume 每個參數一行重來 →
+  1289 檔 5.8 秒 → 啟動：重播 `…09`、`…0A`、`recovery stopping at restore point "b16-drill-1"`、timeline 2 → **點擊數 9 ✅**。
+  學習者答「演練容器不能帶 archive_command」＝「避免洩露 secret」→ 錯；導師用 git 分支比喻 timeline：會把 timeline 2 推進正式 repo、之後還原預設跟 latest timeline 走。
+  序列：學習者答「會和已建立的短網址衝突」→ 補正：資料庫不會報錯（舊列已不在），是**已分享的連結被悄悄換掉**；任何災難還原（含還原到最新，RPO 1h）都要先 `setval` 往前推；
+  在演練容器練 `setval(+10000)`（prod `last_value`＝1，只有 hello）。A（整庫回滾）vs B（旁邊還原、複製回被刪的列）：學習者答 A＝短網址被替換（對但不完整）、
+  B＝序列大增（錯：B 不動正式序列）。邏輯錯誤選 B、實體災難選 A（還原到最新＋推序列）。
+  清理完成（容器、volume、`/dev/shm` env、保險 dump 都刪除）。**Step 3 完成（2026-11-08）。** prod 留有 3 次演練點擊與還原點，無害。
+  **Step 4 素材：** UptimeRobot 官方 blog：HTTP monitor 預設 **HEAD**、選 method 是 Pro 功能、keyword monitor 用 GET、401 有特殊處理（2025-11 版，未見 2026 確認）。
+  實測（2026-11-09）：`HEAD /readyz` 200、`GET /readyz` 200、`HEAD /hello` 401（B-18）。真實轉址檢查每次都會記一筆 click（每 5 分鐘＝每天 288 筆）。
+  healthchecks.io 免費 20 個 check（第三方來源；官方 FAQ 只確認多帳號規避限制＝濫用）→ Step 5 死人開關候選。
+  學習者先要「這類工具的關鍵字」→ 導師給 black/white-box、synthetic／RUM、pull／push（heartbeat、dead man's switch）、liveness／readiness、
+  SLI/SLO/SLA、error budget、MTTD/MTTR、alert fatigue、工具清單。問 Grafana → 導師：它是看板＋告警層（LGTM），建議不在 B-16 做。
+  **學習者決定：Prometheus＋Grafana 登記成新 Backlog（Step 6 收尾時寫進 analysis.md，編號接 B-19 之後，與 B-05 搭配）；Step 4 選 A（UptimeRobot 監控 `/readyz`）**。
+  UptimeRobot monitor `url-shortener readyz` Up；測試 monitor（不存在的子網域）約 5 分鐘收到 email（第一次檢查就失敗＝最快情況；真實最慢 5–10 分）。**Step 4 完成。**
+  A 的盲點：Redis、origin 憑證到期（外面只看得到 Cloudflare 的）。
+  **Step 5：** 學習者答「token 過期 → 封存失敗 → pg_wal 堆積 → 磁碟快滿」→ 只能選一點時選 ①，並答出「③ 不會響，WAL 被丟掉」（queue-max 4GiB < 剩 15 GB）。
+  告警清單：① `pg_stat_archiver` 的 `last_failed_time > last_archived_time`（不能用封存新鮮度：閒置時本來就不切檔）② 每日備份 heartbeat ③ 磁碟 > 80%。
+  Healthchecks.io：`daily-backup`（cron `0 20 * * *` UTC、grace 2h）、`vm-health`（period 30m、grace 15m），ping URL 存密碼管理器（學習者回報完成）。
+  設計：ping URL 放 `/etc/url-shortener/healthchecks.env`（root 600、unit 用 `EnvironmentFile=`，systemd 以 root 讀）；腳本 `/start`＋`trap … ERR` 打 `/fail`＋結尾成功 ping
+  （導師實測：`set -e` 下 ERR trap 會在失敗時觸發、`false && break` 不觸發、`: "${HC…:?}"` 在 trap 之前失敗就靠逾時告警）。
+  導師補：`/start` 要 `|| true`（監控服務掛掉不能擋住備份；成功 ping 失敗＝誤報，代價小）。
+  **地雷 ⑪（實際發生）：** env 檔變數名寫成 `HC-DAILY-BACKUP-URL`、`HC_VM-HEALTH-URL`（連字號不是合法變數名）→ systemd
+  `Ignoring invalid environment assignment '<整行含 URL>'` **把 ping URL 寫進 journal**，學習者又整段貼進對話 → 兩個 ping URL 視為外洩 → 刪掉重建 check 換 UUID。
+  pager 截斷（行尾 `>`）→ 用 `journalctl --no-pager -o cat`；env 檔只看名稱用 `sed -E 's/=.*/=…/' | cat -A`。
+  重建 check、改名後 **`daily-backup` 綠燈（學習者回報「成功了」）**。下一步 5b：`ops/health/vm-health.sh`＋`url-shortener-health.{service,timer}`（`OnCalendar=*:0/30`），
+  SQL `coalesce(last_failed_time > coalesce(last_archived_time, '-infinity'), false)`（導師本機驗證三種情況）、`df --output=pcent /`、問題用 `/fail` POST body 帶出；
+  測試失敗路徑用 `systemd-run --wait --uid=ubuntu -p EnvironmentFile=… -E DISK_ALERT_PERCENT=1`。
+  學習者把腳本建在 **`ops/backup/vm-health.sh`**（不是 ops/health/）並要求導師寫內容 → 導師寫腳本＋`url-shortener-health.{service,timer}`（同目錄）；
+  ShellCheck 0、筆電用假 curl 乾跑：正常 → ping、門檻 1% → `/fail` body `disk / is 6% full (limit 1%)`。
+  VM 安裝、`systemd-run` 觸發告警、恢復（學習者回報「完成」）。**Step 5 完成（2026-11-09）。**
+  **Step 6 待辦：** commit ops 變更 → deploy.md 兩語（備份／還原 runbook、scp 清單加 ops、.env 新變數、Healthchecks／UptimeRobot、到期表、手動備份＝`systemctl start`、
+  還原後推序列、演練容器不帶 archive）→ CLAUDE.md 部署段 → 學習筆記 `docs/learning/B-16-…md` → ROADMAP B-16 列 → analysis.md 新 Backlog（Prometheus＋Grafana）→ PR 到 main。
+  commit `04ae3bc`（Healthchecks.io）。**第一次 timer 自動備份成功：2026-11-08 20:00:16 UTC、vault `20261108T200016Z`。**
+  **Step 6 進行中：** deploy.md／deploy.zh-TW.md 已寫（Backups、Restore〔臨時容器＝已演練；正式環境＝大綱未演練〕、Update the PostgreSQL image、
+  Monitoring and alerts、.env 新變數、ops 檔案樹、unit 重新載入、到期表、Known gaps 換成新缺口並引用 **B-20**＝Prometheus＋Grafana），待學習者確認。
+  學習筆記檔名定為 `docs/learning/B-16-backups-and-monitoring.md`（deploy 兩份已連結）。
+  學習者確認 deploy 兩份（「可以，產生筆記」）→ 導師寫：學習筆記（§0–15＋附錄、11 個地雷、8 條導師失誤）、analysis.md **B-20**（Prometheus＋Grafana）、
+  tutor ROADMAP 加 B-16 列（放在 B-08 後；B-17 列一直沒補）、CLAUDE.md 加「Backups and monitoring (B-16)」一段。B-16 checkbox 留給學習者勾。待：學習者 commit → PR 到 main。
+  **地雷 ⑦：** 學習者加的 `time: 04:00` 沒加引號 → schema 驗證過（YAML 1.2），但 **Ruby Psych（YAML 1.1）實測解析成整數 14400**（六十進位）→ 要加引號。
+  **待教地雷（2-6 接 compose）：** compose 的 `POSTGRES_USER=${DB_USER}` → 資料庫裡沒有 `postgres` 這個 role → `stanza-create` 報
+  `role "postgres" does not exist` → `[056] unable to find primary cluster`（實測）；要設 `PGBACKREST_PG1_USER`。`--env-file` 的密鑰在 `docker inspect` 看得到。
+  **`pgbackrest info` 在 stanza `status: error` 時 exit 仍是 0** → Step 5 心跳要解析 `--output=json` 的 status，不能看 exit code。
+  **待教地雷（Step 3）：** 還原後 `urls_id_seq` 回到舊值 → 遺失時段發出去的短碼會被重新發給別人（P3.5-01「code 永不重用」被還原打破）→ 還原後要把序列往前推一段；遺失的 alias 無法保護。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

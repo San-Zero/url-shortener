@@ -1,0 +1,13 @@
+[Unit]
+Description=url-shortener daily PostgreSQL backup (pgBackRest) and vault copy (rclone)
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+EnvironmentFile=/etc/url-shortener/healthchecks.env
+Type=oneshot
+User=ubuntu
+ExecStart=/home/ubuntu/url-shortener/ops/backup/daily-backup.sh
+# oneshot 預設沒有逾時：rclone 卡住會永遠掛著。逾時會變成明確的失敗（但容器裡的 pgBackRest 不會被一起停掉）
+TimeoutStartSec=1h
