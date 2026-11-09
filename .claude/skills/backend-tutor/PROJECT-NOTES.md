@@ -387,8 +387,21 @@
   **「另開 context 設 false」釘不住預設值**（測試自己設值）。本機：`.env.example`＋`docker-compose.yaml` `${APP_REGISTRATION_ENABLED:-false}`；正式站：`docker-compose.prod.yaml` 寫死 `"false"`（學習者選 X＋Y 兩個都要）。
   Spring 把 `APP_REGISTRATION_ENABLED` 自動對應到屬性（relaxed binding），yaml 不用 `${}`。部署順序不影響安全（新 image 無變數 → 預設關；舊 image 不讀變數）。
   **學習者措辭：線上版是「暫時」不開放，不是「不開放」**（文件照此寫）。重新開放的條件未定；匿名建立 → **B-19**（前提 B-11＋管理員下架＋無主連結政策）。
+  **B-19 改範圍（2026-11-09，phase review 後，學習者拍板）：** 學習者目標是「面試官不用登入就能試」，認為「登入才能建立很不像一般短網址服務」；導師提 A 邀請碼／B 限時限量匿名／C 只展示（建議 A），
+  **學習者選 B，明知會被當跳板仍接受**（理由：之後可調過期時間與限流）。定案方向：匿名連結強制短期過期（預設 24h、可調）＋獨立的 per-/64 建立限流＋全站每日上限；
+  前置改為 **P4.5-01、P4.5-03**（02 建議）；B-11 與管理員下架 API 由前置改為**升級觸發**。導師堅持的兩點：fail-closed 開關（同 B-17）、匿名不可設 alias。
+  學習者從 B-17 起三次提出匿名建立（見 B-17 進度紀錄）——這是穩定的偏好，不要再用「先等 B-11」擋回去；教學時著重讓 B 的每個控制項都有測試與可調參數
 
-## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）與 `docs/code-review-2026-10-27.md`（標「§F@10-27」者））
+## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）、`docs/code-review-2026-10-27.md`（標「§F@10-27」者）與 `docs/code-review-2026-11-09.md`（標「§F@11-09」者））
+
+- 🟠 **IPv6 下 per-IP 限流失效**（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
+- 🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
+- 🟠 **`originalUrl` 無長度上限**（§F3@11-09 → **P4.5-03**）：本機實測 ≈4.5 KB → 201 但經 nginx **502**（`proxy_buffer_size` 預設一個 page＝4 KB）、≈9 KB → Tomcat `HeadersTooLargeException` 500；**失敗的 redirect 仍記點擊**（點擊在回應寫出前記錄）。
+  spring-web 6.2.16 `HttpHeaders:1370-1371` `setLocation` 用 `toASCIIString()` → 中文 1 字＝9 個 header 字元 → 要量編碼後長度（長度單位家族第三次：P3.5-04、P3.6-01）
+- 🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
+- 🟠 **README main flow 用保留字 `docs` 當 alias → 第 2 步 400**（§F5@11-09 → **P4.5-05**）：B-18（`curl -sI` 沒跑過）之後**第二次**「文件指令沒被執行」→ 修機制（可執行的 smoke 腳本），不只修內容
+- 🟡 **`jwt.expiration` 是無單位、無驗證的毫秒 `@Value Long`**（§F6@11-09 → **P4.5-06**）：`JWT_EXPIRATION=15` 啟動成功、登入後全部 401。搬進 `@ConfigurationProperties` 時 **`JWT_SECRET` 別跟著搬**（placeholder 字面值地雷 → 失去 P3.5-02 的 fail fast）
+- 🧭 **origin 接受任何 Cloudflare 帳號的流量**（review 11-09 其他觀察 → **B-22**，依 Cloudflare 文件、未實測）：SG 的 Cloudflare IP 範圍是所有客戶共用的 → zone 上的 edge 規則可被繞過；AOP 要用**自己 zone 的憑證**
 
 - ~~🟠 **註冊密碼 > 72 UTF-8 bytes → 500**（§F1@10-27 → **P3.6-01**）~~ → **P3.6-01 已修（2026-10-27，commit `27c4ca6`，筆記 `P3.6-01-password-length-units.md`）**。
   原問題：`@Size(max = 72)` 數 UTF-16 `char`，BCrypt（spring-security-crypto 6.5.8 `BCrypt:590,615-616`）數 UTF-8 bytes → `encode` 丟 `IllegalArgumentException` → catch-all 500。
@@ -416,6 +429,7 @@
   課中第一版 `long ttl` 的三個失敗案例在只有 `hasFailed()` 時會**綠**（`NumberFormatException`），第二行才抓到）。
   ⚠️ `new CacheProperties(...)` 直接建構**不經驗證**（只有綁定時才驗）——目前只有測試這樣做
 - 🧭 **`RateLimitFilter` 的 map 永不清除**（review 10-27 其他觀察 → 併入 **B-02**）：key ＝ 規則名 × IP；IPv6 下一個 client 擁有整個 /64，不靠 XFF 也能製造無限 key
+  → **部署後已可達，升級為 §F1@11-09 → P4.5-01**（見本節開頭）
 - ~~🟠 **同一欄位兩條驗證錯誤 → 401 空 body**（P3.6-01 課中發現 → **P3.6-04**）~~ → **P3.6-04 已修（2026-10-28，commit `a7ad218`，筆記 `P3.6-04-multi-violation-error-contract.md`）**。
   原問題：`extractFieldErrors` 的 `toMap` 沒 merge function → handler 本身丟 `Duplicate key` → **Spring 不替 handler 丟的例外找任何 handler**
   （spring-webmvc 6.2.16 `ExceptionHandlerExceptionResolver:473-483`：WARN 後 `return null`，回頭預設處理原例外）→ `sendError(400)` → `/error` 未 permit → **401、空 body**。
@@ -851,7 +865,7 @@
   規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
   domain 不依賴 `org.springframework..`
 
-## 進度快照（2026-10-27；真實來源永遠是 `analysis.md` 的 checkbox）
+## 進度快照（2026-11-09；真實來源永遠是 `analysis.md` 的 checkbox）
 
 - Phase 1、Phase 2：全部完成，`docs/learning/` 有 15 篇筆記（P1-09 併入 P1-08）
 - **P2.5-01 已完成**（2026-08-12，筆記 `P2.5-01-routing-and-security-boundaries.md`；
@@ -1303,11 +1317,17 @@
   學習筆記檔名定為 `docs/learning/B-16-backups-and-monitoring.md`（deploy 兩份已連結）。
   學習者確認 deploy 兩份（「可以，產生筆記」）→ 導師寫：學習筆記（§0–15＋附錄、11 個地雷、8 條導師失誤）、analysis.md **B-20**（Prometheus＋Grafana）、
   tutor ROADMAP 加 B-16 列（放在 B-08 後；B-17 列一直沒補）、CLAUDE.md 加「Backups and monitoring (B-16)」一段。B-16 checkbox 留給學習者勾。待：學習者 commit → PR 到 main。
+  學習者自己勾了 B-16、commit `a056ab7`／`08d1c71`／`959ffbb`（導師一度說 PROJECT-NOTES 不用 commit → 錯，歷史上都跟筆記一起 commit，已更正）。
+  **PR #14**（dev → main，導師依學習者要求開）。**B-16 完成（2026-11-09）。** merge 後 CI 會建新的 app image（內容不變，VM 不必重新部署）；postgres-image 不會跑。
   **地雷 ⑦：** 學習者加的 `time: 04:00` 沒加引號 → schema 驗證過（YAML 1.2），但 **Ruby Psych（YAML 1.1）實測解析成整數 14400**（六十進位）→ 要加引號。
   **待教地雷（2-6 接 compose）：** compose 的 `POSTGRES_USER=${DB_USER}` → 資料庫裡沒有 `postgres` 這個 role → `stanza-create` 報
   `role "postgres" does not exist` → `[056] unable to find primary cluster`（實測）；要設 `PGBACKREST_PG1_USER`。`--env-file` 的密鑰在 `docker inspect` 看得到。
   **`pgbackrest info` 在 stanza `status: error` 時 exit 仍是 0** → Step 5 心跳要解析 `--output=json` 的 status，不能看 exit code。
   **待教地雷（Step 3）：** 還原後 `urls_id_seq` 回到舊值 → 遺失時段發出去的短碼會被重新發給別人（P3.5-01「code 永不重用」被還原打破）→ 還原後要把序列往前推一段；遺失的 alias 無法保護。
+- **2026-11-09 phase review（Phase 4＋3.6＋B-16＋B-17）：** `docs/code-review-2026-11-09.md`，6 個 findings（🟠×5、🟡×1）＋其他觀察；**Phase 3.6 六個修復與 Phase 4 程式部分全部 ✅**，P4-05 ⚠️（README → F5）；`./gradlew check` 168/168（`959ffbb`）。
+  → 新增 **Phase 4.5 Hardening Sprint（P4.5-01～06）**＋**B-21**（Boot 4.1 遷移）＋**B-22**（origin 只信自己的 zone），前緣改為 **P4.5-01**（IPv6 /64 限流 key）。
+  建議順序 P4.5-01 → 02 → 04（patch 升級，下次部署前）→ 03 → 05 → 06。共同主題：**本機碰不到、上線才成立**——開場可問「這段程式在 127.0.0.1 和公開網路上，攻擊者能控制的東西差在哪？」
+  F1–F3 皆在本機 compose stack 實測（審查用的帳號／連結／點擊／cache key 已刪，`click_events` 回到 31 筆）；未對正式站送請求。`phase-checklists.md` 補三條「每次都查」。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01

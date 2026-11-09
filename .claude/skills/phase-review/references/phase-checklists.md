@@ -23,6 +23,10 @@
 - [ ] **秘密與 fallback**（§F2@10-16）：設定檔裡任何 `${SECRET:預設值}`、`.env.example` 是否列出所有必填變數
 - [ ] **長度驗證的單位**（§F1@10-27）：每個 `@Size`／長度檢查，對照下游限制的單位——Java `length()` 是 UTF-16 字元、BCrypt 是 UTF-8 bytes、PostgreSQL `VARCHAR(n)` 是字元；用多位元組字元（中文、emoji）實測邊界兩側
 - [ ] **時間／數值換算的取整方向**（§F8@10-16、§F2@10-27）：每個整數除法換算（奈秒→秒、毫秒→秒），先問「錯的話寧可錯在哪一邊」：上限類（TTL）往下、下限類（`Retry-After`）往上；並查 0 與負數會不會撞到下游的特殊值（Redis 拒絕 `EX 0`、spring-data-redis 把 `-1` 當永久）
+- [ ] **上線後重估「本機碰不到」的輸入**（§F1–F3@11-09）：對每個公開端點問「攻擊者能控制哪個維度」——位址數量（IPv6 一個 /64 ＝ 2⁶⁴ 個 per-IP 身分）、
+      header 長度（nginx 約 8 KB 才擋）、每請求寫入的 bytes；有上限的 queue／map 只限筆數不限大小。輸入上限要對齊**回應**路徑的下游（nginx `proxy_buffer_size`、Tomcat header 上限、`Location` 的百分比編碼）
+- [ ] **文件裡的指令真的跑過**（§F5@11-09、B-18）：README／runbook 的範例逐條執行（保留字、HTTP method、狀態碼）；同一類錯誤第二次出現就改成可執行的腳本
+- [ ] **依賴支援期與更新機制**（§F4@11-09）：框架版本是否仍在 OSS 支援期（endoflife.date）、離最新 patch 多遠；Dependabot 是否涵蓋 build 工具、每個 Dockerfile 的 base image、GitHub Actions
 - [ ] **設定值在啟動時驗證**（§F3@10-27）：每個 `@Value`／properties 的數值，0 與負數會不會啟動成功、到第一個請求才壞；guard 加在使用點時，檢查同一個值的**其他**使用點
 
 ## Phase 2.5 結束（驗七個修復「修對了沒」——修錯比沒修更難察覺）
