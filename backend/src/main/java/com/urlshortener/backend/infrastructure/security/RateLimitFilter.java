@@ -57,7 +57,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 new Policy(
                         "generate-short-code",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls"),
-                        toConfiguration(rateLimitProperties.generateShortCode())));
+                        toConfiguration(rateLimitProperties.generateShortCode())),
+                new Policy(
+                        "redirect",
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/{shortCode}"),
+                        toConfiguration(rateLimitProperties.redirect())));
 
         this.buckets = inMemoryBuckets(Ticker.systemTicker(), TimeMeter.SYSTEM_MILLISECONDS);
         this.problemWriter = problemWriter;

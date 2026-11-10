@@ -22,6 +22,8 @@ import org.springframework.mock.web.MockHttpServletResponse;
 public class RateLimitFilterTest {
 
     private static final int LOGIN_CAPACITY = 5;
+    private static final int REDIRECT_CAPACITY = 60;
+    private static final int CLICK_RECORDING_CAPACITY = 1000;
 
     private static final String TEST_IP = "1.1.1.1";
 
@@ -40,15 +42,18 @@ public class RateLimitFilterTest {
             new RateLimitProperties(
                     new RateLimitProperties.Login(LOGIN_CAPACITY, 1, Duration.ofMinutes(1)),
                     new RateLimitProperties.Register(30, 1, Duration.ofMinutes(10)),
-                    new RateLimitProperties.GenerateShortCode(10, 1, Duration.ofSeconds(6))),
+                    new RateLimitProperties.GenerateShortCode(10, 1, Duration.ofSeconds(6)),
+                    new RateLimitProperties.Redirect(REDIRECT_CAPACITY, 1, Duration.ofSeconds(1)),
+                    new RateLimitProperties.ClickRecording(CLICK_RECORDING_CAPACITY, 20, Duration.ofSeconds(1))),
             new ProblemDetailResponseWriter(Jackson2ObjectMapperBuilder.json().build()));
 
     @Test
-    void onlyConfiguredPostEndpointsAreRateLimited() {
+    void onlyConfiguredEndpointsAreRateLimited() {
         // 應該被限流
         assertThat(filter.shouldNotFilter(req("POST", "/api/auth/login"))).isFalse();
         assertThat(filter.shouldNotFilter(req("POST", "/api/auth/register"))).isFalse();
         assertThat(filter.shouldNotFilter(req("POST", "/api/urls"))).isFalse();
+        assertThat(filter.shouldNotFilter(req("GET", "/abc123"))).isFalse();
 
         // 不該被限流 —— 這幾條就是坑 2 的迴歸測試
         assertThat(filter.shouldNotFilter(req("GET", "/api/urls"))).isTrue(); // 不同 method
@@ -71,6 +76,22 @@ public class RateLimitFilterTest {
         assertThat(loginResponse.getHeader("Retry-After")).isNotNull();
         assertThat(Long.parseLong(loginResponse.getHeader("Retry-After"))).isPositive();
         assertThat(loginResponse.getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+    }
+
+    @Test
+    void redirect_shouldReturn429_whenCapacityExhausted() throws ServletException, IOException {
+        for (int i = 0; i < REDIRECT_CAPACITY; i++) {
+            MockFilterChain redirectChain = send("/abc123", TEST_IP, "GET", new MockHttpServletResponse());
+            assertThat(redirectChain.getRequest()).isNotNull();
+        }
+
+        MockHttpServletResponse redirectResponse = new MockHttpServletResponse();
+        MockFilterChain redirectChain = send("/abc123", TEST_IP, "GET", redirectResponse);
+        assertThat(redirectResponse.getStatus()).isEqualTo(429);
+        assertThat(redirectChain.getRequest()).isNull(); // 代表沒有往下傳給 controller
+        assertThat(redirectResponse.getHeader("Retry-After")).isNotNull();
+        assertThat(Long.parseLong(redirectResponse.getHeader("Retry-After"))).isPositive();
+        assertThat(redirectResponse.getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
     }
 
     @Test
@@ -190,7 +211,12 @@ public class RateLimitFilterTest {
 
     private MockFilterChain send(String uri, String ip, MockHttpServletResponse response)
             throws ServletException, IOException {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", uri);
+        return send(uri, ip, "POST", response);
+    }
+
+    private MockFilterChain send(String uri, String ip, String method, MockHttpServletResponse response)
+            throws ServletException, IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, uri);
         request.setRemoteAddr(ip);
         MockFilterChain chain = new MockFilterChain();
         filter.doFilter(request, response, chain);

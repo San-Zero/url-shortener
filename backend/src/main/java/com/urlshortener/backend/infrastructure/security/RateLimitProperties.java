@@ -13,7 +13,9 @@ import org.springframework.validation.annotation.Validated;
 public record RateLimitProperties(
         @Valid @DefaultValue Login login,
         @Valid @DefaultValue Register register,
-        @Valid @DefaultValue GenerateShortCode generateShortCode) {
+        @Valid @DefaultValue GenerateShortCode generateShortCode,
+        @Valid @DefaultValue Redirect redirect,
+        @Valid @DefaultValue ClickRecording clickRecording) {
 
     public interface Limit {
 
@@ -40,5 +42,17 @@ public record RateLimitProperties(
             @Positive @DefaultValue("10") long capacity,
             @Positive @DefaultValue("1") long refillToken,
             @DurationMin(millis = 1) @DefaultValue("6s") Duration refillPeriod)
+            implements Limit {}
+
+    public record Redirect(
+            @Positive @DefaultValue("60") long capacity,
+            @Positive @DefaultValue("1") long refillToken,
+            @DurationMin(millis = 1) @DefaultValue("1s") Duration refillPeriod)
+            implements Limit {}
+
+    public record ClickRecording(
+            @Positive @DefaultValue("1000") long capacity,
+            @Positive @DefaultValue("20") long refillToken,
+            @DurationMin(millis = 1) @DefaultValue("1s") Duration refillPeriod)
             implements Limit {}
 }
