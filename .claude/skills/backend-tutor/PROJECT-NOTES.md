@@ -394,7 +394,7 @@
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）、`docs/code-review-2026-10-27.md`（標「§F@10-27」者）與 `docs/code-review-2026-11-09.md`（標「§F@11-09」者））
 
-- 🟠 **IPv6 下 per-IP 限流失效**（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
+- ~~🟠 **IPv6 下 per-IP 限流失效**~~ → **P4.5-01 已修（2026-11-10，commit `e04bc98`，筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；正式站待部署）**。原文：（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
 - 🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
 - 🟠 **`originalUrl` 無長度上限**（§F3@11-09 → **P4.5-03**）：本機實測 ≈4.5 KB → 201 但經 nginx **502**（`proxy_buffer_size` 預設一個 page＝4 KB）、≈9 KB → Tomcat `HeadersTooLargeException` 500；**失敗的 redirect 仍記點擊**（點擊在回應寫出前記錄）。
   spring-web 6.2.16 `HttpHeaders:1370-1371` `setLocation` 用 `toASCIIString()` → 中文 1 字＝9 個 header 字元 → 要量編碼後長度（長度單位家族第三次：P3.5-04、P3.6-01）
@@ -1328,6 +1328,33 @@
   → 新增 **Phase 4.5 Hardening Sprint（P4.5-01～06）**＋**B-21**（Boot 4.1 遷移）＋**B-22**（origin 只信自己的 zone），前緣改為 **P4.5-01**（IPv6 /64 限流 key）。
   建議順序 P4.5-01 → 02 → 04（patch 升級，下次部署前）→ 03 → 05 → 06。共同主題：**本機碰不到、上線才成立**——開場可問「這段程式在 127.0.0.1 和公開網路上，攻擊者能控制的東西差在哪？」
   F1–F3 皆在本機 compose stack 實測（審查用的帳號／連結／點擊／cache key 已刪，`click_events` 回到 31 筆）；未對正式站送請求。`phase-checklists.md` 補三條「每次都查」。
+- **P4.5-01 已完成**（2026-11-09 – 11-10 一堂課；學習者自己 commit `e04bc98`，message 由導師提供；學習者已自行勾 checkbox；`./gradlew check` 175/175；
+  筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；**正式站尚未部署**——建議與 P4.5-04 一起；前緣 → **P4.5-02**）。
+  課中觀察：「我不知道」1 次（`assignableTo`）、答錯 3 次（/64 位址數、`fill` 8→7、凍結時鐘的理由）→ 每次「推論＋追蹤表」一次就懂；
+  主動要求「業界常用做法」→ 查證表有效；兩次要求「再講一次」（IPv4-mapped 的位元、測試逐行）→ 拆成「規則 → 套用」與逐行表有效；
+  四次要求導師加註解（測試邊界位址、`clientKey()`、ArchUnit 規則、收尾四處）；commit 選一個。
+  **導師環境地雷：** session 重啟後 scratchpad 被清空 → `cd` 失敗、`X.java` 寫進 `backend/`（已刪、未進 commit）→ 實驗指令一律 `set -e`＋絕對路徑。
+  步驟：1 粒度問題 → 2 key 決定 → 3 解析不觸發 DNS → 4 紅燈測試＋實作 → 5 map 上限／過期 → 6 diff＋筆記）。
+  Step 1：學習者把「/64」讀成「64 個位址」（斜線後＝固定位元數 → 位元表一次就懂）；「移到授權之後」答對不能解（login／register 本來就 `permitAll`）。
+  **Step 2 決定（學習者選 A，2026-11-10）：IPv6 key ＝ /64；IPv4 ＝ /32 不變；IPv4-mapped 先轉回 IPv4（直接套 /64 → `::/64`，全世界共用一個 bucket）。**
+  學習者主動要求「業界常用做法」→ 查證表：Mastodon `ip.mask(64)`、MediaWiki `subnet`（v4 /24、v6 /64）原始碼已讀；express-rate-limit 預設 /56（原始碼＋文件）；
+  Cloudflare 舊版文章 /64、新版文件沒寫；AWS WAF /64 只有 Reddit 轉貼的客戶通知；adam-p 2022：快速修＝/64，最佳實踐＝/64＋/56＋/48 多層。
+  **接受：** 手上有 /56 的攻擊者 → 256 個 bucket → 長期 ≈ 4.3 次 BCrypt/s ≈ 1.1 vCPU（> t4g.small 基準 0.4）＝P3.5-03 已接受的分散式攻擊類。
+  **升級觸發：** log 出現同一 /56 下多個 /64 被 429 → 加 /56 層（選項 C），或 Cloudflare 規則（先做 B-22）。
+  **Step 3（選 A）：** 解析用 Guava `InetAddresses.forString`（`33.8.0-jre`；Boot BOM 不管 Guava）。jshell＋假 hosts 檔（`-Djdk.net.hosts.file`）實測：`getByName` 對 `dead.beef`、`999.1.1.1` 會查名稱；
+  Spring Security `IpAddressMatcher` 的守門 regex 也放過 `999.1.1.1`；JDK 把 IPv4-mapped 轉成 `Inet4Address`（Guava 同）。Java 22+ 的 `InetAddress.ofLiteral` 是不加依賴的替代（toolchain 21）。
+  **Step 4：** 解析失敗 → `IllegalStateException`（學習者選 A：fail closed、跟 `orElseThrow` 一致）。學習者把範本的 `getHostAddress()` 打成 **`getHostName()` → 反向 DNS**
+  （實測 `1.1.1.1` → `one.one.one.one`；測試全綠抓不到）→ 學習者選 B：`ArchitectureTest.no_name_service_lookups`（`callMethodWhere(target(owner(assignableTo(InetAddress.class))).and(target(nameMatching(...))))`；
+  `assignableTo` 必要——呼叫記錄宣告型別，`Inet4Address.getHostName()` 只比對 `InetAddress` 會漏；學習者答「我不知道」→ 推論＋追蹤表一次懂）。突變驗證過（改回 `getHostName` → 紅）。
+  學習者答錯「`fill` 的 8 改 7 哪個測試紅」（答 A，正解 B：遮太粗 → 「應該分開」的測試紅）→ 位元組追蹤表。導師依要求加了測試與 `clientKey()` 的註解（只加註解）。
+  **Step 5（選 C：Bucket4j `ProxyManager`＋Caffeine，`maximumSize` 10 萬）：** 實測每筆 ≈ 420 B（`ConcurrentHashMap<String, Bucket>`）vs ≈ 274 B（`CaffeineProxyManager`）。
+  `bucket4j_jdk17-caffeine` 的 POM 把 Caffeine 標 `provided`（編譯用 2.9.3）→ 要自己加 `com.github.ben-manes.caffeine:caffeine`（不寫版本，Boot BOM 3.2.3；實測相容）。
+  `build(K, BucketConfiguration)` 在 8.14 是 deprecated → 用 `build(K, Supplier)`。
+  🔴 **地雷（scratch 實測）：`basedOnTimeForRefillingBucketUpToMax` 的 TTL 由「存著的狀態」算，`calculateFullRefillingTime(now)` 不計入經過的時間** →
+  不消耗 token 的讀取（`getProxyConfiguration`、`getCache().getIfPresent`、`asMap().get`）會觸發 `expireAfterRead`／`Update`，把 TTL 重設成「從空補滿」→ 測過期時**不能用它們檢查**，
+  要 `getCache().cleanUp()`＋`estimatedSize()`。正式路徑每次都 `tryConsume`（狀態被刷新）所以 TTL 正確。測過期需要假時鐘**兩個都換**：Caffeine `ticker` ＋ Bucket4j `clientClock`（只換 ticker → 讀取時用真時間重算）。
+  **B-02 的 Redis 故障策略（學習者 2026-11-10 預先決定）：退回 Caffeine 單機限流**（不選 fail open：BCrypt 放大器回來；不選 fail closed：Redis 一掛登入就全掛）→ Caffeine 依賴長期保留；
+  代價：多 instance 時額度 × N、切換條件要設計（B-02 再談）。已補進 analysis.md 的 B-02（2026-11-10 課後）。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
