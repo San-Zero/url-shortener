@@ -63,6 +63,8 @@
   - P4-06 → B-17 抓到：README 兩份、deploy.md 兩份寫了 `curl -sI .../hello  # HTTP/2 302`，**從沒跑過**——HEAD 不在 `permitAll`（只放 GET）→ 401。
     B-17 任務原文「用真帳號建立 `/hello`」也沒想到 alias 永不釋放（P4-04）→ 只能 SQL 改擁有者。**寫進文件的指令一律實跑一次；寫任務描述時對照已定案的不變式。**
   - B-17 開場直接丟問題清單＋選擇題，學習者回「我看不懂這次 Backlog 要解決的問題」→ 維運類任務先用白話故事（「從只有自己用變成公開」、詐騙流程圖），再出題。
+  - P4.5-02：斷言 filter 行為前沒讀 `shouldNotFilter`（說「`RateLimitFilter` 對每個請求都算 `clientKey`」）；benchmark 只量了健康狀態，漏了「DB 卡住、背景執行緒全卡在 INSERT」；
+    檢查點的紅綠數與測試總數沒逐案算（恆等案例在空殼下本來就綠、`@CsvSource` 每列算一個測試）。**量效能時連故障狀態一起模擬；檢查點的預期數字逐案數過再寫。**
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
@@ -391,11 +393,32 @@
   **學習者選 B，明知會被當跳板仍接受**（理由：之後可調過期時間與限流）。定案方向：匿名連結強制短期過期（預設 24h、可調）＋獨立的 per-/64 建立限流＋全站每日上限；
   前置改為 **P4.5-01、P4.5-03**（02 建議）；B-11 與管理員下架 API 由前置改為**升級觸發**。導師堅持的兩點：fail-closed 開關（同 B-17）、匿名不可設 alias。
   學習者從 B-17 起三次提出匿名建立（見 B-17 進度紀錄）——這是穩定的偏好，不要再用「先等 B-11」擋回去；教學時著重讓 B 的每個控制項都有測試與可調參數
+- **點擊資料與 redirect 防濫用（P4.5-02，2026-11-10 課中定案，學習者拍板；commit `221b765`（導師依學習者要求代為 commit），筆記 `P4.5-02-click-data-and-redirect-abuse.md`）：**
+  ① **存什麼（選 B：UA 截斷、IP 遮蔽）。** 判準「只存可能用途需要的最粗形式」：UA → 未來扣掉機器人點擊（Slackbot、Discordbot 等預覽爬蟲）；IP → 只夠查國家；
+  查灌水用 nginx access log（10 MB × 3 輪替，自動過期）。業界查證：Shlink 預設遮蔽 IP（文件：關掉就「不再符合 GDPR」）、Plausible 不存原始 IP／UA、YOURLS `user_agent varchar(255)`。
+  未來可升級 D（只存衍生值：瀏覽器／OS／國家，在點擊當下算；`country` 欄位已存在、一直是 NULL）——**精度只能丟、丟了撿不回**，所以先 B。
+  ② **截斷：** `RedirectController.truncateUserAgent`，在 request thread、`record` 之前（截在 `@Async` 本體 ＝ 8 KB 已排過 queue；`VARCHAR(512)` ＝ PostgreSQL 報錯、點擊消失）。
+  上限 512，**char ＝ byte**：Tomcat 10.1.52 把 header 每個 byte 解成一個 char（ISO-8859-1；scratch 實測 `中文` → `length()` 6、U+00E4…）→ 不會切斷 surrogate pair；
+  heap 1 B/char（Compact Strings）、DB UTF-8 最壞 2 B/char → **每列最壞 ≈ 1 KB**，滿 queue ≈ 50 MB（yaml 註解已改）。測試用字面值 512／513，不用常數（釘住決定）。
+  ③ **遮蔽：** `RedirectController.maskIp`：Guava `forString` → IPv4 從 byte 3、IPv6 從 byte 6 歸零 → `toAddrString`（不加後綴）；IPv4-mapped 先成 IPv4。粒度照 GA 舊版 IP 遮蔽（IPv4 末 8 位元、IPv6 末 80 位元）。
+  **/64 不能拿來遮蔽**：≈ 一個人——限流要「剛好一個人」，遮蔽要「一群人」。**解析失敗 → `null`**（不擋 redirect、不存原始值；與 `clientKey` 的 fail closed 相反：那邊保護伺服器，這邊保護訪客隱私）。
+  兩個 package-private static 放 controller（選 A）；**升級觸發：出現第二個記錄點擊的入口 → 抽成 domain 型別 `ClickSource.of(ip, ua)`**。不與 `clientKey` 共用（前綴、失敗語意都不同）。
+  ④ **防濫用（選 A＋全站記錄上限）：** (a) `RateLimitFilter` 第四條 policy `redirect`＝`GET /{shortCode}`（任何單段 GET，含 `/favicon.ico`；`HEAD`、`/`、`/abc/` 不符——Security 6.5.8 scratch 實測），
+  60／每秒補 1；加了它之後 redirect 才會跑 `clientKey`（之前被 `shouldNotFilter` 跳過）。(b) 全站一個 `Bucket` bean（`infrastructure/config/ClickRecordingConfig`，`rate-limit.click-recording` 1000／每秒 20），
+  `ClickService.record` 第一行 `tryConsume` 失敗 → `AtomicLong` 計數、第 1 次與每 1000 次 WARN、`return`（**每筆都 log ＝ 把灌水從 DB 搬到 log 檔**）。application 只依賴 Bucket4j 的 `Bucket`，設定由 infrastructure 讀。
+  業界依據：Stripe〈Scaling your API with rate limiters〉fleet usage load shedder（替 critical 保留容量）、Google SRE 第 21 章 criticality → redirect ＝ CRITICAL、點擊記錄 ＝ SHEDDABLE，
+  **全站上限只卸可以丟的工作**（全站 429 ＝ 攻擊者花光額度就讓所有人打不開）。放 Y（背景執行緒、INSERT 前）不放 X（進 queue 前）：決定留在 application、controller 不動、
+  測試不必 mock `Bucket`（Mockito `tryConsume` 預設 `false` → 3 個既有 `verify(clickService).record` 全紅）。丟棄路徑 2 CPU 實測：submit ≈ 0.4 µs、丟棄 ≈ 250 萬筆/s。
+  Y 的代價：DB 卡住時 4 條背景執行緒全卡在 INSERT，queue 以 redirect 速度積（X 只以 ≤ 20/s 積）——只在「攻擊＋DB 卡住」同時發生，記憶體上限不變，攻擊時真人點擊在 X 也記不到。
+  **接受：** 分散式攻擊（/56 ＝ 256 個 /64 → 只靠 (a) 約 16 h 寫滿；(b) 拉成 ≥ 9 天，`vm-health` 80% 告警後有幾天可處理）；全站額度被攻擊者花光時真人點擊不記；
+  共用 IP（公司、學校、CGNAT）被 redirect 429（額度寬鬆）；**舊資料不回溯**（學習者選 B：正式站點擊多為自己測試；舊 IP 也還在備份裡，full backup 7 份、vault 14 天）。
+  **升級觸發：** 磁碟告警真的響 → 加點擊記錄開關（像 B-17）；有真人回報 redirect 429 → 改成「照轉址、只是不記」；`async.tasks.rejected` 增加 → 全站上限移到 X；
+  長期的磁碟上限要靠資料保留期限（GA4：原始事件只留 2／14 個月）→ **B-23**（2026-11-11 登記）
 
 ## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）、`docs/code-review-2026-10-27.md`（標「§F@10-27」者）與 `docs/code-review-2026-11-09.md`（標「§F@11-09」者））
 
 - ~~🟠 **IPv6 下 per-IP 限流失效**~~ → **P4.5-01 已修（2026-11-10，commit `e04bc98`，筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；正式站待部署）**。原文：（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
-- 🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
+- ~~🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**~~ → **P4.5-02 已修（2026-11-10，commit `221b765`；正式站待部署）**，決策見架構決策區「點擊資料與 redirect 防濫用」。原文：（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
 - 🟠 **`originalUrl` 無長度上限**（§F3@11-09 → **P4.5-03**）：本機實測 ≈4.5 KB → 201 但經 nginx **502**（`proxy_buffer_size` 預設一個 page＝4 KB）、≈9 KB → Tomcat `HeadersTooLargeException` 500；**失敗的 redirect 仍記點擊**（點擊在回應寫出前記錄）。
   spring-web 6.2.16 `HttpHeaders:1370-1371` `setLocation` 用 `toASCIIString()` → 中文 1 字＝9 個 header 字元 → 要量編碼後長度（長度單位家族第三次：P3.5-04、P3.6-01）
 - 🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
@@ -1355,6 +1378,15 @@
   要 `getCache().cleanUp()`＋`estimatedSize()`。正式路徑每次都 `tryConsume`（狀態被刷新）所以 TTL 正確。測過期需要假時鐘**兩個都換**：Caffeine `ticker` ＋ Bucket4j `clientClock`（只換 ticker → 讀取時用真時間重算）。
   **B-02 的 Redis 故障策略（學習者 2026-11-10 預先決定）：退回 Caffeine 單機限流**（不選 fail open：BCrypt 放大器回來；不選 fail closed：Redis 一掛登入就全掛）→ Caffeine 依賴長期保留；
   代價：多 instance 時額度 × N、切換條件要設計（B-02 再談）。已補進 analysis.md 的 B-02（2026-11-10 課後）。
+- **P4.5-02 已完成**（2026-11-10 – 11-11 一堂課；筆記 `P4.5-02-click-data-and-redirect-abuse.md`；commit `221b765`（學習者選「合成一個」並要求導師直接 commit——只授權這一次）；checkbox 待學習者自己勾；`./gradlew check` 186/186；決策見架構決策區「點擊資料與 redirect 防濫用」；**正式站尚未部署**——同 P4.5-01，建議與 P4.5-04 一起）。
+  步驟：1 算帳 → 2 存什麼 → 3 截斷（位置／單位／長度／遮蔽粒度／放哪）→ 4 紅燈＋實作（4a helper 單元測試、4b 實作、4c 接線＋整合測試）→ 5 防濫用（5a redirect policy、5b 全站記錄上限）→ 6 收尾。
+  課中觀察：選項題幾乎全對；**算術單位錯再犯**（15 GB ÷ 8 KB 答 1,900 萬，差 10 倍）→ 口訣「GB ÷ KB ＝ 百萬」＋追蹤表後，後兩題（每秒 100 → 5 小時、每列 1 KB → 2 天）都對。
+  決策題兩次回「都可以，有建議嗎」→ 給判準＋推薦即接受。**主動質疑三次，都問到點上**：「A 擋不住很多不同的人吧」（→ 分散式攻擊、全站上限）、「進 queue 前丟呢」、
+  「Y 不會有效能問題？」（→ 量測，連帶抓到導師 DB 卡住的推論錯誤）。理由欄仍常省略（截斷長度、解析失敗）→ 導師下一則補推論。不補回「別改用 `clientKey` 的 /64」那半句註解（自己判斷）。
+  **環境與工具造成的錯（新）：** IntelliJ 自動 import `org.apache.commons.lang3.StringUtils.substring`（springdoc → swagger-core 間接帶進來，`build.gradle` 沒宣告）——
+  第一次提醒沒改到，第二次用 `grep -rn "commons.lang3" backend/src` 檢查點才清掉；yaml 新區塊整段抄隔壁的 `generate-short-code`（10／6s，不是決定的 60／1s），
+  測試抓不到（`RateLimitFilterTest` 自己 new properties）→ **改設定的步驟附「讀檔確認數字」檢查點**；5a 跳過紅燈直接做到綠 → 補反向檢查（註解掉 policy → 2 紅）。
+  **導師失誤四次，都在下一則更正：** 見學習者輪廓「導師失誤」P4.5-02 條。
 - 2026-07-12：學習者宣告選修主題 **OAuth 2.0 社群登入** → 登記為 **B-07**（教學地圖見
   `ROADMAP.md` Backlog 段）。概念課可在 Phase 2.5 期間穿插（不動 code）；實作屬
   post-Phase-4 選修，前緣仍是 P2.5-01
