@@ -1,10 +1,15 @@
 package com.urlshortener.backend.infrastructure.security;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
+import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 
+import io.github.bucket4j.BucketConfiguration;
+import io.github.bucket4j.TimeMeter;
+import io.github.bucket4j.caffeine.CaffeineProxyManager;
 import jakarta.servlet.ServletException;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -21,6 +26,15 @@ public class RateLimitFilterTest {
     private static final String TEST_IP = "1.1.1.1";
 
     private static final String OTHER_IP = "2.2.2.2";
+
+    private static final String IPV6 = "2001:db8:aaaa:bbbb::1";
+
+    // 和 IPV6 只差在後 64 位元，而且全都不同：key 的前綴比 /64 細（例如 /72）時，下面共用額度的測試會紅
+    private static final String IPV6_SAME_64 = "2001:db8:aaaa:bbbb:ffff:ffff:ffff:ffff";
+
+    private static final BucketConfiguration LOGIN = BucketConfiguration.builder()
+            .addLimit(l -> l.capacity(5).refillGreedy(1, Duration.ofMinutes(1)))
+            .build();
 
     private final RateLimitFilter filter = new RateLimitFilter(
             new RateLimitProperties(
@@ -88,6 +102,46 @@ public class RateLimitFilterTest {
         assertThat(otherIpChain.getRequest()).isNotNull();
     }
 
+    @Test
+    void rateLimit_shouldShareBucket_withinSameIpv6Slash64() throws ServletException, IOException {
+        for (int i = 0; i < LOGIN_CAPACITY; i++) {
+            send("/api/auth/login", IPV6, new MockHttpServletResponse());
+        }
+
+        MockHttpServletResponse same64Response = new MockHttpServletResponse();
+        send("/api/auth/login", IPV6_SAME_64, same64Response);
+        assertThat(same64Response.getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void rateLimit_shouldNotShareBucket_withinDifferentIpv6Slash64() throws ServletException, IOException {
+        // bb00 與 bb01 在同一個 /56、不同的 /64：key 的前綴比 /64 粗（例如 /56）時會紅
+        for (int i = 0; i < LOGIN_CAPACITY; i++) {
+            send("/api/auth/login", "2001:db8:aaaa:bb00::1", new MockHttpServletResponse());
+        }
+
+        MockFilterChain different64Chain =
+                send("/api/auth/login", "2001:db8:aaaa:bb01::1", new MockHttpServletResponse());
+        assertThat(different64Chain.getRequest()).isNotNull();
+    }
+
+    @Test
+    void rateLimit_shouldShareBucket_whenOneIsIpv4Mapped() throws ServletException, IOException {
+        for (int i = 0; i < LOGIN_CAPACITY; i++) {
+            send("/api/auth/login", "203.0.113.7", new MockHttpServletResponse());
+        }
+
+        MockHttpServletResponse mappedResponse = new MockHttpServletResponse();
+        send("/api/auth/login", "::ffff:203.0.113.7", mappedResponse);
+        assertThat(mappedResponse.getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void rateLimit_shouldFailClosed_whenRemoteAddrIsNotIpLiteral() throws ServletException, IOException {
+        assertThatThrownBy(() -> send("/api/auth/login", "evil.example.com", new MockHttpServletResponse()))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     @ParameterizedTest(name = "{0} ns → {1} s")
     @CsvSource(textBlock = """
           0,          1
@@ -104,6 +158,32 @@ public class RateLimitFilterTest {
         assertThat(RateLimitFilter.toRetryAfterSeconds(Long.MAX_VALUE)).isEqualTo(9_223_372_037L);
     }
 
+    @Test
+    void inMemoryBuckets_shouldDropBucket_afterUsedTokensRefill() {
+        AtomicLong now = new AtomicLong(Duration.ofDays(20_000).toNanos());
+        CaffeineProxyManager<String> buckets = RateLimitFilter.inMemoryBuckets(now::get, fakeClock(now));
+
+        buckets.builder().build("login:203.0.113.7", () -> LOGIN).tryConsumeAndReturnRemaining(1);
+
+        now.addAndGet(Duration.ofSeconds(69).toNanos()); // refill 1 token (60 s) + keep (10 s) − 1 s
+        assertThat(trackedBuckets(buckets)).isEqualTo(1);
+
+        now.addAndGet(Duration.ofSeconds(2).toNanos());
+        assertThat(trackedBuckets(buckets)).isZero();
+    }
+
+    @Test
+    void inMemoryBuckets_shouldCapBucketCount() {
+        AtomicLong now = new AtomicLong(Duration.ofDays(20_000).toNanos());
+        CaffeineProxyManager<String> buckets = RateLimitFilter.inMemoryBuckets(now::get, fakeClock(now));
+
+        for (int i = 0; i < 100_010; i++) {
+            buckets.builder().build("login:" + i, () -> LOGIN).tryConsumeAndReturnRemaining(1);
+        }
+
+        assertThat(trackedBuckets(buckets)).isEqualTo(100_000);
+    }
+
     private static MockHttpServletRequest req(String method, String uri) {
         return new MockHttpServletRequest(method, uri);
     }
@@ -115,5 +195,24 @@ public class RateLimitFilterTest {
         MockFilterChain chain = new MockFilterChain();
         filter.doFilter(request, response, chain);
         return chain;
+    }
+
+    private static TimeMeter fakeClock(AtomicLong now) {
+        return new TimeMeter() {
+            @Override
+            public long currentTimeNanos() {
+                return now.get();
+            }
+
+            @Override
+            public boolean isWallClockBased() {
+                return true; // clientClock 只收牆上時鐘，否則 IllegalArgumentException
+            }
+        };
+    }
+
+    private static long trackedBuckets(CaffeineProxyManager<String> buckets) {
+        buckets.getCache().cleanUp(); // Caffeine 的過期是惰性的，cleanUp 才會真的移除
+        return buckets.getCache().estimatedSize();
     }
 }
