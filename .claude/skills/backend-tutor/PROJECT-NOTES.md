@@ -45,6 +45,8 @@ bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印
   - 註解要精簡（P3.5-04 回饋）：每個事實只寫在「有人會在那裡做出危險改動」的那一處，只寫「為什麼／改了會壞什麼」，一個區塊約 1–3 行；
     推理過程留給學習筆記。被否決的做法要講具體（意圖＋後果）。學習者會自己檢查註解讀不讀得懂（P3.5-08 起）。
   - 常要求跳過暖身（P3.6-03 起）。
+  - 檢查點常只回「檢查，測試都如預期」、不貼輸出（P4.5-03 五次，其中一次 `check` 其實紅在 `spotlessCheck`）→ 導師每次自己重跑／讀 diff 確認，不要只憑回報往下走。
+  - 會在課中插入別的工作（P4.5-03：先 commit 教學以外的變更）→ 做完明說「回到主線」再接原本的題目。
   - 會直接問沒看懂的輸出或結論（「`000` 是什麼意思」「差別在哪裡？」）——好習慣，也抓到過導師檢查點的缺陷。
   - 決策題喜歡看「業界實際範例＋最佳實踐」（P4-03：RFC 原文＋Zalando／Google／Stripe／GitHub 對照表有效）。
 - **內容弱點（候選 weak-spots）：**
@@ -56,6 +58,7 @@ bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印
     binder 照抄字面佔位符；compose 把沒設的變數換成空字串；`set -a; source` 會 export 整份 `.env`；curl 收到 503 也是 exit 0；
     Lettuce 不在啟動時連線；`sendError` 會走 error dispatch；同一例外型別兩個 `@ExceptionHandler` → 啟動失敗（不是隨機、也不是編譯錯誤）；
     `RuntimeException(cause)` 的 message ＝ `cause.toString()`；層快取「一層重跑、後面全重跑」也適用於 `RUN`。
+    P4.5-03：percent-encoding 一個中文字＝9 個字元（先答 3，停在 UTF-8 bytes）；`contains` 不管多出來的元素（預測「會紅」）。
   - 問「差別」會答成「原因」（P3.6-02）→ 用「A 證明了什麼／B 證明了什麼」的對照框架問；通則題會先只描述眼前這一側 → 給填空句一般化。
   - 卡住時會提「縮小允許的輸入」繞開問題（P3.6-01：不會寫 message → 只收 ASCII）→ 用驗收標準＋使用者代價拉回，讓它變成有意識的政策選擇。
     政策題曾用技術理由回答 → 先問「它保護誰」（P3.6-02 起已改善，會從「誰付代價」回答）。
@@ -84,6 +87,8 @@ bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印
   - B-17 開場直接丟問題清單＋選擇題，學習者回「我看不懂這次 Backlog 要解決的問題」→ 維運類任務先用白話故事（「從只有自己用變成公開」、詐騙流程圖），再出題。
   - P4.5-02：斷言 filter 行為前沒讀 `shouldNotFilter`（說「`RateLimitFilter` 對每個請求都算 `clientKey`」）；benchmark 只量了健康狀態，漏了「DB 卡住、背景執行緒全卡在 INSERT」；
     檢查點的紅綠數與測試總數沒逐案算（恆等案例在空殼下本來就綠、`@CsvSource` 每列算一個測試）。**量效能時連故障狀態一起模擬；檢查點的預期數字逐案數過再寫。**
+  - P4.5-03：選項表寫「用 `afterCompletion` 幾乎沒有多記的情況」——nginx 的 502 app 看不到（學習者要求看 API 時才發現）；給的三行 `return` 範本過不了 spotless（變短後要收成一行）→ `check` 紅。
+    **比較選項前，先畫出「這個元件看得到哪一段」；給 production code 的範本前想一下 formatter 會怎麼排，檢查點固定寫 `check` 而不是只跑測試。**
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 

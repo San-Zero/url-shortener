@@ -349,3 +349,10 @@
   共用 IP（公司、學校、CGNAT）被 redirect 429（額度寬鬆）；**舊資料不回溯**（學習者選 B：正式站點擊多為自己測試；舊 IP 也還在備份裡，full backup 7 份、vault 14 天）。
   **升級觸發：** 磁碟告警真的響 → 加點擊記錄開關（像 B-17）；有真人回報 redirect 429 → 改成「照轉址、只是不記」；`async.tasks.rejected` 增加 → 全站上限移到 X；
   長期的磁碟上限要靠資料保留期限（GA4：原始事件只留 2／14 個月）→ **B-23**（2026-11-11 登記）
+- **`originalUrl` 長度上限（P4.5-03，2026-11-11 – 11-12 課中定案，學習者拍板；commit `f50a431`（學習者自己 commit），筆記 `P4.5-03-original-url-length-limit.md`）：**
+  上限 **2,048**，量的是 **`new URI(value).toASCIIString().length()`**（`Location` 實際送出的形式；中文 1 字＝9 個字元），不是 `value.length()`。學習者選 2,048 而非 RFC 9110 建議的 8,000：不用調 nginx `proxy_buffer_size` 與 Tomcat 回應 header 上限，沒有要同步的數字（理由原話：「需要修改的部分比較少，代價可以承受」）。
+  放在新的 constraint **`@MaxUrlLength(int value)`**＋`MaxUrlLengthValidator`（`application/dto/validation/`，形狀同 `@MinCodePoints`），不併進 `@SafeUrl`（學習者：「讓 `@SafeUrl` 只做它該做的事」；併進去訊息會和原因對不上）。`null` 與 `URISyntaxException` 都回 `true`（分別歸 `@NotBlank`、`@SafeUrl`）→ 一個原因一條訊息，釘在 `CreateUrlRequestValidationTest`（`containsExactly`）。
+  超過 → 400 `/problems/validation-error`，`detail` ＝ `originalUrl must not exceed 2048 characters after percent-encoding`（`UrlControllerTest`）。測試邊界：ASCII 2,048／2,049；中文 225 字（2,045）通過、226 字（2,054，`length()` 246）拒絕。
+  **失敗的轉址也記點擊**：學習者選 C——`RedirectController` 把 `URI.create(originalUrl)` 移到 `clickService.record` 前（資料庫裡不合法的 URI 先 500、不記點擊）；不做 `HandlerInterceptor.afterCompletion`（只擋得住 Tomcat 自己的失敗，nginx 的 502 app 看不到）。其餘情況（nginx 504、斷線、目的地掛掉）接受。
+  **既有資料不處理**：正式站 2026-11-11 查 `max(length)`／`max(octet_length)` ＝ 1 條、19／19。本機 compose 前後對照：`cjk-500` 201→502 變成 400；最長合法網址 302、整個回應 header 2,401 bytes。
+  **升級觸發：** 有真實使用者的網址被 2,048 擋下 → 改成 8,000，必須同時調 nginx `proxy_buffer_size` 與 Tomcat 回應 header 上限，並把三個數字的關係寫進測試或 smoke script。
