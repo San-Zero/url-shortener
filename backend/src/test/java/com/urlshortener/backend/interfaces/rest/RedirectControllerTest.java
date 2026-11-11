@@ -135,6 +135,18 @@ public class RedirectControllerTest {
         verify(clickService).record(eq(44L), any(ZonedDateTime.class), eq("203.0.113.0"), isNull());
     }
 
+    @Test
+    void redirectToOriginalUrl_shouldNotRecordClick_whenStoredUrlIsNotValidUri() throws Exception {
+        // ── Arrange ──────────────────────────────
+        RedirectTarget redirectTarget = new RedirectTarget(42L, "http://a b");
+        when(urlService.resolveForRedirect("bad")).thenReturn(Optional.of(redirectTarget));
+
+        // ── Act ──────────────────────────────────
+        mockMvc.perform(get("/bad")).andExpect(status().isInternalServerError());
+
+        verifyNoInteractions(clickService);
+    }
+
     @ParameterizedTest(name = "{0} → {1}")
     @CsvSource(textBlock = """
           203.0.113.7,             203.0.113.0

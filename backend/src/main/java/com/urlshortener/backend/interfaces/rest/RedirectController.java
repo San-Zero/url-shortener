@@ -71,15 +71,16 @@ public class RedirectController {
                 .resolveForRedirect(shortCode)
                 .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + shortCode));
 
+        // 302 的 Location header 必須是合法的 URI，合法的才寫入 ClickEvent
+        URI location = URI.create(redirectTarget.originalUrl());
+
         clickService.record(
                 redirectTarget.id(),
                 clickedAt,
                 maskIp(request.getRemoteAddr()),
                 truncateUserAgent(request.getHeader("User-Agent")));
 
-        return ResponseEntity.status(HttpStatus.FOUND)
-                .location(URI.create(redirectTarget.originalUrl()))
-                .build();
+        return ResponseEntity.status(HttpStatus.FOUND).location(location).build();
     }
 
     static String truncateUserAgent(String userAgent) {
