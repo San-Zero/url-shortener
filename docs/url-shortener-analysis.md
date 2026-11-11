@@ -238,7 +238,7 @@ src/main/java/com/urlshortener/
 - [x] **P2-06** Implement `RedisCacheService` — write-on-read caching for redirects
 - [x] **P2-07** Integrate Bucket4j rate limiter on `POST /api/urls`
 - [x] **P2-08** Implement URL expiration check in redirect flow
-- [X] **P2-09** Implement custom alias support in URL creation
+- [x] **P2-09** Implement custom alias support in URL creation
 - [x] **P2-10** Write integration tests using Testcontainers (PostgreSQL + Redis)
 
 ### 🟦 Phase 2.5 — Hardening Sprint (2026-07-08 Code Review Follow-up)
@@ -311,6 +311,11 @@ src/main/java/com/urlshortener/
 - [ ] **P4.5-06** `jwt.expiration: 900000` is a unitless millisecond `@Value Long` with no lower bound: `JWT_EXPIRATION=15` (meant as minutes), `0` or negative all boot, then every request after login is 401. Move to a validated `Duration` (`15m`, `@DurationMin`); keep `JWT_SECRET`'s fail-fast — an unresolved placeholder in `@ConfigurationProperties` is kept as a literal — review §F6
 
 ### 🗄️ Backlog — post-Phase-4 electives (B-01…B-06 from the 2026-07-08 review)
+
+> Suggested order (arranged 2026-11-11 by job-search value: skills that backend job postings commonly ask for and this project cannot show yet). Finish Phase 4.5 first, then:
+> **Must:** B-19 (anonymous links — a basic feature of a shortener, and with registration closed in production it is the only way a visitor can try the live site; needs P4.5-03 first) → B-04 (pagination) → B-01 (refresh token) → B-05 (load test). **Worth doing:** B-20 (metrics) → B-08 → B-02 (Redis failure handling, shared state across instances) → B-03 (purge job: B-19's 24-hour links pile up as expired rows). **If time allows:** B-15 (automated deploys) → B-07 (OAuth).
+> Optional after that: B-23, B-10, B-11, B-21. Low job-search value, do only out of interest: B-06, B-09, B-12, B-13, B-14, B-18, B-22.
+> Message queues, requirements analysis and ADRs are not in this backlog — they belong to project two (vault `30_Resources/Backend/roadmap-backend-engineer.md`, Stage 2).
 
 - [ ] **B-01** Refresh token flow (access 15 min + refresh 7 d) — `LoginResponse.refreshToken` is currently a stub
 - [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map). Buckets need an expiry: the in-memory map is never evicted, and under IPv6 one client can own a whole /64 → unbounded keys even without trusting XFF (review 2026-10-27, other observations). P4.5-01 moves the key to /64 and may bound the in-memory map; Redis buckets still need a TTL (review 2026-11-09 §F1). **Done in P4.5-01 (`e04bc98`):** key = IPv4 address / IPv6 /64; buckets live in a Bucket4j Caffeine `ProxyManager` (`basedOnTimeForRefillingBucketUpToMax`, 100,000 cap) → B-02 swaps it for the Lettuce `ProxyManager` with the same expiration strategy. **Redis-down policy (learner decision 2026-11-10):** fall back to the in-memory Caffeine `ProxyManager` (per-instance limits, × N with N instances) — not fail open (the login BCrypt amplifier returns), not fail closed (login goes down with Redis); keep the Caffeine dependencies. Design the switch-over condition here; filter becomes a bean (Redis connection lifecycle, see PROJECT-NOTES)
