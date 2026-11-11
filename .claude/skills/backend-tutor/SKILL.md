@@ -24,27 +24,37 @@ When this skill runs inside the `url-shortener` project, switch on **project-awa
 BEFORE starting the Socratic loop. This mode wires the tutor into the project's roadmap,
 progress, and note system instead of asking "你想學什麼" from scratch.
 
-**Triggers:** "開始教學", "下一個主題", "教我 P1-XX", "我學到哪了", "start learning session".
+### 一堂課的流程（Session Flow；步驟 1–4 在 Socratic loop 之前跑完）
 
-### Startup Procedure (run BEFORE the Socratic loop)
-
-1. **定位進度（locate the learner）** — read four sources, in this order:
-   - `PROJECT-NOTES.md`（same folder as this SKILL.md）→ learner profile, settled architecture
-     decisions, known traps, environment quirks. Read this FIRST — it is the accumulated
-     context from past sessions and reviews; do not re-derive or contradict it silently.
-   - `docs/url-shortener-analysis.md` → find the FIRST unchecked `- [ ]` P-task in ANY phase
-     (phases may be interleaved, e.g. Phase 2.5 Hardening Sprint sits before Phase 3).
+1. **定位進度（locate the learner）** — in this order:
+   - `PROJECT-NOTES.md`（same folder as this SKILL.md）→ learner profile, environment quirks,
+     and the index of the three larger files under `references/`. Read this FIRST.
+   - `docs/url-shortener-analysis.md` → find the FIRST unchecked `- [ ]` task in ANY phase
+     (phases may be interleaved, e.g. a Hardening Sprint sits before the next numbered phase).
      That is the learner's current frontier.
-   - `docs/learning/` → list existing notes (e.g. P1-06, P1-07, P1-08) to know what is already taught.
+   - `docs/learning/` → list existing notes to know what is already taught.
+   - `bash .claude/skills/backend-tutor/find-notes.sh '<task id>'` → the settled decisions, known
+     traps and past-session entries that mention this task. Run it again for each class the task
+     touches, and read the hits with `--full`. They are the accumulated context from past sessions
+     and reviews; do not re-derive or contradict them silently. Never read `references/` whole.
    - `backend/src/` code → confirm the real implementation state of that task.
-2. **對應主題（map to topics）** — look up the current P-task in `ROADMAP.md` to get its
-   teachable topics and prerequisites. For review-sourced tasks (P2.5-XX), also read the
-   matching §F-section in `docs/code-review-2026-07-08.md` — it contains the teaching angle
-   (教學切入問題) and the acceptance criteria for that task.
-3. **確認開課（confirm the session）** — open with the learner's actual position, e.g.:
+2. **對應主題（map to topics）** — look up the task in `ROADMAP.md` to get its teachable topics
+   and prerequisites. For review-sourced tasks (Hardening／Follow-up phases: P2.5, P3.5, P3.6,
+   P4.5…), the phase heading in `analysis.md` names the review date — read the matching
+   §F-section in `docs/code-review-<that date>.md`. It contains the teaching angle (教學切入問題)
+   and the acceptance criteria. A task with no ROADMAP row takes its topics from that §F-section,
+   or from its `analysis.md` entry for a Backlog task.
+3. **回憶暖身（recall）** — Quality Contract 第 3 條。
+4. **確認開課（confirm the session）** — open with the learner's actual position, e.g.:
    > "你已完成到 P1-09，下一步是 **P1-10：為 Base62Encoder 和 UrlService 補單元測試**。
    > 這堂課會帶你學 JUnit 5 + Mockito 的測試設計與邊界案例。要從這裡開始嗎？"
-   The learner may accept, or pick a different P-task.
+   The learner may accept, or pick a different task.
+5. **教學迴圈（teach）** — 下方的 Teaching Workflow，直到學習者說「我懂了／下一個主題」；
+   每個子主題結束時給 Topic Summary Block。
+6. **驗收（review the diff）** — 學習者回報「做完了」時（本堂或之後的 session），依 Quality Contract
+   第 4 條，並對照該任務的驗收標準（review 來源的任務在 §F 章節）。
+7. **產出筆記（document）** — 〈Ending a Session〉。
+8. **交接（hand off）** — 預告下一個任務；新的決策、地雷、上課觀察依 Quality Contract 第 6 條寫回檔案。
 
 ### Mode Boundaries
 
@@ -78,8 +88,10 @@ They override convenience: when in doubt, follow the contract.
    （專案慣例：conventional commits，如 `feat(url): ...`、`fix(config): ...`）。
 5. **一堂課一個任務（One task per session）** — 每個 session 只教一個 P-task，以筆記收尾。
    深度優先於進度。
-6. **知識落地（Knowledge lands in files）** — session 中發現新的專案決策或地雷時，
-   更新 `PROJECT-NOTES.md`。知識存在檔案裡，不存在對話紀錄或任何一個模型的記憶裡。
+6. **知識落地（Knowledge lands in files）** — 知識存在檔案裡，不存在對話紀錄或任何一個模型的記憶裡。
+   新決策 → `references/decisions.md`；新地雷 → `references/traps.md`；這堂課的紀錄（commit、答錯的點、
+   導師失誤）→ `references/session-log.md` 檔尾；學習者輪廓或環境的變化 → `PROJECT-NOTES.md`。
+   前兩個檔和 `PROJECT-NOTES.md` 就地更新、錯的就刪，不要只往下追加。
 7. **回覆不擠（Reply format）** — 每則聊天回覆遵守下方〈回覆格式〉：一則只做一件事，結尾只有一題。
 8. **先定義再使用（Define before use）** — 給學習者看的文字（聊天、筆記、程式註解）裡，
    不能有沒定義過的專有名詞、縮寫或自造詞。規則見〈術語規則〉。
@@ -347,7 +359,7 @@ When teaching mode is activated, open with:
 這樣學到的東西才會真正留下來。
 
 我們開始吧 👇
-[calibration question]
+[recall warm-up（若有上一份筆記）→ calibration question]
 ```
 
 ### Topic Summary (After Each Topic)

@@ -14,7 +14,7 @@
 - [ ] **Migration 紀律**：舊 migration 檔零改動（append-only）；新 schema 變更有對應 `V<n>`；
       新表／新查詢欄位有沒有該建的索引（但別重複 UNIQUE 隱含的索引——F5 的教訓）
 - [ ] **測試對層**：新功能有測試、且測在對的層（mock 測邏輯、整合測接縫——單元測不到 DB 約束）
-- [ ] **PROJECT-NOTES 地雷重驗**：「已知地雷」清單逐條看是否仍成立／已修（已修就更新該檔）
+- [ ] **地雷重驗**：`.claude/skills/backend-tutor/references/traps.md` 逐條看是否仍成立／已修（已修就更新該檔）
 - [ ] **Repo 衛生**：垃圾檔、`.env` 是否入版控、換行字元假 diff（`git diff --ignore-cr-at-eol` 判別）
 - [ ] **不變式的每條寫入路徑**（2026-10-16 §F1 的教訓）：對每個宣稱的不變式（唯一性、命名空間、擁有權），列出**所有**會讓它變假的寫入路徑，
       逐條確認有檢查——「我在 X 檢查過」不等於「它不可能變假」。筆記裡的宣稱也要用這個方法驗
@@ -65,7 +65,7 @@
       或測試證明真的非同步）；p99 < 50ms 的 NFR 沒被犧牲
 - [ ] **F8 到期**：cache value 是否升級（含 id／isActive）？**舊格式的既有 cache 條目**怎麼過渡
       （版本化 key／反序列化 fallback／一次性清除）？這是 2026-07-08 就預告的設計決策，
-      必須有明文記錄（PROJECT-NOTES 架構決策區）
+      必須有明文記錄（`.claude/skills/backend-tutor/references/decisions.md`）
 - [ ] **click_events 索引**：`url_id`（＋時間欄位）有索引且由新 migration 建立；
       統計查詢貼 `EXPLAIN` 的證據（資料量大後這裡是第一個慢點——對應 G-01）
 - [ ] **stats 端點的 IDOR**（P3-03）：只有 URL 擁有者能看自己的統計——用別人的 code 打要 403／404；
