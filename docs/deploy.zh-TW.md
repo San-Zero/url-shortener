@@ -15,8 +15,8 @@ flowchart LR
     subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP 15.134.22.31"]
         sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP only"}}
         nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto"]
-        app["Spring Boot app<br/>image pinned by IMAGE_TAG"]
-        pg[("PostgreSQL 16 + pgBackRest<br/>image pinned by POSTGRES_IMAGE_TAG")]
+        app["Spring Boot app<br/>image pinned by IMAGE_TAG + IMAGE_DIGEST"]
+        pg[("PostgreSQL 16 + pgBackRest<br/>image pinned by POSTGRES_IMAGE_TAG + _DIGEST")]
         redis[("Redis 7")]
         timers["systemd timers<br/>backup 20:00 UTC · health every 30 min"]
         sg --> nginx -- "HTTP :8080" --> app
@@ -64,6 +64,7 @@ flowchart LR
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
 ├── .env                     # 只存在 VM 上，-rw-------；絕不從筆電複製
+├── deploy-history.log       # 只存在 VM 上；每次部署一行：時間、tag 和 digest（退版時讀它）
 ├── docker/
 │   └── nginx/
 │       ├── default.conf
@@ -85,10 +86,12 @@ VM 上的 `.env`：
 | 變數 | 意義 |
 |---|---|
 | `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml` | 直接下 `docker compose …` 就會讀兩個檔案 |
-| `IMAGE_TAG=sha-…` | 目前部署的 commit。沒設的話 compose 會拒絕啟動 |
+| `IMAGE_TAG=sha-…` | 目前部署的 commit，給人看的：compose 照 `IMAGE_DIGEST` 拉 image，tag 會被忽略。沒設的話 compose 會拒絕啟動 |
+| `IMAGE_DIGEST=sha256:…` | image 本身。和 tag 一起從 `image` 那次執行的 Summary（*Deploy values*）複製。GHCR 的 tag 可以被重新推送（重跑 job、帳號被盜），digest 不行 |
 | `DB_NAME`、`DB_USER`、`DB_PASSWORD` | 在 VM 上產生（`openssl rand -base64 24`） |
 | `JWT_SECRET` | 在 VM 上產生（`openssl rand -base64 32`）；和其他環境都不一樣，所以 token 不能跨環境使用 |
 | `POSTGRES_IMAGE_TAG=sha-…` | PostgreSQL 的 image（`url-shortener-postgres`）。只有 `docker/postgres/` 改了才會重新 build，所以它和 `IMAGE_TAG` 各自變動 |
+| `POSTGRES_IMAGE_DIGEST=sha256:…` | PostgreSQL image 本身，從 `Postgres image` 那次執行的 Summary 複製。規則和 `IMAGE_DIGEST` 相同 |
 | `R2_ENDPOINT` | `<帳號 ID>.r2.cloudflarestorage.com`，**不含** `https://`：pgBackRest 要的是主機名稱；rclone 需要的 `https://` 由 compose 補上 |
 | `BACKUP_R2_ACCESS_KEY_ID`、`BACKUP_R2_SECRET_ACCESS_KEY` | R2 token，只能存取 `url-shortener-backup`（Object Read & Write），不設到期。pgBackRest 和讀取 repo 的 rclone 共用 |
 | `BACKUP_CIPHER_PASS` | 加密所有備份的 passphrase。密碼管理器裡也有一份：沒有它，任何備份都讀不出來 |
@@ -101,12 +104,13 @@ compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少�
 ## 部署新版
 
 1. 把改動 merge 進 `main`。CI 先跑 `test`，接著 `image` 在 ARM 機器上 build，推送 `ghcr.io/san-zero/url-shortener:sha-<merge commit 的前 7 碼>` 和 `latest`。
-2. 確認 `image` job 是綠的，記下 tag。
+2. 確認 `image` job 是綠的。打開那次執行的 **Summary**，*Deploy values* 會列出 `IMAGE_TAG=…` 和 `IMAGE_DIGEST=…`，兩行都從這裡複製。不要事後再用 tag 去查 digest：tag 如果被重新推送過，查到的就是另一個 image。
 3. 在 VM 上：
 
 ```bash
 cd ~/url-shortener
-sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=sha-NEWSHA/' .env     # 一律寫 sha tag，不要寫 latest
+sed -i -e 's/^IMAGE_TAG=.*/IMAGE_TAG=sha-NEWSHA/' \
+       -e 's/^IMAGE_DIGEST=.*/IMAGE_DIGEST=sha256:NEWDIGEST/' .env   # 兩個都從 Summary 複製；不要寫 latest
 docker compose pull app
 docker compose up -d --wait                            # 只會重建 app（約 20–30 秒中斷）
 ```
@@ -122,11 +126,17 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
 
 要用 GET，不要用 `curl -I`：安全規則對短碼只放行 GET，HEAD 請求會拿到 `401`（B-18）。如果註冊那條回 `201`，代表註冊是開著的，而且剛剛建立了一個帳號——先查出原因，再到 psql 刪掉它（怎麼連線見[下架一條連結](#下架一條連結)）：`DELETE FROM users WHERE email = 'deploy-check@example.com';`。
 
+5. 記下現在跑的是哪一版，退版時會讀它：
+
+```bash
+{ date -u +%FT%TZ; grep -E '^(POSTGRES_)?IMAGE_(TAG|DIGEST)=' .env; } | paste -sd' ' >> deploy-history.log
+```
+
 每次部署都會短暫中斷：只有一個 app，而且是原地重建。
 
 ## 退回上一版
 
-把上一個 sha 寫回 `IMAGE_TAG`，再跑一次第 3 步。舊的 image 還在 GHCR 上（通常 VM 上也還留著）。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。
+在 `deploy-history.log` 裡找最新一行、`IMAGE_TAG` 不是要退掉的那一版的紀錄（部署失敗、沒跑到第 5 步的版本不會留下紀錄），把它的 `IMAGE_TAG` 和 `IMAGE_DIGEST` 抄回 `.env`，跑第 3 步的 `pull` 和 `up` 兩行，再跑第 4 步。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。
 
 ## 改了 nginx、compose 或 ops 檔
 
@@ -208,7 +218,7 @@ sudo systemctl start url-shortener-backup.service    # 和 timer 走同一條路
 每次還原都要遵守：
 
 - **只用密碼管理器裡的東西：** restore token（兩個 bucket 都只能讀、不設到期、絕不放到 VM 上）和 passphrase。VM 消失時，你手上就只有這些。
-- **用正式環境的 image**（`POSTGRES_IMAGE_TAG`）。實體備份不能跨 CPU 架構或 glibc 版本（collation）：筆電是 amd64。
+- **用正式環境的 image**（`POSTGRES_IMAGE_TAG`＋`POSTGRES_IMAGE_DIGEST`：`deploy-history.log` 的最後一行；VM 不見時，看 build 它的那次 `Postgres image` 執行的 Summary）。實體備份不能跨 CPU 架構或 glibc 版本（collation）：筆電是 amd64。
 - **旁邊的臨時容器不能封存 WAL：** 不能帶 `archive_mode` 或 `archive_command`。promote 之後，它就是同一個資料庫的另一條 timeline；它的 WAL 一旦進了 repository，之後的還原會跟著它走（`recovery_target_timeline = latest`）。唯讀的 token 是第二道防線。
 - **還原正式環境之後、重新開放之前，先把短碼序列往前推。** 還原點之後發出去的短碼已經流傳在外；不推的話，同樣的短碼會再發一次，舊連結會悄悄轉到新的目的地。還原到「最新」也一樣要推：最後最多一小時的 WAL 可能還沒封存。那段時間建立的自訂 alias 沒辦法用這個方法保護。
 
@@ -241,7 +251,7 @@ PGBACKREST_REPO1_CIPHER_PASS=<passphrase>
 ```
 
 ```bash
-IMG=ghcr.io/san-zero/url-shortener-postgres:sha-…     # 正式環境的 POSTGRES_IMAGE_TAG
+IMG=ghcr.io/san-zero/url-shortener-postgres:sha-…@sha256:…   # 正式環境的 tag@digest；docker 照 digest 拉
 docker run --rm -u postgres --env-file /dev/shm/restore.env "$IMG" pgbackrest info   # 證明 token 和 passphrase 都對
 docker volume create pg-restore
 docker run --rm -u postgres \
@@ -275,18 +285,20 @@ docker exec -it -u postgres pg-restore psql -U urlshortener -d urlshortener   # 
 
 ## 更新 PostgreSQL 的 image
 
-有更新的 `16.x-trixie` tag 時，Dependabot 會在週一開一個 pull request。大版本更新刻意忽略：PostgreSQL 17 打不開 16 的資料目錄，那種升級（`pg_upgrade` 或 dump 再 restore）是另一個專案。
+有更新的 `16.x-trixie` tag、而且已經發布滿 7 天（`cooldown`）時，Dependabot 會在週一開一個 pull request。大版本更新刻意忽略：PostgreSQL 17 打不開 16 的資料目錄，那種升級（`pg_upgrade` 或 dump 再 restore）是另一個專案。
 
-1. 合併。`Postgres image` workflow 只在 `docker/postgres/**` 或它自己的檔案改動時才會執行（也可以手動觸發：`workflow_dispatch`），推送 `ghcr.io/san-zero/url-shortener-postgres:sha-<merge commit 的前 7 碼>`。
+1. 合併。`Postgres image` workflow 只在 `docker/postgres/**` 或它自己的檔案改動時才會執行（也可以手動觸發：`workflow_dispatch`），推送 `ghcr.io/san-zero/url-shortener-postgres:sha-<merge commit 的前 7 碼>`。從那次執行的 Summary 複製 *Deploy values* 的兩行。
 2. 在 VM 上：
 
 ```bash
 cd ~/url-shortener
 sudo systemctl start url-shortener-backup.service                      # 先做一份新的備份
-sed -i 's/^POSTGRES_IMAGE_TAG=.*/POSTGRES_IMAGE_TAG=sha-NEWSHA/' .env
+sed -i -e 's/^POSTGRES_IMAGE_TAG=.*/POSTGRES_IMAGE_TAG=sha-NEWSHA/' \
+       -e 's/^POSTGRES_IMAGE_DIGEST=.*/POSTGRES_IMAGE_DIGEST=sha256:NEWDIGEST/' .env
 docker compose pull postgres
 docker compose up -d --wait postgres                                   # 重啟 PostgreSQL：幾秒鐘的錯誤
 docker compose exec -u postgres postgres pgbackrest check
+{ date -u +%FT%TZ; grep -E '^(POSTGRES_)?IMAGE_(TAG|DIGEST)=' .env; } | paste -sd' ' >> deploy-history.log
 ```
 
 如果 base image 換成新版的 Debian，glibc 跟著換，collation 版本也會變：PostgreSQL 會警告 `collation version mismatch`。這時要在每個資料庫執行 `REINDEX DATABASE …`，再執行 `ALTER DATABASE … REFRESH COLLATION VERSION`（筆電從 Debian 12 換到 13、glibc 2.36 → 2.41 時遇過）。處理完之前，文字欄位上的索引（不能重複的短碼、alias、email）可能查出錯誤的結果。

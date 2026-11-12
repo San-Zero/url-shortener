@@ -1,0 +1,358 @@
+# 架構決策
+
+> `PROJECT-NOTES.md` 的一部分。不要整份讀：在 repo 根目錄跑 `bash .claude/skills/backend-tutor/find-notes.sh '<任務編號或類別名>'`，只讀相關條目。
+> 維護規則：一個決策一個頂層 bullet；過時就地更新、錯誤就刪除。
+
+## 架構決策（已定案——教學時可以討論 trade-off，但不要推翻）
+
+- **ID 生成：** 先 `SELECT nextval('urls_id_seq')` 拿 ID → Base62 encode → 單次 INSERT。
+  無碰撞、跨實例 race-free、code 最短。完整的替代方案比較在 `README.md`（面試等級素材，值得反覆引用）
+- **六角架構：** `domain`（model + port，零 Spring 依賴）→ `application`（service + dto）→
+  `infrastructure`（JPA adapter、Redis、security）→ `interfaces`（REST controller）
+- **快取：** write-on-read（cache-aside），key 為 `url:v2:{code}`（P3-01 起；`{code}` 是使用者傳入的 short code 或 alias），
+  value 為 JSON `{"id","originalUrl"}`，TTL = min(URL 剩餘壽命, `cache.ttl` 預設 12h)。決策細節見下方「§F8 決策」。
+  P3.6-03 起 `cache.ttl` 由 `CacheProperties`（`Duration`、`@DurationMin(seconds = 1)`）在啟動時驗證——下限是 1 **秒**因為有期限分支用 `toSeconds()`；
+  有期限分支的 `if (ttl < 1)` 仍要留（守的是執行期的剩餘壽命，不是設定值）
+- **Redirect 用 302 not 301：** 保留未來統計每次點擊的可能（301 會被瀏覽器快取、跳過 server）
+- **Alias 與 shortCode 共用查詢命名空間：** 建立時查兩欄（`existsByCustomAlias || existsByShortCode`），
+  redirect 先查 `short_code` 再查 `custom_alias`
+- **命名空間不變式（P3.5-01，2026-10-16 定案，學習者選 A；commit `918921a`）：** 精確的寫法是「同一字串不可指向兩個**不同**的 URL」。
+  跨欄**沒有** DB constraint → **兩條寫入路徑都查另一欄**：建 alias 時查 `short_code`；產碼迴圈 `while (isTaken(code))`，
+  `isTaken = RESERVED.contains(code) || existsByCustomAlias(code)`。同一列自己撞自己（alias = 自己的 short_code）擋不到也無害。
+  **明文接受的剩餘 race：**「建立 alias V」與「序列剛好產生 V」同時進行 → READ COMMITTED 下兩邊都看不到對方 → 兩筆都 commit，
+  alias 擁有者受害（`short_code` 先查）。接受理由：需要時間（~5 ms 視窗）與值同時巧合、無法刻意觸發（攻擊者不知道受害者未送出的 alias）、
+  受害者第一次點就發現。**升級成登記表（方案 B：`codes(code PRIMARY KEY)`，兩路徑同交易寫入，注意 transaction poisoning → `ON CONFLICT DO NOTHING`）
+  的觸發條件：出現第三條寫入路徑（例如可修改 alias；P4-04 已定案：停用的 code 永不釋放，不構成觸發），或偵測查詢找到碰撞。**
+  偵測查詢：`SELECT ... FROM urls a JOIN urls s ON s.short_code = a.custom_alias WHERE a.id <> s.id`（dev DB 2026-10-16：0 筆）。
+  未選 C（alias 須含非 Base62 字元＋`CHECK`）：犧牲命名自由且對既有 alias 是 breaking change。「改成先查 alias」不是修法（受害者換人）。
+  守門測試：`GeneratedCodeAliasCollisionIntegrationTest`（真序列：偷看 `n = nextId()`、alias = `Base62(n+2)`；**不可用 `setval` 往回撥**——
+  序列不 rollback＋共用容器 → 其他 class 撞 PK、依執行順序 flaky）＋`UrlServiceTest.generateShortUrl_shouldTakeNextId_whenEncodedCodeIsExistingAlias`
+  （stub 只能寫 `"go"`；`anyString()` → 迴圈永不停）
+- **Security filter 的註冊方式（2026-08-23 定案）：** 現況 `RateLimitFilter` 與 `JwtAuthenticationFilter`
+  都是 `new` 出來的、不是 bean——這是最簡單的防雙重註冊做法，但**代價是拿不到 Spring lifecycle callback**
+  （`@PostConstruct` / `@PreDestroy` / `DisposableBean` 全部不會觸發）。
+  **切換觸發條件：做 B-02（Redis-backed bucket）時改成 bean 化**——屆時會注入 `ProxyManager` / Lettuce
+  connection，那是有生命週期、需要關閉的資源。做法是官方文件那一段（Spring Boot how-to
+  "Disable Registration of a Servlet or Filter"）：`@Bean` 產生 filter **＋** 另一個
+  `FilterRegistrationBean` 設 `setEnabled(false)`。
+  ⚠️ **兩者是互補不是二選一。** 網路文章常見的錯誤說法是「`@Bean` 宣告具體型別就不會被自動註冊，
+  只有 `@Component` 才會」——**假的**。`ServletContextInitializerBeans.addAdaptableBeans` 呼叫
+  `getOrderedBeansOfType(beanFactory, Filter.class, ...)` → `beanFactory.getBeanNamesForType(type,...)`，
+  **純粹按型別挑，跟用哪個 annotation 產生無關**。只要它是 `Filter` 型別的 bean 就會被掛到 `/*`。
+  **切換前應先做的事：把 bucket 管理抽成 `RateLimiter` port**（介面在 application/domain，
+  `InMemory*` / `Redis*` 實作在 infrastructure，同 `UrlRepository` 模式）。這樣 filter 永遠只有一個依賴，
+  「constructor 汙染」的問題根本不會發生，B-02 也變成換一個 bean 而已。
+- **認證端點限流與時序列舉（P3.5-03，2026-10-18 課中定案，學習者拍板；2026-10-22 實作完成，筆記 `P3.5-03-auth-rate-limiting.md`）：**
+  ① **一個 `RateLimitFilter` 帶 `List<Policy>`**（`login`、`register`、`generate-short-code` 三條，`findFirst` ＝ 優先序），
+  **bucket key ＝ `policy.name() + ":" + clientIp`**（決策 1 = B：各自獨立、key = IP）。不用三個 filter（非 bean 的 `OncePerRequestFilter`
+  共用 class-name attribute，matcher 重疊時後者靜默跳過）；不用 `HashMap`（查找是逐一 match，hash 用不到、失去順序）；
+  不把找到的 `Policy` 存欄位（singleton 被所有執行緒共用）。key 少了規則名 → 額度共用，而且**第一個請求決定 bucket 的設定**。
+  ② 額度（`RateLimitProperties`，`rate-limit.*`）：**login capacity 5、每分鐘補 1**（≈ 1445 次/天/IP、≈ 0.0045 核心）；
+  **register capacity 30、每 10 分鐘補 1**（30 人教室不用等；攻擊者第一天 174 個帳號；爆量 ≈ 8 核心秒）；`POST /api/urls` 10、每 6 秒補 1。
+  capacity 管爆量、refill 管長期。`@DefaultValue` **必須等於 YAML 的決策值**（第一版不一致 → 刪掉 YAML 一行就靜默放寬 10 倍）。
+  ③ **時序列舉：防（決策 4 = B）。** `UserService` 建構時 `passwordEncoder.encode("dummy")` 一次存 `final` 欄位；`login` 兩條路徑共用
+  **同一個** `matches`（`orElse(dummyPasswordHash)`）；`optionalUser.isEmpty() ||` 是承重的（dummy 明文公開 → 少了它是 500 vs 401 的列舉 oracle）。
+  學習者的理由（優於導師原本推薦的「不防」）：register 的 409 仍洩漏，但 login 額度約為 register 的 8 倍（1445 vs 174 次/天）→ login 是較快的列舉通道。
+  **caveats：** B 不消除列舉（409 仍在）；**B 依賴限流先上**——沒有限流，查無此人路徑就是不需帳號的 CPU 放大器（commit 順序：限流 → dummy hash）。
+  守門：`UserServiceTest.login_unknownEmail_throws_andStillRunsBcrypt`（時間差本身不測）。
+  ④ **明文接受：** 分散式攻擊（多 IP 打一個帳號；email key ＝ 帳號鎖定 DoS → CAPTCHA／MFA／WAF 的範疇）、弱密碼（每天 1445 次足夠試完常見清單 → 密碼政策）、
+  登入成功也扣 token、NAT 鄰居共用額度、多 instance 額度 × N（B-02）。**降低 BCrypt cost 不是解法**（攻擊者提高頻率吃回來，離線破解變快）
+- **唯一性競態處理模式：** 先 exists 檢查（friendly error）+ DB unique constraint 兜底
+  （捕 `DataIntegrityViolationException` 轉 `DuplicateAliasException`；P3.5-04 起 `UserService.register` 同樣轉 `DuplicateEmailException`）——這是本專案的標準做法。
+  **前提：** INSERT 一定要在 try 裡送出（adapter 用 `saveAndFlush`），而且「現實上會撞的約束只剩那一個」（DTO 驗證對齊 schema）
+- **註冊唯一性與 email 大小寫（P3.5-04，2026-10-23 課中定案，學習者拍板；2026-10-24 實作完成，commits `8acbbdc`、`c90551e`、`7ef284a`，
+  筆記 `P3.5-04-registration-uniqueness-and-email-case.md`）：**
+  ① `register` 包 `save` → catch `DataIntegrityViolationException` → `DuplicateEmailException`（409）。**`DataIntegrityViolationException` 是家族不是「重複」**：
+  Spring 6.2.16 `HibernateJpaDialect:292-297` 把 Hibernate 的 `ConstraintViolationException`（UNIQUE/FK/NOT NULL/CHECK）**和 `DataException`**（如 `22001` 字串過長）
+  都翻成它。`@Email`（HV 8.0.3：local ≤ 64、domain ≤ 255 → 最長 320）對不上 `VARCHAR(255)` → 256–320 字元的 email 會被無條件 catch 誤標成 409「已被使用」
+  → **`RegisterRequest.email` 加 `@Size(max = 255)`**，之後 INSERT 的現實失敗只剩 email 唯一性，無條件翻譯才押得起（同 `UrlService` 的 `alias != null` 分支推理：只翻譯能解釋的例外；
+  該分支本身也是押寶——有 alias 時 FK／short_code 違反也會被標成 409，精確化＝看 constraint name，P4-03 課中拆成 **B-10**）。
+  ② **flush 時機（選 A）：** `UserEntity` 是 `IDENTITY` → 交易中 `persist` 立刻 INSERT（Hibernate 6.6.42 `AbstractSaveEventListener:132-135`），所以 `save` 在 try 裡就會丟；
+  `UrlEntity` 手動給 id → Spring Data `isNew` 為 false → `merge` → INSERT 延到 commit（`register`／`generateShortUrl` return 之後，try 已結束）→ 所以要 `saveAndFlush`。
+  學習者選 **`JpaUserRepositoryAdapter.save` 改 `saveAndFlush` ＋ 註解**（不再依賴 id 策略；兩個 adapter 的 `save` 同契約：約束違反在呼叫當下丟出），不加整合測試。
+  ⚠️ 在 `IDENTITY` 下 `saveAndFlush` 與 `save` 行為完全相同 → 看起來多餘、易被「順手清掉」→ 註解是承重的。單元測試（mock port 丟例外）**測不到** flush 時機。
+  ③ **大小寫（選 B）：** service 正規化（`toLowerCase(Locale.ROOT)`——土耳其 locale 的 `I` → `ı`）＋ 新 migration 的 `lower(email)` unique index 兜底。
+  正規化放 **`UserService`**（不放 DTO：B-07 OAuth 的 email 不經過 `RegisterRequest`；不做 `Email` value object：改動面太大）。
+  不用 `CHECK (email = lower(email))`：忘了正規化的路徑會撞 CHECK → 被 ① 的 catch 誤標 409。不用 `findByEmailIgnoreCase`：Spring Data JPA 3.5.9 `JpaQueryCreator:362`
+  產生 `upper(...)`，用不到 `lower(email)` 的 expression index。Gmail 的 `.`／`+tag` 不折疊（單一供應商規則）。
+  migration 必須先把既有資料轉小寫（否則 service 改小寫查詢後，既有混合大小寫帳號登不進去），轉之前先跑
+  `SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1`（有重複 → UPDATE 撞 UNIQUE）。這個 migration 佔掉 `V3` → P3.5-05 順延 `V4`
+  ④ **實作（`V3__case_insensitive_email.sql`）：** `UPDATE ... WHERE email <> lower(email)` 先轉、再 `CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email))`；
+  保留 `users_email_key`（derived query 的 `email = ?` 只用得到它）。守門：`UserEmailUniquenessIntegrationTest`（繞過 service 直接存兩種大小寫，**斷言訊息含約束名**——
+  只斷言例外型別會被 NOT NULL 等家族成員騙綠）。**沒有測試釘住：** adapter 的 `saveAndFlush`、`@Size(max = 255)`、`Locale.ROOT`（學習者跳過可選測試）。
+  dev DB 2026-10-24：大小寫重複 0、混合大小寫 0，V3 待下次 `bootRun` 套用
+- **`click_events` 複合索引（P3.5-05，2026-10-25 課中定案，學習者拍板；同日實作完成，commit `02b31b1`，筆記 `P3.5-05-composite-index-and-explain.md`）：**
+  `V4` 建 `idx_click_events_url_id_clicked_at (url_id, clicked_at)`（等值欄在前、範圍欄在後）。守門：`MigrationIntegrationTest.clickEvents_shouldHaveIndexOnUrlIdThenClickedAt`
+  （`pg_indexes.indexdef` `endsWith("USING btree (url_id, clicked_at)")`——`indexdef` 是 `pg_get_indexdef` 重新產生的正規化 SQL，不是 migration 原文；
+  用 `anySatisfy`：`allSatisfy` 對空 list 空真通過，表名打錯會永遠綠；不在測試跑 EXPLAIN：空表上 planner 選 Seq Scan）。
+  ① **刪掉舊的 `idx_click_events_url_id`（選 A）**：leftmost prefix 接手 `countByUrlId` 與 FK `ON DELETE CASCADE`（內部即 `DELETE ... WHERE url_id = ?`）；
+  同一個 migration **先建後刪**；migration 註解寫明「CASCADE 靠這個索引的前綴」（危險改動＝日後改成 rollup 時把「統計專用」索引清掉）。
+  代價實測（拋棄式 PG 16，199 萬列）：舊索引 12 MB（PG 13+ B-tree 去重）→ 複合索引 60 MB；heap 99 MB。
+  ② **普通 `CREATE INDEX`＋`DROP INDEX`、不用 `CONCURRENTLY`（選 A）**：Flyway 在 Tomcat 收請求前執行＋單一 instance → 擋寫入時沒有人在寫；保留交易的全有全無。
+  Flyway 11.7.2 查證：`PostgreSQLParser:37,114` 自動把 `CREATE/DROP INDEX CONCURRENTLY` 標成非交易；同檔混用交易／非交易 statement → `ParserSqlScript:88-91`
+  丟 `Detected both transactional and non-transactional statements`（除非 `spring.flyway.mixed`）；全用 CONCURRENTLY → 整檔無交易、失敗留下 `INVALID` 索引要手動清。
+  **改用 `CONCURRENTLY` 的觸發條件：migration 執行時有舊 instance 仍在服務（rolling／blue-green deploy），或表大到建索引要數分鐘。**
+  實測 plan（同一份資料：熱門 URL 100 萬＋99 個 URL 各 1 萬）：before 熱門 → `Parallel Seq Scan`（12,750 buffers、44 ms），冷門 → `Index Scan` ＋ `Filter`（Rows Removed 9,807、6,319 buffers）；
+  after 兩者皆 `Index Only Scan`、`Heap Fetches: 0`（熱門 81 buffers／4.5 ms，冷門 5 buffers／0.08 ms）。讀 plan 地雷：`Parallel` 節點的 rows 是**每個 worker** 的數字，要乘 `loops`
+- **點擊統計（P3-02，2026-10-07 定案，學習者拍板）：**
+  ① **以 UTC 切天**（選項 A；B 業務時區、C 請求帶 `?tz=` 的代價見筆記 §3）——SQL 明寫 `AT TIME ZONE 'UTC'`、
+  邊界以 `Instant` 傳入、`AnalyticsService` 用注入的 `Clock`（`ClockConfig` → `Clock.systemUTC()`）並以
+  `LocalDate.ofInstant(clock.instant(), UTC)` 取今天。升級成 C 只要加選填 `?tz=`（預設 UTC，不破壞相容）。
+  ② 總數 = 全部歷史（衍生查詢 `countByUrlId`）；每日 = 近 7 天含今天，**DB 聚合、Java 補零**。
+  ③ 兩條查詢包在 `@Transactional(readOnly = true, isolation = REPEATABLE_READ)`——防「總數 < 每日加總」的自相矛盾。
+  ④ stats 用 `UrlService.findByCodeIncludingExpired`（不走 cache、不擋過期）；cache 版本缺 `userId` 且會擋過期。
+  ⑤ **只有擁有者能看**：`Url.isOwnedBy`（`userId != null && userId.equals(this.userId)`，預設拒絕）；
+  請求者找不到與不是擁有者都丟 `UrlAccessDeniedException`（同一句訊息）→ 403；code 不存在 → 404。
+  選 403 而非 404 的前提：公開的 redirect 本來就洩漏 code 是否存在——做 B-06 ＋私人連結時要重新評估
+- **統計 API 契約（P3-03，2026-10-08 定案，學習者拍板）：** `GET /api/urls/{code}/stats` → 200
+  `{"allTimeClicks", "daily": {"timezone", "buckets": [{"date", "clicks"}]}}`。獨立 `AnalyticsController`（與 `UrlController` 共用前綴）；
+  `{code}` **不加** regex（加了會讓不符合的 code 經 `NoResourceFoundException` → catch-all 變 500）。
+  `timezone` 放 `daily` 裡（只影響每日資料；選項 B 巢狀，不攤平、不放每筆）；`buckets` 呼應「bucketed in UTC」，別把 7 寫進名字。
+  `clicks` 用 `long`。DTO 維持 Lombok class（學習者沒改 record）。
+  **時區兩個來源（選 B）：** `AnalyticsService.TIMEZONE = ZoneId.of("UTC")`（**不是 `ZoneOffset.UTC`——Jackson 輸出 `"Z"`**，2.19.4 實測）
+  ＋ SQL `AT TIME ZONE 'UTC'`，靠測試（`AnalyticsServiceTest` timezone 斷言、`ClickEventRepositoryIntegrationTest`）與兩處互指註解守住；
+  擋不住「刻意改一邊連測試一起改」。做 `?tz=` 時升級成 A（時區當 SQL 參數）。
+  best-effort 延遲／UTC 切天 → P3-06 Swagger 文件。`SecurityRoutingIntegrationTest` 三個角色：前綴 401（守未來端點）、
+  stats 401（4a，不證明端點存在）、stats 200（4b，唯一證明 JWT principal name ＝ service 要的 email）
+- **結構化日誌（P3-04，2026-10-08 課中定案，學習者拍板；2026-10-09 實作完成，筆記 `P3-04-structured-logging-and-mdc.md`）：**
+  ① 用 **Boot 3.4+ 內建** `logging.structured.format.console: logstash`（零依賴；3.5.11 `LoggingSystemProperty:93,99` 查證），
+  不用 `logstash-logback-encoder`（roadmap 寫「Logback」是 3.4 之前的寫法）。logstash formatter 會把 MDC 與 SLF4J 2
+  `addKeyValue` 攤平成頂層欄位（`LogstashStructuredLogFormatter:51,70-71`）。
+  ② **預設 JSON、`dev` profile 退回純文字**（選項 C：忘了啟用 profile 時壞在本機、立即可見；反之壞在正式環境、事故時才發現）。
+  關閉要寫 `console: ""`——判斷是 `StringUtils.hasLength`（`DefaultLogbackConfiguration:167-168`）。
+  `org.hibernate.SQL` / `org.hibernate.orm.jdbc.bind` 一併搬進 `application-dev.yaml`（PII TODO 的觸發條件「拆 profile」已成立）。
+  ③ `requestId` 放**最外層 servlet filter**（security chain `-100` 之前）——401/429 在 security chain 內就回應，interceptor/controller 拿不到；
+  `userId` 最早只能在 `JwtAuthenticationFilter` 之後 put。兩個 key 誕生時間不同，別混成一個位置（學習者首答「驗證與限流之後」）。
+  ④ **`requestId` 一律自己產生（選項 A），不吃 client 的 `X-Request-Id`**；回應 header 帶回 `X-Request-Id`。
+  ~~升級觸發：P4 加 Nginx 時改成信任 proxy 傳來的值~~ → **P4-06 重新決定（2026-11-07，學習者選 C）：app 照舊自己產生，nginx 用 `$upstream_http_x_request_id` 記進 access log**（id 往外流、不用信任外來 header）；「nginx 產生、app 採用」登記為 **B-12**（觸發：第二個服務）
+  ⑤ MDC 底層是 Logback 1.5.32 `LogbackMDCAdapter:47` 的普通 `ThreadLocal`（非 Inheritable）；清理必須在 `finally`
+  ⑥ **MDC 生命週期由最外層 `RequestIdFilter` 的 `finally { MDC.clear(); }` 統一負責**（選項 B：結構兜底、不靠每個 put 的人記得 remove）；
+  內層只 put。`clear()` 依賴「我在最外層」→ 註解寫在 `clear()` 那行；`JwtAuthenticationFilter` 的 put 旁也註明「不需要 remove」
+  （兩段都是擋「好心修正」的註解）。較小範圍（service 內）的 put 仍用 `MDC.putCloseable`
+  ⑦ **`userId` = JWT 新增的 `userId` claim**（常數 `USER_ID_CLAIM`；`generateToken(String email, long userId)`；
+  b2：登入時 `UserService.login` 已有 `User`；不在 filter 查 DB、不記 email 這種 PII）。
+  舊 token 無此 claim → jjwt 0.12.6 `DefaultClaims.get(name, Long.class)` 回 `null`（`:113-115`；Integer→Long 自動轉 `:131-134`，
+  強制轉型 `(Long)` 會 `ClassCastException`）→ **不放 `userId`、認證照常**（可觀測性 fail open；對比 `isOwnedBy` fail closed）。
+  put 在 `setAuthentication` 之後。學習者首答「離峰升級＋強制全部重新登入」——已糾正
+  ⑧ `@Async` 傳遞 MDC：`TaskDecorator` bean（Boot 3.5.11 `TaskExecutorConfigurations:96,137` 自動套用唯一的 bean；
+  `decorate()` 在**呼叫端執行緒**執行，spring-context 6.2.16 `ThreadPoolTaskExecutor:288-295`）。rejection handler 的 WARN 本來就在 request 執行緒 → 已帶 `requestId`
+  ⑨ **測試地雷：** Tomcat 10.1.52 `Response.setHeader` 在 committed 後**靜默忽略**（`Response.java:1214-1216`）；
+  spring-test 6.2.16 `MockHttpServletResponse.setHeader`（`:688-695`）**不檢查 committed** → 「header 設在 finally」的 bug MockMvc 永遠綠，
+  只有 `RANDOM_PORT` 真 Tomcat 測得到（專案在 P3-04 前沒有任何 `RANDOM_PORT` 測試）。
+  ⚠️ **更正導師預測（2026-10-09，scratch 副本實測）：沒有 body 的回應在 chain 內不會 commit。** spring-web 6.2.16
+  `ServletServerHttpResponse.flush()`（`:102-107`）只 `writeHeaders()`，**寫過 body 才 `flushBuffer()`**——
+  `HttpEntityMethodProcessor:265` 的 "headers are flushed" 指寫進 servlet response 物件、不是送上網路。
+  所以 302（`ResponseEntity<Void>`）與 401（entry point 只 setStatus）把 `setHeader` 放 finally **照樣送得出去**，
+  只有**帶 body** 的回應（例：`GET /doesNotExist123` → `GlobalExceptionHandler` 的 404 JSON）會讓 header 消失（實測 `header=null`）。
+  → `RequestIdHeaderIntegrationTest` 必須有一個帶 body 的案例才守得住「setHeader 在 chain 之前」
+  ⑩ **`dev` 純文字格式預設看不到 MDC**：Boot 預設 console pattern 只留了 `${LOG_CORRELATION_PATTERN:-}` 插槽
+  （`DefaultLogbackConfiguration:65`）→ `application-dev.yaml` 設 `logging.pattern.correlation: "[%X{requestId:-}] [%X{userId:-}] "`
+  （`LoggingSystemProperty:114`）。預設 pattern 結尾是 `%m%n`，**不印 SLF4J key-value**
+  ⑪ **欄位化的 log：** `RedisCacheService` 的 unreadable WARN 用 `log.atWarn()...addKeyValue("cacheKey", key)`，**key 同時留在 message**
+  （因為 ⑩：dev 看不到 key-value）。欄位名（`requestId`、`userId`、`cacheKey`，camelCase）是對 log 平台的契約，
+  由 `StructuredLoggingIntegrationTest`（`OutputCaptureExtension`＋`readTree`）釘住；它的 annotation 與 `RequestIdHeaderIntegrationTest`
+  相同以重用 Spring context。`cacheKey`／`requestId` 是高基數值，在 Loki 不能當 label
+  ⑫ **`@Async` 的兩層測試：** `AsyncConfigTest`（U，邏輯：submit 時快照、同一條執行緒的下一個任務看到空 MDC）＋
+  `AsyncExecutorConfigIntegrationTest.appTaskExecutor_shouldPropagateCallerMdcToWorkerThread`（接線：多一個 `TaskDecorator` bean 就靜默失效）
+- 🔴 **Mockito 地雷（P3-04 查證，mockito-core 5.17.0）：未 stub 的方法若回傳「包裝型別」（`Long`/`Integer`/`Boolean`），回 `0L`/`0`/`false`，不是 `null`**
+  （`ReturnsEmptyValues:107-108` → `Primitives:81`）。要測 null 分支時**必須明確 stub `thenReturn(null)`**，
+  否則 mock 回 `0L`、null 分支根本沒被執行、測試照綠。與 `Optional` 回 `empty()`、物件回 `null` 是三種不同預設。
+  P3-04 的 `JwtAuthenticationFilterTest` 改用**真的 `JwtTokenProvider`**＋真的舊格式 token（學習者自己的選擇，比導師建議的 mock 好）避開了它；
+  便宜、確定、無 I/O 的協作者不需要 mock
+- 🔴 **Mockito 地雷（P3.5-03）：`@InjectMocks` 在 `openMocks` 時就呼叫 constructor——早於測試方法裡的任何 `when`。**
+  constructor 裡呼叫了依賴（例：`UserService` 建構時 `passwordEncoder.encode(...)`）→ 拿到的是未 stub 的預設值（`null`）。
+  要測那個值的測試必須**先 stub、再自己 `new`**。這種錯在 mock 上常常照樣綠（mock 對 `null` 參數一樣回預設值），換成真物件才出事
+  （P3.5-07 起 `UserServiceTest` 改在 `setUp` 手動 `new`——時間點一樣早於 `when`，地雷仍在）
+- 🔴 **Mockito 地雷（P3.5-07 查證，mockito-core／mockito-junit-jupiter 5.17.0，原始碼＋scratch 實測）：**
+  ① **strict 來自 session，不是 `@Mock`**：`MockitoExtension.beforeEach` 早於 `@BeforeEach`、`startMocking()` 註冊 `UniversalTestListener` →
+  session 期間 `mock(...)` 建的 mock 也是 strict；`MockitoAnnotations.openMocks` **不開 session → 不是 strict**（實測：錯 stub 照綠）。
+  選 `@Mock` 的理由是忘了 extension 時欄位 `null` → NPE（大聲），`mock()` 則默默退回 lenient
+  ② `PotentialStubbingProblem` 只在「找不到相符 stub，且有**同名、還沒用過**、寫在**別的原始檔**的 stub」時於呼叫當下丟出
+  （`DefaultStubbingLookupListener.potentialArgMismatches`）→ 先命中 `"go"` 再問 `"gp"` 不會誤報；
+  `UnnecessaryStubbingException` 在 `afterEach`（`finishMocking`）才丟，`setUp` 裡的 stub 也算——`RedisCacheService.set` 的過期分支只呼叫 `delete`、不碰 `opsForValue()`
+  ③ strict 抓「寫錯／沒用到」的 stub，抓不到「忘了寫」的 stub——包裝型別回 `0L` 的地雷在 strict 下仍在
+  ④ `@InjectMocks` 的 constructor injection 對找不到 mock 的參數**塞 `null`、不報錯**（`ConstructorInjection.SimpleArgumentResolver`）→ 真 `Clock`／`ObjectMapper` 給不了
+  ⑤ controller 的 `@MockitoBean` 不是 strict：spring-test 6.2.16 沒有設定 `@MockitoBean` strictness 的 annotation（jar 內容已查）
+- **Docker image（P4-01，2026-10-29 – 10-30，commit `54c4ef8`，筆記 `P4-01-dockerfile-multi-stage.md`）：** `backend/Dockerfile`＋`backend/.dockerignore`（`build`、`.gradle`）。
+  ① **build context＝`backend/`**（`.env` 在根目錄、物理上進不了 image；容器裡沒有 `../.git` → `installGitHooks` SKIPPED，實測）。
+  ② build stage `eclipse-temurin:21-jdk`：建置檔先 `COPY`、`src` 後 `COPY`；**只跑 `bootJar`**（`build` 會跑整合測試，`RUN` 裡沒有 Docker daemon → 失敗；測試是 CI 的責任）；
+  Gradle 快取用 **BuildKit cache mount** `--mount=type=cache,target=/root/.gradle`（**不要**改回 `./gradlew dependencies` 預熱：它只下載 POM，`--offline` 實測 `bootJar` 失敗）。
+  ③ `extract --layers --launcher` → runtime 4 行 `COPY --from`（`dependencies` 74.9 MB → `spring-boot-loader` → `snapshot-dependencies` → `application` 541 kB）；
+  `ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]`（Boot 3.2+ 套件；exec form → `java` 是 PID 1 → `docker stop` exit 143＋優雅關閉）。
+  ④ **`build/libs/*.jar`（學習者選 A）**：只能配 `bootJar`（`assemble`／`build` 多產生 `-plain.jar` → `no main manifest attribute`，build 時大聲失敗）；註解在 `bootJar` 那一行。
+  ⑤ runtime `eclipse-temurin:21-jre`（**學習者決定不換 alpine**：base 只下載一次、平常部署只傳 541 kB；套件裡沒有 `.so`；重評：頻繁冷啟動或磁碟吃緊）。
+  ⑥ 自建系統使用者 `app`（base 內建的 `ubuntu` uid 1000 在 `sudo`／`adm` 群組）；**`COPY` 不加 `--chown`**——程式檔屬於 root、`app` 只能讀（實測 `Permission denied`）；
+  加 `--chown=app:app` 是倒退。⑦ `ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"`（預設 25% → `-m 1g` 只有 256 MB；JVM 自己讀、不需要 shell）。
+  大小：599 MB／182 MB（壓縮）vs 單階段 1.71 GB／589 MB。**image 裡有 `/usr/bin/curl`**（P4-02 healthcheck 可用）
+- **Compose（P4-02，2026-10-30 – 10-31，commit `d567f62`，筆記 `P4-02-compose-health-checks-and-env.md`）：**
+  ① **主機名（學習者選 A）：** `application.yaml` 用 `${DB_HOST:localhost}`、`${REDIS_HOST:localhost}`；compose 寫死 `DB_HOST: postgres`、`REDIS_HOST: redis`，
+  **不放 `.env`**（`bootRun` 的 `set -a; source ../.env` 會 export `DB_HOST=postgres` → `UnknownHostException`）。不選整條 `SPRING_DATASOURCE_URL`（URL 兩份；yaml 日後加參數，容器裡安靜失效）。
+  🔴 **Redis 主機設錯不會啟動失敗：** spring-data-redis 3.5.9 `LettuceConnectionFactory:130,951`（`eagerInitialization` 預設 `false`，Boot 3.5.11 沒打開）→ 啟動成功、
+  `/readyz` UP（healthy）、redirect 500、8081 整體 `DOWN`（6g 實測）。**拿掉預設值也沒用**：Boot binder `PropertySourcesPlaceholdersResolver:51-53` 的 ignoreUnresolvable＝`true`
+  → host 是字面 `${REDIS_HOST}`；只有 `@Value` 會 `Could not resolve placeholder`。→ 驗收必須真的打 redirect；根本解是 B-08
+  ② **env：** `DB_*`、`JWT_SECRET` 用 `${VAR:?訊息}`——冒號是承重的（`.env.example` 的 `JWT_SECRET=` 是「設了但是空的」，`?` 會放行 `""`）。compose（v5.6.0）**整檔替換後才選服務**
+  （scratch `up --dry-run` 實測）→ `docker compose up -d postgres redis` 也要求這些值。沒設的 `${VAR}` → `""`＋`level=warning … Defaulting to a blank string.`。
+  `CACHE_TTL` 不傳（空字串會安靜退回 12h）。`docker compose config` 不加 `-q` 會印出密碼與金鑰
+  ③ `depends_on` postgres／redis 用 `condition: service_healthy`；healthcheck `["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]`——**沒有 `-f`，503 也是 exit 0**
+  （scratch：0 vs 22）；interval 10s／timeout 3s／retries 3／start_period 30s。實測：Spring 4.6 s；冷啟動 `up -d --wait` 13.6 s；postgres、redis 都在 8.2 s healthy
+  （`start_period` 內改用 `start_interval`，預設 5 s → postgres 的 `interval: 30s` 沒有拖慢啟動）
+  ④ `stop_grace_period: 40s`（`StopTimeout` 40 已驗；閒置 stop 0.6 s、exit 143；graceful log 兩組＝8080、8081 兩個 Tomcat）；`deploy.resources.limits.memory: 1g` → `MaxHeapSize` 805306368；
+  `restart: unless-stopped`（導師提議；設定錯誤時會 restart loop）
+  ⑤ postgres／redis／app 的 `ports:` 都綁 `127.0.0.1`（修改前 Redis 在區網 IP `192.168.50.40` 回 `+PONG`，修改後 `Connection refused`）；8081 不發布（主機 `000`／exit 28）
+  ⑥ `image:`＋`build:` 同時寫：image 已存在 → compose 不會自己 build；改程式碼或 `application.yaml` 要 `--build`，只改 compose 設定 `up -d` 會自動 Recreate
+- **錯誤格式（P4-03，2026-10-31 課中定案，學習者拍板；2026-11-02 全部完成，筆記 `P4-03-problem-details-error-contract.md`）：** 全部錯誤改 RFC 9457（取代 7807）Problem Details，`application/problem+json`，用 Spring `ProblemDetail`。
+  ① **代碼放 `type`（決策 1 = A，Zalando 規則 176 做法）**：相對 URI、完整路徑、不可解析，`/problems/<kebab-case>`（例 `/problems/duplicate-alias`）； **不加 `code` 擴充欄位**（兩個來源）。
+  沒有額外語意的錯誤（Spring 框架例外 404／405／415、500）維持 `about:blank`——RFC §4.2.1：about:blank ＝「除了狀態碼沒有額外語意」，此時 `title` SHOULD ＝ 狀態碼片語。
+  未選 B（`about:blank`＋`code`）：409 下有 `DUPLICATE_ALIAS`／`DUPLICATE_EMAIL` 兩種＝額外語意，與 about:blank 定義矛盾。RFC §3.1.1：consumers MUST 以 `type` 為主識別碼；相對 URI 要含完整路徑。
+  ② **驗證錯誤 ＝ 擴充欄位 `errors: [{"field", "detail"}]`（決策 2 = B）**：取代 `fields` map。理由：物件陣列可 additive 擴充（日後每條加 `code` 不 breaking），`field` 直接用 `FieldError.getField()` 零轉換。
+  未選 C（RFC §3 範例的 `pointer: "#/age"`——RFC 明說是 fictional、未標準化）：DTO 是平的、轉換無收益。排序仍要決定性（P3.6-04：HV 順序隨機）。
+  ③ **接受 breaking change（決策 3）**：`frontend/` 仍空，同 P3.6-04 理由；commit 用 `!`＋`BREAKING CHANGE:`。之後任何錯誤契約變更只能 additive 或版本化。
+  **進度：Step 1 完成（2026-11-01，commit `9453f9b`）**：`extends ResponseEntityExceptionHandler`、override `handleMethodArgumentNotValid`／`handleHttpMessageNotReadable`（暫時保留舊格式）、
+  catch-all 加 `log.error`、`FrameworkExceptionIntegrationTest`（415／404 斷言 `application/problem+json`，擋「刪 catch-all」的假綠）；全套 142 綠。過渡期兩種格式並存（框架例外新、domain 例外舊）。
+  **hook 的 `headers` 參數要傳下去**：415 帶 `Accept`（`HttpMediaTypeNotSupportedException.getHeaders()` spring-web `:128-138`），自己組 `ResponseEntity` 忽略它就會掉 header；
+  目前兩個 override 忽略它不掉東西——`MethodArgumentNotValidException` 回 `HttpHeaders.EMPTY`、`HttpMessageNotReadable` 收到 `new HttpHeaders()`（`ResponseEntityExceptionHandler:186,195`）。
+  ④ **自訂 type 的 `title` ＝ 每個 type 一個固定短語（決策 4 = A，2026-11-01）**，例 `/problems/duplicate-alias` → `"Duplicate Alias"`；RFC §3.1.3：title 描述「種類」、不隨每次變，具體內容放 `detail`。
+  未選「不設」：`ProblemDetail.getTitle()` 沒設時回狀態碼片語（spring-web 6.2.16 `ProblemDetail:137-145`）→ 兩個 409 type 同 title、零資訊。
+  ⑤ **`HttpMessageNotReadableException` → `/problems/unreadable-body`，title `"Unreadable Request Body"`（決策 5 = B，2026-11-01）**：取代 `MALFORMED_JSON`。
+  未選沿用 `malformed-json`：名字只描述三種情況之一；趁這次 breaking 一起改名，之後改名＝再 break 一次。未選 about:blank：會和其他框架 400 混在一起。
+  ⑥ **`errors` 排序 ＝ 先 `field` 再 `detail`（null 排最後）（決策 6 = A，2026-11-01）**：同欄位相鄰、全序可寫死 `errors[0]`；`getField()` 不會是 null
+  （spring-context 6.2.16 `FieldError:73` `Assert.notNull`）。代價：改訊息文字可能改順序。未選 DTO 宣告順序：`getDeclaredFields()` 規格不保證順序。
+  ⑦ **filter 層 401（entry point）／429（`RateLimitFilter`）＝ `about:blank`（決策 7 = A，2026-11-01）**：title 自動是狀態片語、`detail` 固定文字；`WWW-Authenticate`／`Retry-After` 照留，
+  body 不加 `retryAfter`（單一來源）。與 login 的 `/problems/invalid-credentials` 仍可區分。規則總結： **舊 `error` code 一對一轉成自訂 type**（`MALFORMED_JSON` 改名 ⑤），
+  **從沒有 code 的（框架例外、500、filter 401／429）→ `about:blank`**。決策全數定案。
+  **`ErrorResponse` 從「搬家」變「刪除」**：全部改 `ProblemDetail` 後沒人用它；filter 用 spring-web 的 `ProblemDetail`，`infrastructure.security` 不再依賴 `interfaces.rest`。
+  刪之前要先改 4 個 controller 的 `@Schema(implementation = ErrorResponse.class)`（共 10 處）→ OpenAPI 更新從 Step 4 提前到 Step 2。
+  ⑧ **OpenAPI 錯誤 schema ＝ 文件專用 record（決策 8 = A，2026-11-02）**：`@Schema(implementation = ProblemDetail.class)` 產生 `properties: object`、沒有頂層 `errors`——
+  springdoc 用反射讀 getter，看不到 Spring ObjectMapper 上的 `ProblemDetailJacksonMixin`（`@JsonAnyGetter` 攤平）→ 10 處文件都與實際回應不符（scratchpad 實測 springdoc 2.8.17）。
+  改用 package-private `ProblemSchema`（`@Schema(name = "Problem")`，5 個標準欄位）／`ValidationProblemSchema`（`"ValidationProblem"`，多 `errors`，內嵌 record `FieldViolation`）：
+  3 個 400 用後者、其餘 7 個用前者；`@Content` 要加 `mediaType = APPLICATION_PROBLEM_JSON_VALUE`（沒寫 → `*/*`）。`ApiDocsIntegrationTest` 釘「`ProblemDetail` schema 不存在」＋`errors` 形狀
+  （實測：改回 `ProblemDetail.class` 會紅）。未選 `OpenApiCustomizer`：Schema API 難讀、只有 400 有 `errors` 要分開處理；未選只寫 description：breaking change 帶著錯的文件出去。
+  代價：文件的 `ValidationProblemSchema.FieldViolation` 與 `GlobalExceptionHandler` 的 `FieldViolation` 是兩份——wire 側 `ValidationErrorIntegrationTest` 釘、doc 側 ApiDocs 測試釘。
+  **Step 2 完成（2026-11-02，commit `8c4ca5b`，149 綠）。**
+  ⑨ **filter 層（Step 3）＝ 共用 writer 直接寫（決策 9 = A，2026-11-02）**：一個注入 Spring `ObjectMapper` bean 的 writer（例 `ProblemDetailResponseWriter`），
+  entry point／403 handler／`RateLimitFilter` 都呼叫它；自己設 `instance`、Content-Type，先設 status／header 再寫 body。
+  未選 B（entry point 呼叫 `HandlerExceptionResolver.resolveException(req, rsp, null, ex)` 交給 `GlobalExceptionHandler`）：security 依賴 MVC 內部 bean、
+  在 `DispatcherServlet` 外以 handler＝null 呼叫是冷門路徑、429 的自訂例外會讓 `interfaces.rest` import `infrastructure.security`（反向依賴）；決策 7 已讓三者都是固定內容，集中的好處小。
+  **filter 層 403 現況（2026-11-02 scratchpad 實測：暫加 `hasRole("ADMIN")` 規則、帶有效 JWT、RANDOM_PORT、Security TRACE log）**：結果**看 HTTP method**——
+  `GET` → **403＋Boot 預設錯誤 JSON** `{"timestamp","status","error","path"}`（`BasicErrorController`）；`POST` → **401＋`WWW-Authenticate: Bearer`、空 body**（真正的 403 被說成「token 無效」）。
+  機制：`AccessDeniedHandlerImpl:61` `sendError(403)` → error dispatch **沿用原 method**；error dispatch 上 `JwtAuthenticationFilter` 不跑（`OncePerRequestFilter` 預設 skip error dispatch）
+  → log 顯示 `Null authentication` → 匿名。`GET /error` 符合轉址規則 `GET /{shortCode:[a-zA-Z0-9_-]+}` → permitAll（`error` 因此在 `UrlService.RESERVED`）→ 放行；
+  `POST /error` 沒有 permitAll → 匿名被擋 → entry point 401（＝ Step 1 第一題同一條路）。`AuthorizationFilter` 預設 `filterErrorDispatch = true`（spring-security-web 6.5.8 `:63`）。
+  ＝ 不設 `AccessDeniedHandler`，第一條角色規則就會帶進第三種格式（GET）或把 403 謊報成 401（POST）。
+  ⑩ **現在就設 `AccessDeniedHandler`（決策 10 = A，2026-11-02）**：呼叫同一個 writer、直接寫回應（不 `sendError` → 不走 error dispatch）；`about:blank` 403＋固定 detail。
+  未選「等第一條角色規則再加」：靠人記得、忘了時無聲出錯（上述兩種壞結果）。實作形狀：writer 一個類別三個方法 `unauthorized`／`forbidden`／`tooManyRequests(…, retryAfterSeconds)`，
+  header 在方法內、寫 body 前設好（順序規則集中一處）；SecurityConfig 的兩個 lambda 只做接線。scratchpad 已驗證可編譯、body 無 `properties`、`instance` ＝ `getRequestURI()`
+  （與 `HttpEntityMethodProcessor:213` 同算法）。
+  **Step 3 完成（2026-11-02，commit `33ef471`，152 綠；compose curl 驗過 401／429）。** 課中錯誤：`SecurityConfig` 先寫成 `new ProblemDetailResponseWriter(Jackson2ObjectMapperBuilder.json().build())`
+  → 兩個 writer、filter 用的沒有 Boot 設定（實測 `Instant`：Boot bean `"2026-11-02T07:00:00Z"`、裸 builder `1793602800.000000000`——Boot 關了 `WRITE_DATES_AS_TIMESTAMPS`）→ 改建構子注入。
+  unit test 用裸 builder 可以（只驗 mixin），production 接線一定用 bean。
+  ⑪ **「留給 P4-03」的兩件事（決策 11 = B，2026-11-02）**：`DuplicateEmailException`／`DuplicateAliasException` 加 `(message, cause)` 建構子、`UserService:54`／`UrlService:101` 傳 `e`——在 P4-03 做；
+  constraint name 精確翻譯 → **B-10**（V1 constraint 沒命名要新 migration；讀 name 要 Hibernate 型別 → 屬 persistence adapter，不進 `application/`）。
+  scratchpad 已驗：`assertThrows` 回傳值 `.getCause()` `isSameAs`、`assertThatThrownBy(...).cause().isSameAs(...)` 都可用（UrlServiceTest 原本沒有 alias race 路徑的測試）。
+  **為什麼一定是 `(message, cause)`、不能只傳 cause**：`RuntimeException(Throwable)` 把 message 設成 `cause.toString()`（jshell 實測：
+  `java.lang.IllegalStateException: duplicate key value violates unique constraint "users_email_key"`）→ handler 拿 `getMessage()` 當 `detail` → 洩漏例外類別與 constraint 名（同決策 ⑤ 與 500 固定文字的原則）。
+  `isSameAs` 不用 `hasCauseInstanceOf`：後者對「程式自己另外 new 一個同型別例外」也會過。
+  **Step 4 完成（2026-11-02，154 綠；學習者 commit `539508f`，之後 revert＋`reset` 弄丟、導師用 `git merge --ff-only 539508f` 從 reflog 找回；註解修正另一個 commit）**：cause（上述）＋測試註解（`ActuatorIntegrationTest`、`AnalyticsControllerTest` 移除「500」說法）＋
+  `ActuatorIntegrationTest.actuator_shouldNotBeServedOnMainPort_evenWithToken`（主 port 帶有效 token `/actuator/health` → 404 about:blank；
+  scratchpad mutation：註解掉 `management.server.port` **和** `toAnyEndpoint()` 規則 → 舊的 401 測試仍綠、新測試紅 `expected 404 but was 200`）＋CLAUDE.md「Error contract」。
+  `@ExceptionHandler` 可直接回 `ProblemDetail`：`HttpEntityMethodProcessor:142`（supports）、`:203`（用它的 status 建 `ResponseEntity`）。
+  hook 裡 `ProblemDetail` 的 status 和傳給 `handleExceptionInternal` 的都用參數 `status`（單一來源）：兩者不一致時 `HttpEntityMethodProcessor:216-221` 只寫 WARN，HTTP 碼與 body `status` 矛盾。
+  **500 的 `detail` ＝ 固定文字，不做 profile 開關（2026-11-01）**：學習者原本覺得「dev profile 才帶 `ex.getMessage()`」也行；不採用——profile 設錯＝fail open
+  （同 `SecurityConfig` api-docs 的 fail-closed 先例）、dev 的 log 已有完整 stack、只在 dev 跑的分支沒有測試；client 回報靠 `X-Request-ID` 對 log。
+  （目前三個自訂 constraint 都是 `ElementType.FIELD`；日後加 class-level constraint 時，
+  `getFieldErrors()` 拿不到它的 `ObjectError` → 400 但 `errors` 是空的，要一併處理。）
+  `HttpMessageNotReadableException` 不只 JSON 語法錯：沒 body（`RequestResponseBodyMethodProcessor:178`）、型別不符（任何 `JsonProcessingException`，`AbstractJackson2HttpMessageConverter:407-408`，
+  例 `"expiresAt":"abc"`）都是它 → 現行 detail「not valid JSON」對後兩者不準；兩者的 `getMessage()` 含方法簽章／Jackson 原訊息 → **絕不能當 detail**。
+  **課中查證（spring-webmvc／spring-web 6.2.16、Boot 3.5.11 sources）：** resolver 順序 `WebMvcConfigurationSupport:1085-1091`（ExceptionHandler → ResponseStatus → Default）；
+  `DefaultHandlerExceptionResolver` 用 `sendError` → error dispatch `/error` → 匿名 401 空 body（所以「刪掉 catch-all」不是修法）；`ResponseEntityExceptionHandler` 的 `@ExceptionHandler` 列 19 個例外（`:118-137`）、
+  `handleException` 是 `final`（`:141`）、hook `handleMethodArgumentNotValid` `:347`、`handleHttpMessageNotReadable` `:525`；子類別再對同一型別宣告 `@ExceptionHandler` → **啟動失敗**
+  `Ambiguous @ExceptionHandler method mapped for`（`ExceptionHandlerMethodResolver:142-146`，在 `ExceptionHandlerExceptionResolver.afterPropertiesSet` `:285-320` 建表）；
+  不同型別都符合 → `ExceptionDepthComparator` 挑繼承距離最近的（`:234` 起；`NoResourceFoundException extends ServletException`）→ catch-all `Exception` 不會搶走框架例外；
+  `handleExceptionInternal`（`:641-663`）body 為 null 時用 `ErrorResponse.updateAndGetBody`；`HttpEntityMethodProcessor:211-214` 只對 **controller／advice 的回傳值** 自動補 `instance` ＝ 請求路徑
+  → filter 層要自己設；`ProblemDetailJacksonMixin`（`@JsonAnyGetter` 攤平 `properties`）由 `Jackson2ObjectMapperBuilder:767` 註冊 → filter 要用 Spring 的 `ObjectMapper` bean
+  （**2026-11-02 scratchpad 實測**：`new ObjectMapper()` → 多出 `"properties":null`，有擴充欄位時巢狀成 `"properties":{"errors":[…]}`；
+  `Jackson2ObjectMapperBuilder.json().build()` → 沒有 `properties`、`errors` 在頂層）；`spring.mvc.problemdetails.enabled` 的 `ProblemDetailsExceptionHandler` 是 `@ConditionalOnMissingBean(ResponseEntityExceptionHandler.class)`
+  （`WebMvcAutoConfiguration:673-682`）→ 自己 extends 後不需要開這個 property
+- **URL soft delete（P4-04，2026-11-04 – 11-06 完成，筆記 `P4-04-soft-delete-and-cache-eviction.md`）：** 4 步：① `resolveForRedirect`＋`RedirectTarget`（重構）② cache port＋ArchUnit（重構）
+  ③ redirect 檢查 `is_active`＋決定回應碼 ④ 擁有者停用端點＋逐出 cache。開課時發現：**redirect 兩條路徑都不看 `is_active`**（DB 路徑只查過期，`Url.isAvailable()` 無人呼叫）。
+  ① 決策：`RedirectTarget(Long id, String originalUrl)` 放 **`domain/model`**（前提：cache port 照 `UrlRepository` 慣例放 `domain/port`——Step 2 若改放 application 要重評；
+  學習者首答 `application/dto`，「型別放在所有使用者裡最內層」的三步法＋`UrlStatsResponse` 對照後答對）；**`RedisCacheService.get` 直接回傳 `RedirectTarget`**（學習者選 B：在半空 `Url` 誕生處消滅它）；
+  `set(code, Url)` 不變（要 `expiresAt` 算 TTL）；`CachedUrl` 保留不併入 `RedirectTarget`（§F8：不序列化 domain 型別）；參數改名 `code`。
+  **Step 1 完成（2026-11-04，commit `04804a5`）。**
+  ② **Step 2（2026-11-05，156 綠＋`check`）：** port `domain/port/UrlCache`（`get(code)` → `Optional<RedirectTarget>`、`set(code, Url)`；get／set 型別不對稱是刻意的——set 要 `expiresAt`）；
+  `evict` 留到 Step 4 連同測試加。ArchUnit 選 B：`application_does_not_depend_on_infrastructure`（先加、實測紅 4 處：constructor 參數／欄位／`get`／`set` 呼叫）＋
+  `domain_does_not_depend_on_outer_layers`（`resideInAnyPackage`，一開始就綠）。未選 `layeredArchitecture()`：今天會紅在 **`AuthController`（interfaces）→ `JwtTokenProvider`（infrastructure）**
+  ——候選問題，未登記。ArchUnit 讀 bytecode：**沒用到的 import 不算依賴**（mutation 要真的用到型別）。
+  預測題「第二個 `UrlCache` 實作＋`@Component`」學習者答「Spring 隨便挑一個」→ 實際是啟動失敗（`NoUniqueBeanDefinitionException`）——又一個「編譯過、啟動才失敗」（同 P4-03 ambiguous handler）
+  （commits `ea5cd85`、`bb74e72`）
+  ③ **Step 3（2026-11-05，159 綠＋`check`）：** 軟刪除理由（學習者兩題預測都對）：硬刪除 → `click_events` `ON DELETE CASCADE` 清掉統計；
+  釋放 alias → 舊傳單轉去陌生人（同 P3.5-01 的傷害）。**定案：停用的 code 永不釋放**（列還在 → UNIQUE 照擋）→ 不構成 P3.5-01「改登記表」的觸發條件。
+  代價：每條讀取路徑都要過濾 `is_active`。回應 **410 ＋ 新 type `/problems/url-deactivated`、title `"URL Deactivated"`**（學習者選 C，additive）；
+  不選 404：alias 建立的 409 已洩漏存在，藏不住；不選沿用 `url-expired`：type 說謊（client 可能提示延長期限）。
+  `findAndCache` 順序：**停用 → 過期 → `set`**（停用優先：延長期限救不回停用的連結；`set` 在最後：寫進 cache 後命中路徑不檢查）。學習者自行把 `ifPresent`＋`map` 合成一個 `map`（等價）。
+  測試：`UrlServiceTest` T1（`never().set` 才是承重斷言——mutation 把 `set` 移前時 `assertThatThrownBy` 照綠）、T2（停用＋過期 → Deactivated）、
+  `RedirectControllerTest` T3（`$.type`＋`$.title`）；三個 mutation 都看過紅。整合測試留到 Step 4。停用的 410 不記點擊（同過期）（commits `7b9d74a`、`4db8b29`）
+  ④ **Step 4 決策（2026-11-05，學習者拍板）：** 端點 **`DELETE /api/urls/{code}` → 204**（選 A，對照 Google AIP-164 軟刪除用標準 Delete；未選 PATCH `{"active":false}`＝提前承諾復原、
+  未選 `POST …/deactivate`＝URL 帶動詞）。`UrlService.deactivate(code, email)`：`findByCodeIncludingExpired`（過期也能停用；`resolveForRedirect` 給不了 `isOwnedBy`＝Step 1 的型別擋下）
+  → 擁有者檢查（找不到請求者／非擁有者同為 403，同 stats；**擁有者檢查在停用狀態檢查之前**，否則可探測）→ `Url.deactivate()`＋`save`。
+  **重複停用 → 204（選 A，Azure 派）**：學習者先問「冪等是不是就要 A」→ 更正：冪等＝伺服器狀態（RFC 9110 §9.2.2；Zalando #149「不要求相同狀態碼」）。
+  業界對照（2026-11-05 讀原文）：Azure「DELETE 不存在也回 204、不要 404」；Google AIP-135／164「預設 404，`allow_missing=true` 才成功」；Zalando #148「失敗 404，traceably deleted 410」。
+  未選 410（D，合理）：第一個 client 重試不用特別處理較實用。
+  **evict：** port 加 `evict(Url)`（選 B：key 組法只有 adapter 知道）；**清 shortCode＋alias 兩個 key**（key＝請求時的 code，預測題答對）。
+  **evict 在 commit 之後 → `deactivate` 不加 `@Transactional`**（`saveAndFlush` 自帶交易、return 前 commit）；預測題答對「commit 前 evict → 讀到 true（MVCC 讀不被寫擋）→ 寫回 cache」。
+  **剩餘競態明文接受（選 A）：** redirect `SELECT`（commit 前）→ `COMMIT` → `evict` → redirect `set` → 舊值最多 12h；擁有者再停用一次可修（所以**重複停用也照樣 evict**）。
+  升級觸發：停用被用於緊急下架（檢舉釣魚）→ 延遲二次刪除。未選縮短 TTL（全體命中率換罕見情況）
+  **Step 4 實作（commit `88183c6`，164 綠＋`check`）：** `Url.deactivate()`；`RedisCacheService.evict` 一次 `DEL` 兩個 key；`UrlController` `@ResponseStatus(NO_CONTENT)`＋`@DeleteMapping`。
+  測試：`UrlDeactivationIntegrationTest`（`userService.register`＋`generateShortUrl`＋`jwtTokenProvider.generateToken` 建資料——避開三個限流端點；
+  兩個 key 的前提斷言 → 用 alias 停用 → 兩個 code 都 410；mutation：拿掉 short code 那行 → `expected:<410> but was:<302>`）、
+  `UrlServiceTest` U1（captor：**抓的是參照，看不到「先 save 再 deactivate」的順序錯誤**→ 由 I1 守）／U2（已停用：`never().save`＋仍 `evict`）／U3（非擁有者：`verifyNoInteractions(mockUrlCache)`）、
+  `UrlControllerTest` C1（`principal(...)`）。mutation 全看過紅。課中錯誤：測試名與斷言不符兩次（T2 `shouldThrowExpired`、C1 `shouldReturn403`）→ 名字也要驗收；
+  學習者問「U1～U3 是不是放整合測試」→ 測試計畫表要寫清楚**檔案**欄。`Url.isAvailable()` 仍無人呼叫（未動）
+  **插曲（2026-11-07，P4-05 開課前，學習者要求深入第 ⑦ 點）：** MVCC、列鎖、隔離等級、異常家族（dirty read／read skew／lost update／write skew 對到 P3-02、P3.5-01）。
+  做法 2 程式碼：`TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() { afterCommit() {...} })`——介面方法全是 `default` → 不能寫 lambda（spring-tx 6.2.16 javap）。
+  **兩種做法怕的危險改動相反（P4-04 課中只比了「多一個 API」）：** 做法 1 被**加上** `@Transactional` → 靜默（只在競態時留舊值，測試測不到）；
+  做法 2 被**刪掉** → `registerSynchronization` 當場 `IllegalStateException`（`TransactionSynchronizationManager:276-277`；`save` 已自行 commit → 每次 500、cache 沒清、I1 立刻紅）→ 大聲失敗。
+  維持做法 1＋承重註解。`afterCommit` 丟例外會傳回呼叫端（Javadoc；DB 已 commit → 500），兩種做法一樣，屬 B-08。
+  學習者答錯兩題（都是少知道一個事實）：沒交易時登記 → 答「靜默不執行」；lost update 交錯 → 答「被列鎖擋住報錯」（列鎖只在交易期間、只讓寫入排隊不報錯）。
+  **候選設計債：** 日後加「修改 URL」寫入路徑時，`save` 整列寫回會 lost update（edit 悄悄取消停用）→ 屆時用 `@Version` 樂觀鎖或只更新變動欄位的 `UPDATE`
+- **註冊開關（B-17，2026-11-07 – 11-08，學習者拍板；commit `04e191c`、PR #12）：** `app.registration.enabled` **預設 false**（學習者先選「預設開：註冊是正常功能」，
+  看了「忘了設定時壞在哪、誰會發現」的對照表＋GitLab 13.6 改預設後改選 B，理由之一「和 api-docs 開關統一」）。yaml 寫 `false` ＋ `UserService` 建構子 `@Value("${app.registration.enabled:false}")`。
+  關閉 → 403 `/problems/registration-closed`（不沿用 `access-denied`：client 會以為換帳號有用）。檢查在 `UserService.register` **第一行**（放 `existsByEmail` 後面 → 關閉時 409 vs 403 列舉；
+  放 service 不放 controller：B-07 OAuth 建帳號也要經過）。測試：`UserServiceTest`（`verifyNoInteractions(userRepository)`；不可加 `verifyNoInteractions(passwordEncoder)`——建構子已 `encode("dummy")`）、
+  `AuthControllerTest`（新，`@WebMvcTest`＋`@MockitoBean JwtTokenProvider`）、`ApplicationYamlTest`（新，`YamlPropertySourceLoader` 讀 main yaml，`String.valueOf(v)` 斷言 `"false"`；
+  實測 Boot 3.5.11：`false` → `Boolean`、`"false"` → `String`、缺 key → `null`）、`IntegrationTestBase` 打開（6 個類別經 API 註冊）→ 共用 context 看不到預設值。
+  **「另開 context 設 false」釘不住預設值**（測試自己設值）。本機：`.env.example`＋`docker-compose.yaml` `${APP_REGISTRATION_ENABLED:-false}`；正式站：`docker-compose.prod.yaml` 寫死 `"false"`（學習者選 X＋Y 兩個都要）。
+  Spring 把 `APP_REGISTRATION_ENABLED` 自動對應到屬性（relaxed binding），yaml 不用 `${}`。部署順序不影響安全（新 image 無變數 → 預設關；舊 image 不讀變數）。
+  **學習者措辭：線上版是「暫時」不開放，不是「不開放」**（文件照此寫）。重新開放的條件未定；匿名建立 → **B-19**（前提 B-11＋管理員下架＋無主連結政策）。
+  **B-19 改範圍（2026-11-09，phase review 後，學習者拍板）：** 學習者目標是「面試官不用登入就能試」，認為「登入才能建立很不像一般短網址服務」；導師提 A 邀請碼／B 限時限量匿名／C 只展示（建議 A），
+  **學習者選 B，明知會被當跳板仍接受**（理由：之後可調過期時間與限流）。定案方向：匿名連結強制短期過期（預設 24h、可調）＋獨立的 per-/64 建立限流＋全站每日上限；
+  前置改為 **P4.5-01、P4.5-03**（02 建議）；B-11 與管理員下架 API 由前置改為**升級觸發**。導師堅持的兩點：fail-closed 開關（同 B-17）、匿名不可設 alias。
+  學習者從 B-17 起三次提出匿名建立（見 B-17 進度紀錄）——這是穩定的偏好，不要再用「先等 B-11」擋回去；教學時著重讓 B 的每個控制項都有測試與可調參數
+- **點擊資料與 redirect 防濫用（P4.5-02，2026-11-10 課中定案，學習者拍板；commit `221b765`（導師依學習者要求代為 commit），筆記 `P4.5-02-click-data-and-redirect-abuse.md`）：**
+  ① **存什麼（選 B：UA 截斷、IP 遮蔽）。** 判準「只存可能用途需要的最粗形式」：UA → 未來扣掉機器人點擊（Slackbot、Discordbot 等預覽爬蟲）；IP → 只夠查國家；
+  查灌水用 nginx access log（10 MB × 3 輪替，自動過期）。業界查證：Shlink 預設遮蔽 IP（文件：關掉就「不再符合 GDPR」）、Plausible 不存原始 IP／UA、YOURLS `user_agent varchar(255)`。
+  未來可升級 D（只存衍生值：瀏覽器／OS／國家，在點擊當下算；`country` 欄位已存在、一直是 NULL）——**精度只能丟、丟了撿不回**，所以先 B。
+  ② **截斷：** `RedirectController.truncateUserAgent`，在 request thread、`record` 之前（截在 `@Async` 本體 ＝ 8 KB 已排過 queue；`VARCHAR(512)` ＝ PostgreSQL 報錯、點擊消失）。
+  上限 512，**char ＝ byte**：Tomcat 10.1.52 把 header 每個 byte 解成一個 char（ISO-8859-1；scratch 實測 `中文` → `length()` 6、U+00E4…）→ 不會切斷 surrogate pair；
+  heap 1 B/char（Compact Strings）、DB UTF-8 最壞 2 B/char → **每列最壞 ≈ 1 KB**，滿 queue ≈ 50 MB（yaml 註解已改）。測試用字面值 512／513，不用常數（釘住決定）。
+  ③ **遮蔽：** `RedirectController.maskIp`：Guava `forString` → IPv4 從 byte 3、IPv6 從 byte 6 歸零 → `toAddrString`（不加後綴）；IPv4-mapped 先成 IPv4。粒度照 GA 舊版 IP 遮蔽（IPv4 末 8 位元、IPv6 末 80 位元）。
+  **/64 不能拿來遮蔽**：≈ 一個人——限流要「剛好一個人」，遮蔽要「一群人」。**解析失敗 → `null`**（不擋 redirect、不存原始值；與 `clientKey` 的 fail closed 相反：那邊保護伺服器，這邊保護訪客隱私）。
+  兩個 package-private static 放 controller（選 A）；**升級觸發：出現第二個記錄點擊的入口 → 抽成 domain 型別 `ClickSource.of(ip, ua)`**。不與 `clientKey` 共用（前綴、失敗語意都不同）。
+  ④ **防濫用（選 A＋全站記錄上限）：** (a) `RateLimitFilter` 第四條 policy `redirect`＝`GET /{shortCode}`（任何單段 GET，含 `/favicon.ico`；`HEAD`、`/`、`/abc/` 不符——Security 6.5.8 scratch 實測），
+  60／每秒補 1；加了它之後 redirect 才會跑 `clientKey`（之前被 `shouldNotFilter` 跳過）。(b) 全站一個 `Bucket` bean（`infrastructure/config/ClickRecordingConfig`，`rate-limit.click-recording` 1000／每秒 20），
+  `ClickService.record` 第一行 `tryConsume` 失敗 → `AtomicLong` 計數、第 1 次與每 1000 次 WARN、`return`（**每筆都 log ＝ 把灌水從 DB 搬到 log 檔**）。application 只依賴 Bucket4j 的 `Bucket`，設定由 infrastructure 讀。
+  業界依據：Stripe〈Scaling your API with rate limiters〉fleet usage load shedder（替 critical 保留容量）、Google SRE 第 21 章 criticality → redirect ＝ CRITICAL、點擊記錄 ＝ SHEDDABLE，
+  **全站上限只卸可以丟的工作**（全站 429 ＝ 攻擊者花光額度就讓所有人打不開）。放 Y（背景執行緒、INSERT 前）不放 X（進 queue 前）：決定留在 application、controller 不動、
+  測試不必 mock `Bucket`（Mockito `tryConsume` 預設 `false` → 3 個既有 `verify(clickService).record` 全紅）。丟棄路徑 2 CPU 實測：submit ≈ 0.4 µs、丟棄 ≈ 250 萬筆/s。
+  Y 的代價：DB 卡住時 4 條背景執行緒全卡在 INSERT，queue 以 redirect 速度積（X 只以 ≤ 20/s 積）——只在「攻擊＋DB 卡住」同時發生，記憶體上限不變，攻擊時真人點擊在 X 也記不到。
+  **接受：** 分散式攻擊（/56 ＝ 256 個 /64 → 只靠 (a) 約 16 h 寫滿；(b) 拉成 ≥ 9 天，`vm-health` 80% 告警後有幾天可處理）；全站額度被攻擊者花光時真人點擊不記；
+  共用 IP（公司、學校、CGNAT）被 redirect 429（額度寬鬆）；**舊資料不回溯**（學習者選 B：正式站點擊多為自己測試；舊 IP 也還在備份裡，full backup 7 份、vault 14 天）。
+  **升級觸發：** 磁碟告警真的響 → 加點擊記錄開關（像 B-17）；有真人回報 redirect 429 → 改成「照轉址、只是不記」；`async.tasks.rejected` 增加 → 全站上限移到 X；
+  長期的磁碟上限要靠資料保留期限（GA4：原始事件只留 2／14 個月）→ **B-23**（2026-11-11 登記）
+- **`originalUrl` 長度上限（P4.5-03，2026-11-11 – 11-12 課中定案，學習者拍板；commit `f50a431`（學習者自己 commit），筆記 `P4.5-03-original-url-length-limit.md`）：**
+  上限 **2,048**，量的是 **`new URI(value).toASCIIString().length()`**（`Location` 實際送出的形式；中文 1 字＝9 個字元），不是 `value.length()`。學習者選 2,048 而非 RFC 9110 建議的 8,000：不用調 nginx `proxy_buffer_size` 與 Tomcat 回應 header 上限，沒有要同步的數字（理由原話：「需要修改的部分比較少，代價可以承受」）。
+  放在新的 constraint **`@MaxUrlLength(int value)`**＋`MaxUrlLengthValidator`（`application/dto/validation/`，形狀同 `@MinCodePoints`），不併進 `@SafeUrl`（學習者：「讓 `@SafeUrl` 只做它該做的事」；併進去訊息會和原因對不上）。`null` 與 `URISyntaxException` 都回 `true`（分別歸 `@NotBlank`、`@SafeUrl`）→ 一個原因一條訊息，釘在 `CreateUrlRequestValidationTest`（`containsExactly`）。
+  超過 → 400 `/problems/validation-error`，`detail` ＝ `originalUrl must not exceed 2048 characters after percent-encoding`（`UrlControllerTest`）。測試邊界：ASCII 2,048／2,049；中文 225 字（2,045）通過、226 字（2,054，`length()` 246）拒絕。
+  **失敗的轉址也記點擊**：學習者選 C——`RedirectController` 把 `URI.create(originalUrl)` 移到 `clickService.record` 前（資料庫裡不合法的 URI 先 500、不記點擊）；不做 `HandlerInterceptor.afterCompletion`（只擋得住 Tomcat 自己的失敗，nginx 的 502 app 看不到）。其餘情況（nginx 504、斷線、目的地掛掉）接受。
+  **既有資料不處理**：正式站 2026-11-11 查 `max(length)`／`max(octet_length)` ＝ 1 條、19／19。本機 compose 前後對照：`cjk-500` 201→502 變成 400；最長合法網址 302、整個回應 header 2,401 bytes。
+  **升級觸發：** 有真實使用者的網址被 2,048 擋下 → 改成 8,000，必須同時調 nginx `proxy_buffer_size` 與 Tomcat 回應 header 上限，並把三個數字的關係寫進測試或 smoke script。

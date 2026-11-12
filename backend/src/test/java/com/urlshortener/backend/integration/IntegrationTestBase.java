@@ -9,7 +9,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest
 @Testcontainers
-// rate-limit：整合測試刻意把三組 capacity 調大（refill 維持正式值）。
+// rate-limit：整合測試刻意把四組 capacity 調大（refill 維持正式值）。
 //   所有子類別共用一個 Spring context → 共用「一個」RateLimitFilter（bucket 存在它的 in-memory map），
 //   而 MockMvc 的 IP 固定是 127.0.0.1 → 整個測試套件的請求都落在同一組 bucket。
 //   SecurityRoutingIntegrationTest 的 @BeforeEach 每次執行都登入一次 → 用正式額度時，
@@ -21,6 +21,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
             "rate-limit.login.capacity=50",
             "rate-limit.register.capacity=50",
             "rate-limit.generate-short-code.capacity=50",
+            "rate-limit.redirect.capacity=50",
             // 正式預設是關（B-17），但 6 個子類別透過 API 註冊帳號 → 共用 context 必須打開。
             // 代價：這個 context 看不到預設值 → 預設值由讀 yaml 的單元測試釘住，別在這裡測。
             "app.registration.enabled=true"

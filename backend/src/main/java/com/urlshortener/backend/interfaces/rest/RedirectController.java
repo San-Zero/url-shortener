@@ -1,5 +1,6 @@
 package com.urlshortener.backend.interfaces.rest;
 
+import com.google.common.net.InetAddresses;
 import com.urlshortener.backend.application.service.ClickService;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
@@ -11,8 +12,12 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import jakarta.servlet.http.HttpServletRequest;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.time.ZonedDateTime;
+import java.util.Arrays;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -24,6 +29,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/")
 public class RedirectController {
+
+    private static final int MAX_USER_AGENT_LENGTH = 512;
 
     private final UrlService urlService;
     private final ClickService clickService;
@@ -64,10 +71,39 @@ public class RedirectController {
                 .resolveForRedirect(shortCode)
                 .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + shortCode));
 
-        clickService.record(redirectTarget.id(), clickedAt, request.getRemoteAddr(), request.getHeader("User-Agent"));
+        // 302 的 Location header 必須是合法的 URI，合法的才寫入 ClickEvent
+        URI location = URI.create(redirectTarget.originalUrl());
 
-        return ResponseEntity.status(HttpStatus.FOUND)
-                .location(URI.create(redirectTarget.originalUrl()))
-                .build();
+        clickService.record(
+                redirectTarget.id(),
+                clickedAt,
+                maskIp(request.getRemoteAddr()),
+                truncateUserAgent(request.getHeader("User-Agent")));
+
+        return ResponseEntity.status(HttpStatus.FOUND).location(location).build();
+    }
+
+    static String truncateUserAgent(String userAgent) {
+        if (userAgent == null || userAgent.length() <= MAX_USER_AGENT_LENGTH) {
+            return userAgent;
+        }
+        return userAgent.substring(0, MAX_USER_AGENT_LENGTH);
+    }
+
+    // 遮成 /24、/48，只夠查國家
+    static String maskIp(String remoteAddr) {
+        try {
+            InetAddress address = InetAddresses.forString(remoteAddr);
+
+            // IPv4-mapped 也會解析成 Inet4Address；被當成 IPv6 遮的話，全部會變成 "::"
+            int keepBytes = address instanceof Inet4Address ? 3 : 6; // /24 : /48
+            byte[] bytes = address.getAddress();
+            Arrays.fill(bytes, keepBytes, bytes.length, (byte) 0);
+
+            return InetAddresses.toAddrString(InetAddress.getByAddress(bytes));
+        } catch (IllegalArgumentException | UnknownHostException e) {
+            // 不記 IP，也不擋 redirect：存原始值違反隱私決策，丟例外會讓訪客因為統計功能打不開連結
+            return null;
+        }
     }
 }

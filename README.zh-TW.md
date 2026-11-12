@@ -58,7 +58,7 @@ infrastructure   JPA adapters ───────► PostgreSQL 16 (schema by 
 | 點擊用 `@Async` 盡力記錄 | 轉址不必等 INSERT | 佇列滿了會丟棄點擊，重啟時佇列中的點擊會遺失 |
 | 前面放 Nginx；app 只相信私有網段直接連進來時帶的 `X-Forwarded-For` | 只有一個入口；在 proxy 後面仍能依 client 限流，其他人偽造的 header 會被忽略 | 經過 Cloudflare 時，Nginx 要手動維護 Cloudflare 的 IP 範圍清單（[細節](#proxy-後面的-client-ip)） |
 | 錯誤採 RFC 9457 `application/problem+json`，並有穩定的 `type` | client 依 `type` 分辨錯誤，不必解析訊息文字 | 改 `type` 的名字就是 breaking change |
-| image 由 CI 在 ARM 機器上 build，依 commit 的 tag（`sha-…`）部署 | VM 上跑的一定是測過的那個 commit；退版只要改 tag | 每次部署都會重啟唯一的 instance（短暫中斷） |
+| image 由 CI 在 ARM 機器上 build，依 commit 的 tag 加上 digest（`sha-…@sha256:…`）部署 | VM 上跑的一定是 CI 從測過的 commit build 出來的那個 image，tag 被重新推送也換不掉；退版只要改 `.env` 的兩行 | 每次部署都會重啟唯一的 instance（短暫中斷） |
 
 ## 部署
 

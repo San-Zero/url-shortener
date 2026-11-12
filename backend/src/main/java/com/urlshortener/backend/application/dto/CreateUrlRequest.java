@@ -1,5 +1,6 @@
 package com.urlshortener.backend.application.dto;
 
+import com.urlshortener.backend.application.dto.validation.MaxUrlLength;
 import com.urlshortener.backend.application.dto.validation.SafeUrl;
 import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
@@ -18,6 +19,7 @@ public class CreateUrlRequest {
 
     @NotBlank(message = "originalUrl must not be blank")
     @SafeUrl
+    @MaxUrlLength(2048)
     private String originalUrl;
 
     @Size(max = 50, message = "customAlias must not exceed 50 characters")

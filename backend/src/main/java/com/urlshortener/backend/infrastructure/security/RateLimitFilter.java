@@ -1,14 +1,26 @@
 package com.urlshortener.backend.infrastructure.security;
 
-import io.github.bucket4j.Bucket;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
+import com.google.common.net.InetAddresses;
+import io.github.bucket4j.BucketConfiguration;
 import io.github.bucket4j.ConsumptionProbe;
+import io.github.bucket4j.TimeMeter;
+import io.github.bucket4j.caffeine.Bucket4jCaffeine;
+import io.github.bucket4j.caffeine.CaffeineProxyManager;
+import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
+import io.github.bucket4j.distributed.proxy.ProxyManager;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -18,12 +30,17 @@ import org.springframework.web.filter.OncePerRequestFilter;
 // 形成第二個進入點。本 filter 只由 SecurityConfig 以 new 建立，僅存在於 security filter chain 中。
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    private record Policy(String name, RequestMatcher matcher, RateLimitProperties.Limit limit) {}
+    // 約 274 B／筆 → 10 萬筆 ≈ 27 MB。滿了 Caffeine 會踢掉較少用的 bucket（等於給它新額度），要 /49 等級的攻擊者才撐得滿
+    private static final long MAX_BUCKETS = 100_000;
+    // 補滿後再留幾秒，避免剛補滿就被刪、下一個請求又要重建（Bucket4j 文件建議至少幾秒）
+    private static final Duration KEEP_AFTER_REFILL = Duration.ofSeconds(10);
+
+    private record Policy(String name, RequestMatcher matcher, BucketConfiguration configuration) {}
 
     private final List<Policy> policies;
 
-    // TODO: replace by Redis
-    private final ConcurrentHashMap<String, Bucket> cache = new ConcurrentHashMap<>();
+    // B-02 會換成 Redis 版 ProxyManager；Redis 故障時退回這個 Caffeine 版（已決定），所以到時別把 Caffeine 刪掉
+    private final ProxyManager<String> buckets;
 
     private final ProblemDetailResponseWriter problemWriter;
 
@@ -32,16 +49,21 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 new Policy(
                         "login",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login"),
-                        rateLimitProperties.login()),
+                        toConfiguration(rateLimitProperties.login())),
                 new Policy(
                         "register",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/register"),
-                        rateLimitProperties.register()),
+                        toConfiguration(rateLimitProperties.register())),
                 new Policy(
                         "generate-short-code",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls"),
-                        rateLimitProperties.generateShortCode()));
+                        toConfiguration(rateLimitProperties.generateShortCode())),
+                new Policy(
+                        "redirect",
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/{shortCode}"),
+                        toConfiguration(rateLimitProperties.redirect())));
 
+        this.buckets = inMemoryBuckets(Ticker.systemTicker(), TimeMeter.SYSTEM_MILLISECONDS);
         this.problemWriter = problemWriter;
     }
 
@@ -49,8 +71,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
         // 在 nginx 後面時，Tomcat（forward-headers-strategy: native）已把 getRemoteAddr() 換成真實 client IP，
-        //   只信任私有網段傳來的 X-Forwarded-For。不要在這裡自己讀 XFF：任何人都能偽造它來繞過限流，並讓下面的 map 無限成長
-        String clientIp = request.getRemoteAddr();
+        //   只信任私有網段傳來的 X-Forwarded-For。不要在這裡自己讀 XFF：任何人都能偽造它來繞過限流，並讓 bucket 數量暴增（撐滿上限後限流就變鬆）
+        String clientKey = clientKey(request.getRemoteAddr());
 
         Policy policy = policies.stream()
                 .filter(p -> p.matcher().matches(request))
@@ -58,8 +80,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 .orElseThrow(
                         () -> new IllegalStateException("No matching policy for request: " + request.getRequestURI()));
 
-        ConsumptionProbe cp = cache.computeIfAbsent(
-                        policy.name() + ":" + clientIp, key -> buildNewBucket(policy.limit()))
+        ConsumptionProbe cp = buckets.builder()
+                .build(policy.name() + ":" + clientKey, policy::configuration)
                 .tryConsumeAndReturnRemaining(1);
 
         if (cp.isConsumed()) {
@@ -74,9 +96,18 @@ public class RateLimitFilter extends OncePerRequestFilter {
         return policies.stream().noneMatch(p -> p.matcher().matches(request));
     }
 
-    private Bucket buildNewBucket(RateLimitProperties.Limit limit) {
-        return Bucket.builder()
+    private static BucketConfiguration toConfiguration(RateLimitProperties.Limit limit) {
+        return BucketConfiguration.builder()
                 .addLimit(l -> l.capacity(limit.capacity()).refillGreedy(limit.refillToken(), limit.refillPeriod()))
+                .build();
+    }
+
+    static CaffeineProxyManager<String> inMemoryBuckets(Ticker ticker, TimeMeter clock) {
+        return Bucket4jCaffeine.<String>builderFor(
+                        Caffeine.newBuilder().maximumSize(MAX_BUCKETS).ticker(ticker))
+                .expirationAfterWrite(
+                        ExpirationAfterWriteStrategy.basedOnTimeForRefillingBucketUpToMax(KEEP_AFTER_REFILL))
+                .clientClock(clock)
                 .build();
     }
 
@@ -84,5 +115,26 @@ public class RateLimitFilter extends OncePerRequestFilter {
     // Bucket4j 被拒絕時也可能回 0 ns，所以下限 1，避免送出 Retry-After: 0
     static long toRetryAfterSeconds(long nanos) {
         return Math.max(1, Math.ceilDiv(nanos, 1_000_000_000));
+    }
+
+    // 限流 key 要近似「一個人」：IPv4 用完整位址（/32）；IPv6 用 /64——一台 VPS 常拿到整個 /64，用完整位址的話換一個位址就是新額度。
+    // 解析失敗代表 proxy 設定壞了 → 丟例外（fail closed）。別退回拿原字串當 key：任意字串都會長出新的 bucket
+    static String clientKey(String remoteAddr) {
+        try {
+            // 只解析、不查名稱；換成 InetAddress.getByName 的話，非字面值會在請求執行緒上觸發 DNS 查詢
+            InetAddress address = InetAddresses.forString(remoteAddr);
+            // IPv4-mapped（::ffff:a.b.c.d）也會解析成 Inet4Address；改用「字串含 ':'」判斷會把它們全部併成 ::/64
+            if (address instanceof Inet4Address) {
+                // 不是 getHostName：它會做反向 DNS 查詢，而查多久由 IP 的擁有者決定（ArchitectureTest 有規則擋這類呼叫）
+                return address.getHostAddress();
+            }
+
+            byte[] bytes = address.getAddress();
+            Arrays.fill(bytes, 8, bytes.length, (byte) 0); // 只留前 8 個位元組 = 64 位元
+
+            return InetAddresses.toAddrString(InetAddress.getByAddress(bytes)) + "/64";
+        } catch (IllegalArgumentException | UnknownHostException e) {
+            throw new IllegalStateException("Remote address is not an IP literal: " + remoteAddr, e);
+        }
     }
 }

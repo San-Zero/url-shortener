@@ -7,7 +7,7 @@ spring:
       pool:
         core-size: 4 # 點擊寫入最多佔 Hikari 10 條連線中的 4 條
         max-size: 4 # 等於 core-size : queue 滿了就直接交給 rejection handler，不另開執行緒
-        queue-capacity: 50000 # 約可吸收 5 秒卡頓 / 約 25 MB；重啟時最多遺失 5 萬筆
+        queue-capacity: 50000  # 約可吸收 5 秒卡頓 / 約 50 MB（每筆 ≤ ~1 KB：User-Agent 長度截到 512，P4.5-02）；重啟時最多遺失 5 萬筆
 
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:5432/${DB_NAME}
@@ -72,6 +72,16 @@ rate-limit:
     capacity: 10
     refill-token: 1
     refill-period: 6s
+
+  redirect:
+    capacity: 60
+    refill-token: 1
+    refill-period: 1s
+
+  click-recording:
+    capacity: 1000
+    refill-token: 20
+    refill-period: 1s
 
 app:
   registration:

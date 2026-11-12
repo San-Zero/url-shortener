@@ -50,6 +50,6 @@ public class ForwardedHeadersIntegrationTest extends IntegrationTestBase {
                                 "SELECT ce.ip_address FROM click_events ce JOIN urls u ON u.id = ce.url_id WHERE u.short_code = ?",
                                 String.class,
                                 shortCode))
-                        .containsExactly("203.0.113.7"));
+                        .containsExactly("203.0.113.0"));
     }
 }

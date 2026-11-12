@@ -64,6 +64,20 @@ public class UrlControllerTest {
     }
 
     @Test
+    void createShortUrl_shouldReturn400_whenUrlExceedsMaxLength() throws Exception {
+        String url = "https://example.com/" + "a".repeat(2029); // 20 + 2029 = 2049
+
+        mockMvc.perform(post("/api/urls")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"originalUrl\": \"" + url + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("/problems/validation-error"))
+                .andExpect(jsonPath("$.errors[*].field").value("originalUrl"))
+                .andExpect(jsonPath("$.errors[*].detail")
+                        .value("originalUrl must not exceed 2048 characters after percent-encoding"));
+    }
+
+    @Test
     void deactivate_shouldReturn204AndPassCodeAndEmail() throws Exception {
         mockMvc.perform(delete("/api/urls/b").principal(() -> "owner@example.com"))
                 .andExpect(status().isNoContent());

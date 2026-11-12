@@ -1,11 +1,16 @@
 package com.urlshortener.backend.architecture;
 
+import static com.tngtech.archunit.core.domain.JavaCall.Predicates.target;
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo;
+import static com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching;
+import static com.tngtech.archunit.core.domain.properties.HasOwner.Predicates.With.owner;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import java.net.InetAddress;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -53,4 +58,15 @@ class ArchitectureTest {
             .dependOnClassesThat()
             .resideInAnyPackage("..application..", "..infrastructure..", "..interfaces..")
             .because("ports and models in the domain are imported by every other layer");
+
+    // 不准查名稱（正向或反向 DNS）：限流、點擊記錄都在請求路徑上，查名稱會卡住請求執行緒，查多久由 IP 的擁有者決定。
+    // 用 assignableTo：呼叫記錄的是宣告型別，Inet4Address 變數上的 getHostName() 只比對 InetAddress 會漏掉
+    @ArchTest
+    static final ArchRule no_name_service_lookups = noClasses()
+            .should()
+            .callMethodWhere(target(owner(assignableTo(InetAddress.class)))
+                    .and(target(nameMatching("getHostName|getCanonicalHostName|getByName|getAllByName"))))
+            .because(
+                    "name lookups block the calling thread for as long as the resolver takes, "
+                            + "and the owner of an IP address controls how slow its reverse DNS answers; parse literals with InetAddresses.forString");
 }

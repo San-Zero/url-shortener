@@ -7,7 +7,7 @@ description: |
   docs/url-shortener-analysis.md is checked and suggests running it.
   Produces a teaching-format review report (docs/code-review-YYYY-MM-DD.md),
   converts findings into new tasks in analysis.md, and folds new mines into
-  PROJECT-NOTES.md. Never modifies backend/src/**.
+  backend-tutor's references/traps.md. Never modifies backend/src/**.
 ---
 
 # 🔍 phase-review — 品質迴圈（每個 phase 結束跑一次）
@@ -28,7 +28,7 @@ description: |
 
 ## Startup Procedure（照順序）
 
-1. 讀 `CLAUDE.md` → `.claude/skills/backend-tutor/PROJECT-NOTES.md`（已知地雷，避免重複報）
+1. 讀 `CLAUDE.md` → `.claude/skills/backend-tutor/PROJECT-NOTES.md` → `.claude/skills/backend-tutor/references/traps.md`（已知地雷，避免重複報）
    → 最新一份 `docs/code-review-*.md`（格式範本＋前次 findings 是否已修）
    → `docs/url-shortener-analysis.md`（確認哪個 phase 剛結束、哪些 checkbox 已勾）
 2. `git log --oneline <上次 review 日期>..HEAD` 圈出本次審查範圍（新增／修改了什麼）
@@ -38,7 +38,7 @@ description: |
 4. 掃碼順序：security 路由矩陣 → 新端點 → 熱路徑（redirect）→ 設定檔 → DB migration
    → 測試 → repo 衛生
 
-## 報告格式（`docs/code-review-YYYY-MM-DD.md`，與 2026-07-08 版完全一致）
+## 報告格式（`docs/code-review-YYYY-MM-DD.md`，以最新一份報告為範本）
 
 骨架：`這份報告怎麼用` → `總評`（先列做得好的）→ findings 按嚴重度排序 →
 `與 essential backend skills 清單的對照` 表 → `Backlog` 同步段 → 尾註（產出者與格式宣告）。
@@ -64,13 +64,13 @@ description: |
 
 1. **Findings → 任務**：修復型開新的 hardening 小節追加進 `analysis.md`
    （沿用編號慣例：Phase N 之後＝ `PN.5-XX`，附 §F 參照）；前瞻／選修型續 `B-NN` 進 Backlog
-2. **新地雷 → PROJECT-NOTES.md**「已知地雷與設計債」（一行一雷，附 §F 與任務 ID）
+2. **新地雷 → `.claude/skills/backend-tutor/references/traps.md`**（一行一雷，附 §F 與任務 ID）
 3. **向學習者回報**：總評一句話＋findings 數量與最高嚴重度＋建議的下一堂課（通常是 F1）
 
 ## Anti-patterns
 
 - ❌ 把引擎輸出直接貼進報告（必須逐條驗證＋改寫成教學格式）
 - ❌ 用 `--fix`、順手改 code、給完整修法程式碼
-- ❌ 報了 finding 卻不開任務、不更新 PROJECT-NOTES（半成品）
-- ❌ 重複報 PROJECT-NOTES 已記錄、且已有任務追蹤的已知問題（除非狀況變化）
+- ❌ 報了 finding 卻不開任務、不更新 `references/traps.md`（半成品）
+- ❌ 重複報 `references/traps.md` 已記錄、且已有任務追蹤的已知問題（除非狀況變化）
 - ❌ 為了湊數把風格意見寫成 finding

@@ -46,4 +46,66 @@ public class CreateUrlRequestValidationTest {
         Set<ConstraintViolation<CreateUrlRequest>> violations = validator.validate(request);
         assertThat(violations).isEmpty();
     }
+
+    @Test
+    public void shouldRejectUrlOverMaxLength() {
+        // "https://example.com/" 是 20 個字元，20 + 2029 = 2049
+        String url = "https://example.com/" + "a".repeat(2029);
+        assertThat(url).hasSize(2049);
+        CreateUrlRequest request = new CreateUrlRequest(url, null, null);
+
+        Set<ConstraintViolation<CreateUrlRequest>> violations = validator.validate(request);
+
+        assertThat(violations)
+                .extracting(ConstraintViolation::getMessage)
+                .containsExactly("originalUrl must not exceed 2048 characters after percent-encoding");
+    }
+
+    @Test
+    public void shouldAcceptUrlWithinMaxLength() {
+        // "https://example.com/" 是 20 個字元，20 + 2028 = 2048
+        String url = "https://example.com/" + "a".repeat(2028);
+        assertThat(url).hasSize(2048);
+        CreateUrlRequest request = new CreateUrlRequest(url, null, null);
+
+        Set<ConstraintViolation<CreateUrlRequest>> violations = validator.validate(request);
+
+        assertThat(violations).isEmpty();
+    }
+
+    @Test
+    public void shouldRejectCjkUrlWhoseEncodedLengthExceedsLimit() {
+        String url = "https://example.com/" + "中".repeat(226);
+        assertThat(url).hasSize(246); // 前提：字元數遠小於 2048
+        CreateUrlRequest request = new CreateUrlRequest(url, null, null);
+
+        Set<ConstraintViolation<CreateUrlRequest>> violations = validator.validate(request);
+
+        assertThat(violations)
+                .extracting(ConstraintViolation::getMessage)
+                .containsExactly("originalUrl must not exceed 2048 characters after percent-encoding");
+    }
+
+    @Test
+    public void shouldAcceptCjkUrlWhoseEncodedLengthIsWithinLimit() {
+        String url = "https://example.com/" + "中".repeat(225);
+        assertThat(url).hasSize(245); // 前提：字元數遠小於 2048
+        CreateUrlRequest request = new CreateUrlRequest(url, null, null);
+
+        Set<ConstraintViolation<CreateUrlRequest>> violations = validator.validate(request);
+
+        assertThat(violations).isEmpty();
+    }
+
+    @Test
+    public void shouldRejectUrlWhenUrlFormatIsInvalid() {
+        String url = "http://a b"; // 空格在 URL 中是無效的
+        CreateUrlRequest request = new CreateUrlRequest(url, null, null);
+
+        Set<ConstraintViolation<CreateUrlRequest>> violations = validator.validate(request);
+
+        assertThat(violations)
+                .extracting(ConstraintViolation::getMessage)
+                .containsExactly("originalUrl must be an http or https URL");
+    }
 }

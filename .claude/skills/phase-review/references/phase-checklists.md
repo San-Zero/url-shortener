@@ -1,7 +1,6 @@
 # 🎯 Phase 獵點清單 — phase-review 的狩獵地圖
 
-> 由 Fable 5 於 2026-07-10 預先固化（離場前 leave-behind）：把「這個 phase 的程式碼最容易埋什麼雷」
-> 寫成清單，讓任何模型執行 review 都有相同的下限。
+> 把「這個 phase 的程式碼最容易埋什麼雷」寫成清單，讓任何模型執行 review 都有相同的下限。
 > **使用規則**：每一項都要對照實際程式碼驗證後才能成為 finding（附 file:line）；
 > 清單是下限不是上限；發現新的 phase 級獵點就補進本檔（就地維護，同 PROJECT-NOTES 規則）。
 
@@ -14,7 +13,7 @@
 - [ ] **Migration 紀律**：舊 migration 檔零改動（append-only）；新 schema 變更有對應 `V<n>`；
       新表／新查詢欄位有沒有該建的索引（但別重複 UNIQUE 隱含的索引——F5 的教訓）
 - [ ] **測試對層**：新功能有測試、且測在對的層（mock 測邏輯、整合測接縫——單元測不到 DB 約束）
-- [ ] **PROJECT-NOTES 地雷重驗**：「已知地雷」清單逐條看是否仍成立／已修（已修就更新該檔）
+- [ ] **地雷重驗**：`.claude/skills/backend-tutor/references/traps.md` 逐條看是否仍成立／已修（已修就更新該檔）
 - [ ] **Repo 衛生**：垃圾檔、`.env` 是否入版控、換行字元假 diff（`git diff --ignore-cr-at-eol` 判別）
 - [ ] **不變式的每條寫入路徑**（2026-10-16 §F1 的教訓）：對每個宣稱的不變式（唯一性、命名空間、擁有權），列出**所有**會讓它變假的寫入路徑，
       逐條確認有檢查——「我在 X 檢查過」不等於「它不可能變假」。筆記裡的宣稱也要用這個方法驗
@@ -23,6 +22,12 @@
 - [ ] **秘密與 fallback**（§F2@10-16）：設定檔裡任何 `${SECRET:預設值}`、`.env.example` 是否列出所有必填變數
 - [ ] **長度驗證的單位**（§F1@10-27）：每個 `@Size`／長度檢查，對照下游限制的單位——Java `length()` 是 UTF-16 字元、BCrypt 是 UTF-8 bytes、PostgreSQL `VARCHAR(n)` 是字元；用多位元組字元（中文、emoji）實測邊界兩側
 - [ ] **時間／數值換算的取整方向**（§F8@10-16、§F2@10-27）：每個整數除法換算（奈秒→秒、毫秒→秒），先問「錯的話寧可錯在哪一邊」：上限類（TTL）往下、下限類（`Retry-After`）往上；並查 0 與負數會不會撞到下游的特殊值（Redis 拒絕 `EX 0`、spring-data-redis 把 `-1` 當永久）
+- [ ] **上線後重估「本機碰不到」的輸入**（§F1–F3@11-09）：對每個公開端點問「攻擊者能控制哪個維度」——位址數量（IPv6 一個 /64 ＝ 2⁶⁴ 個 per-IP 身分）、
+      header 長度（nginx 約 8 KB 才擋）、每請求寫入的 bytes；有上限的 queue／map 只限筆數不限大小。輸入上限要對齊**回應**路徑的下游（nginx `proxy_buffer_size`、Tomcat header 上限、`Location` 的百分比編碼）
+- [ ] **文件裡的指令真的跑過**（§F5@11-09、B-18）：README／runbook 的範例逐條執行（保留字、HTTP method、狀態碼）；同一類錯誤第二次出現就改成可執行的腳本
+- [ ] **規則檔對照 repo**：`CLAUDE.md` 與 `.claude/skills/**` 寫到的路徑、指令、版本、服務清單，逐項對照現況（`git ls-files`、兩個 compose 檔、
+      `ci.yml`、`build.gradle.kts`）。過時的直接改掉（這些檔不在 `backend/src`）；兩個規則檔說法不同、而且牽涉禁止事項時，列進報告讓學習者決定
+- [ ] **依賴支援期與更新機制**（§F4@11-09）：框架版本是否仍在 OSS 支援期（endoflife.date）、離最新 patch 多遠；Dependabot 是否涵蓋 build 工具、每個 Dockerfile 的 base image、GitHub Actions
 - [ ] **設定值在啟動時驗證**（§F3@10-27）：每個 `@Value`／properties 的數值，0 與負數會不會啟動成功、到第一個請求才壞；guard 加在使用點時，檢查同一個值的**其他**使用點
 
 ## Phase 2.5 結束（驗七個修復「修對了沒」——修錯比沒修更難察覺）
@@ -53,7 +58,8 @@
 - [ ] **`@Async` 五連環**（P3-01）：
       ① 自我呼叫不過 proxy → 靜默變同步（`@Async` 方法必須從別的 bean 呼叫）；
       ② 沒配 executor → 預設可能是無上限線程，要有 bounded `ThreadPoolTaskExecutor`
-      （core／max／queue／rejection policy 是一組取捨，正好對應 G-03）；
+      （core／max／queue／rejection policy 是一組取捨，正好對應職涯總圖的 G-03「Java 併發基礎」；
+      總圖在 vault 的 `30_Resources/Backend/roadmap-backend-engineer.md`）；
       ③ `void` 方法的例外會被吞 → `AsyncUncaughtExceptionHandler` 或至少 log；
       ④ `SecurityContext`／MDC 不會跟過去 → 需要 `TaskDecorator`（否則 async log 沒 requestId）；
       ⑤ 停機時 queue 裡的 ClickEvent 會丟——「可接受」也行，但要是明文決策
@@ -61,9 +67,9 @@
       或測試證明真的非同步）；p99 < 50ms 的 NFR 沒被犧牲
 - [ ] **F8 到期**：cache value 是否升級（含 id／isActive）？**舊格式的既有 cache 條目**怎麼過渡
       （版本化 key／反序列化 fallback／一次性清除）？這是 2026-07-08 就預告的設計決策，
-      必須有明文記錄（PROJECT-NOTES 架構決策區）
+      必須有明文記錄（`.claude/skills/backend-tutor/references/decisions.md`）
 - [ ] **click_events 索引**：`url_id`（＋時間欄位）有索引且由新 migration 建立；
-      統計查詢貼 `EXPLAIN` 的證據（資料量大後這裡是第一個慢點——對應 G-01）
+      統計查詢貼 `EXPLAIN` 的證據（資料量大後這裡是第一個慢點——對應職涯總圖的 G-01「索引與查詢計畫」）
 - [ ] **stats 端點的 IDOR**（P3-03）：只有 URL 擁有者能看自己的統計——用別人的 code 打要 403／404；
       有整合測試證明
 - [ ] **MDC／結構化日誌**（P3-04）：requestId filter 排在 chain 最前；`MDC.clear()` 在 `finally`
@@ -81,7 +87,7 @@
       而不是裸跑（container limit 下 JVM 預設值會出事）
 - [ ] **Compose 定稿**（P4-02）：app 進 compose；`depends_on` 帶 `condition: service_healthy`
       ＋各服務 healthcheck；restart policy；prod 情境下 DB／Redis port 不對外發布
-- [ ] **RFC 7807**（P4-03）：`ProblemDetail` 全覆蓋——特別是 **filter 層的錯誤不走
+- [ ] **RFC 9457**（P4-03）：`ProblemDetail` 全覆蓋——特別是 **filter 層的錯誤不走
       `@RestControllerAdvice`**：401/403（`AuthenticationEntryPoint`／`AccessDeniedHandler`）
       和 RateLimitFilter 的 429 都要手工輸出 `application/problem+json`，否則格式分裂；
       全部錯誤路徑打一輪驗 content-type 與欄位一致
@@ -92,9 +98,10 @@
 - [ ] **README**（P4-05）：從乾淨 clone 照著做一遍真的能起來；架構圖與現有 package 一致；
       API 文件和 OpenAPI 不打架；既有的 trade-off 章節（ID 生成）仍準確
 - [ ] **雲部署**（P4-06）：secrets 不進 repo／image（環境注入）；TLS 終結與 HTTP→HTTPS 導向；
-      DB／Redis 不對公網開；**反向代理後遺症**：RateLimitFilter 的 client IP 要改讀
-      `X-Forwarded-For`（P2.5-03 的前瞻債到期）、redirect 的 `Location` 在 proxy 後正確
-      （`ForwardedHeaderFilter`）；重開機自動復活（restart policy／systemd）；log 怎麼看要寫下來
+      DB／Redis 不對公網開；**反向代理後遺症**：client IP 由 `forward-headers-strategy: native`
+      （Tomcat `RemoteIpValve`，只信任私有網段的直接對端）換進 `getRemoteAddr()`——`RateLimitFilter` 不自己讀
+      `X-Forwarded-For`，也不用 `framework`／`ForwardedHeaderFilter`（沒有信任清單）；nginx 覆寫而不是附加
+      `X-Forwarded-For`；redirect 的 `Location` 在 proxy 後正確；重開機自動復活（restart policy／systemd）；log 怎麼看要寫下來
 
 ## Backlog 項目（做了才審）
 

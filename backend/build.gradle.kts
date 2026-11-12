@@ -1,7 +1,7 @@
 plugins {
     java
     jacoco
-    id("org.springframework.boot") version "3.5.11"
+    id("org.springframework.boot") version "3.5.16"
     id("io.spring.dependency-management") version "1.1.7"
     id("com.diffplug.spotless") version "8.9.0"
 }
@@ -68,7 +68,11 @@ dependencies {
     runtimeOnly("io.jsonwebtoken:jjwt-impl:0.12.6")
     runtimeOnly("io.jsonwebtoken:jjwt-jackson:0.12.6")
 
-    implementation("com.bucket4j:bucket4j_jdk17-core:8.14.0")}
+    implementation("com.bucket4j:bucket4j_jdk17-core:8.14.0")
+    implementation("com.bucket4j:bucket4j_jdk17-caffeine:8.14.0")
+    implementation("com.github.ben-manes.caffeine:caffeine")
+    implementation("com.google.guava:guava:33.8.0-jre")
+}
 
 tasks.withType<Test> {
     useJUnitPlatform()

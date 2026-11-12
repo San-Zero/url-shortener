@@ -98,6 +98,27 @@ public class ClickRecordingIntegrationTest extends IntegrationTestBase {
                 .untilAsserted(() -> assertThat(countClicks(urlId)).isEqualTo(2));
     }
 
+    @Test
+    void redirect_shouldTruncateUserAgent_whenUserAgentExceedsLimit() throws Exception {
+        // ── Arrange ──────────────────────────────
+        CreateUrlResponse createUrlResponse = urlService.generateShortUrl(
+                new CreateUrlRequest("https://example.com", null, null), "nobody@example.com");
+
+        String shortCode = createUrlResponse.getShortCode();
+
+        Long urlId = urlRepo.findByShortCode(shortCode).orElseThrow().getId();
+        String userAgent = "a".repeat(512) + "b".repeat(7488); // 共 8000，審查實測的長度
+
+        // ── Act ──────────────────────────────────
+        mockMvc.perform(get("/" + shortCode).header("User-Agent", userAgent)).andExpect(status().isFound());
+
+        // ── Assert ───────────────────────────────
+        await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(jdbcTemplate.queryForList(
+                                "SELECT user_agent FROM click_events WHERE url_id = ?", String.class, urlId))
+                        .containsExactly("a".repeat(512)));
+    }
+
     // 用 url_id 篩選，不數整張表：容器是所有測試共用的，其他測試的 redirect 也會寫入 click_events
     private long countClicks(Long urlId) {
         return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM click_events WHERE url_id = ?", Long.class, urlId);
