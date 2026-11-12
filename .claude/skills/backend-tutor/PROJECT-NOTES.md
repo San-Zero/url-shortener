@@ -48,6 +48,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - 常要求跳過暖身（P3.6-03 起）。
   - 檢查點常只回「檢查，測試都如預期」、不貼輸出（P4.5-03 五次，其中一次 `check` 其實紅在 `spotlessCheck`）→ 導師每次自己重跑／讀 diff 確認，不要只憑回報往下走。
   - 會在課中插入別的工作（P4.5-03：先 commit 教學以外的變更）→ 做完明說「回到主線」再接原本的題目。
+  - repo 根目錄以外、非 `backend/src` 的檔案常請導師代改（P4.5-04：兩個 workflow 的 SHA、6 份文件——後者是導師給 A／B 選項後選 A「導師寫、學習者審」）；範本裡**建議的註解行常不加**（P4.5-04 兩次：compose、dependabot.yml）→ 提一次就好，理由確定有寫在 commit message 或文件裡。
   - 會直接問沒看懂的輸出或結論（「`000` 是什麼意思」「差別在哪裡？」）——好習慣，也抓到過導師檢查點的缺陷。
   - 決策題喜歡看「業界實際範例＋最佳實踐」（P4-03：RFC 原文＋Zalando／Google／Stripe／GitHub 對照表有效）。
 - **內容弱點（候選 weak-spots）：**
@@ -90,6 +91,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     檢查點的紅綠數與測試總數沒逐案算（恆等案例在空殼下本來就綠、`@CsvSource` 每列算一個測試）。**量效能時連故障狀態一起模擬；檢查點的預期數字逐案數過再寫。**
   - P4.5-03：選項表寫「用 `afterCompletion` 幾乎沒有多記的情況」——nginx 的 502 app 看不到（學習者要求看 API 時才發現）；給的三行 `return` 範本過不了 spotless（變短後要收成一行）→ `check` 紅。
     **比較選項前，先畫出「這個元件看得到哪一段」；給 production code 的範本前想一下 formatter 會怎麼排，檢查點固定寫 `check` 而不是只跑測試。**
+  - P4.5-04：說「Tomcat 的修補只能靠 version updates，冷卻期越長越晚到」——3.5 已無新 patch、Boot major 被 ignore，BOM 管的依賴根本不會有 PR（下一則更正）。**談升級或修補路徑之前，先確認「誰會把這個版本送來」。**
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 

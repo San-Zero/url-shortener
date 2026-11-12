@@ -12,7 +12,10 @@
 - 🟡 **`@MaxUrlLength(2048)` 的前提寫在別的檔案**（P4.5-03，2026-11-12）：2,048 成立是因為 nginx `proxy_buffer_size` 用預設值（這台一個 page＝4 KB，`docker/nginx/default.conf` 沒設）且 `Location` 以外的回應 header 只有約 350 bytes（實測 302 整個 header 2,401 bytes，餘裕約 1.7 KB）。
   之後加大的回應 header（CSP、多個 `Set-Cookie`）或調高上限而沒同時調 nginx／Tomcat → 回到 502，沒有任何測試會紅（`ForwardedHeadersIntegrationTest` 等都不經 nginx）。P4.5-05 的 smoke script 可以順手釘住「最長合法網址經 nginx → 302」。
 - 🟡 **點擊的語意＝「對有效連結發出請求」，不是「成功抵達」**（P4.5-03）：`clickService.record` 在回應寫出前呼叫；nginx 的 502／504、訪客斷線、目的地掛掉 app 都看不到。`RedirectController` 只保證「`URI.create` 成功才記」（`redirectToOriginalUrl_shouldNotRecordClick_whenStoredUrlIsNotValidUri`）。別把 `URI.create` 搬回 `return` 裡。
-- 🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
+- ~~🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**~~ → **P4.5-04 repo 端已修（2026-11-12：3.5.16、Dependabot 四段＋7 天冷卻期、actions 釘 SHA、VM 釘 tag＋digest；正式站待部署、第一批 Dependabot PR 待看）**，決策見架構決策區「依賴更新與供應鏈釘選」。原文：（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
+- 🟡 **3.5 線之後的 Tomcat／Security 修補沒有人會送來**（P4.5-04）：Tomcat 版本寫在 Boot 的 BOM，3.5 不再出 patch、Boot major 被 Dependabot 忽略 → 在 B-21 之前，Dependabot 帶不來任何 BOM 管的修補。出大漏洞時只能 `extra["tomcat.version"]` 自己蓋（沒人測過的組合）或提前做 B-21。
+- 🟡 **釘選的兩個反直覺**（P4.5-04）：① `@v7` 這類浮動 tag 讓 Dependabot 的冷卻期完全失效——新版直接被用、不經 PR；冷卻期只保護釘 SHA 的 action。② Dockerfile 的 `FROM x:tag@sha256:…` 可能讓 base image 默默凍住：dependabot-core 的實驗開關 `docker_digest_only_update_suppression`（PR #15103）開啟時不開 digest-only PR。別「好心」替 `backend/Dockerfile` 加 digest（註解已寫在那裡）。
+
 - 🟠 **README main flow 用保留字 `docs` 當 alias → 第 2 步 400**（§F5@11-09 → **P4.5-05**）：B-18（`curl -sI` 沒跑過）之後**第二次**「文件指令沒被執行」→ 修機制（可執行的 smoke 腳本），不只修內容
 - 🟡 **`jwt.expiration` 是無單位、無驗證的毫秒 `@Value Long`**（§F6@11-09 → **P4.5-06**）：`JWT_EXPIRATION=15` 啟動成功、登入後全部 401。搬進 `@ConfigurationProperties` 時 **`JWT_SECRET` 別跟著搬**（placeholder 字面值地雷 → 失去 P3.5-02 的 fail fast）
 - 🧭 **origin 接受任何 Cloudflare 帳號的流量**（review 11-09 其他觀察 → **B-22**，依 Cloudflare 文件、未實測）：SG 的 Cloudflare IP 範圍是所有客戶共用的 → zone 上的 edge 規則可被繞過；AOP 要用**自己 zone 的憑證**

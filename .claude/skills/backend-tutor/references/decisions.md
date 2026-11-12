@@ -356,3 +356,16 @@
   **失敗的轉址也記點擊**：學習者選 C——`RedirectController` 把 `URI.create(originalUrl)` 移到 `clickService.record` 前（資料庫裡不合法的 URI 先 500、不記點擊）；不做 `HandlerInterceptor.afterCompletion`（只擋得住 Tomcat 自己的失敗，nginx 的 502 app 看不到）。其餘情況（nginx 504、斷線、目的地掛掉）接受。
   **既有資料不處理**：正式站 2026-11-11 查 `max(length)`／`max(octet_length)` ＝ 1 條、19／19。本機 compose 前後對照：`cjk-500` 201→502 變成 400；最長合法網址 302、整個回應 header 2,401 bytes。
   **升級觸發：** 有真實使用者的網址被 2,048 擋下 → 改成 8,000，必須同時調 nginx `proxy_buffer_size` 與 Tomcat 回應 header 上限，並把三個數字的關係寫進測試或 smoke script。
+- **依賴更新與供應鏈釘選（P4.5-04，2026-11-12 課中定案，學習者拍板；commits `5f5ef23`（Boot 3.5.16）、`b1c4dea`（dependabot.yml）、`e3fd230`（actions 釘 SHA＋cooldown），筆記 `P4.5-04-spring-boot-patch-and-dependabot.md`）：**
+  **patch 交給 Dependabot，major 是專案**：Boot 3.5.16（3.5 OSS 最後一版；Boot 4.1 ＝ B-21）。`dependabot.yml` 四段（`docker` `/docker/postgres`、`gradle` `/backend`、`docker` `/backend`、`github-actions` `/`）都 `target-branch: dev`、`chore(deps)`；
+  gradle 一組 minor＋patch，忽略 `org.springframework.boot`、`org.springdoc*` 的 major；docker 忽略 `postgres`、`eclipse-temurin` 的 major（Dependabot 不認得 LTS）；actions 全部一組。
+  **冷卻期全部 `cooldown: default-days: 7`（學習者選 C：擋惡意新版 > 修補晚到）。** 沒設時 GitHub 預設 3 天；security updates 不受影響；github-actions／docker 只支援 `default-days`。
+  代價：最壞約兩週（7 天＋等到週一）；現在只延後自己寫死版本的依賴（3.5 不再有 patch），B-21 之後會延後 Boot patch → 大漏洞時手動改版本。
+  **Actions 全部釘 commit SHA＋`# vX.Y.Z` 註解（學習者選 A）**：tag 可被改指向（tj-actions/changed-files 2025-03），`image` job 有 `packages: write` → 換掉的 action 可推假 image 蓋掉 `sha-xxxx`；
+  冷卻期只對釘 SHA 的 action 有用（`@v7` 浮動，新版不經 PR）。釘「大版本 tag 當下指向的 commit」（setup-java `v6` ＝ v6.1.0，不是最新 v6.2.0）。SHA 擋不住「惡意新版」——那由冷卻期擋；GitHub 不審核 action。
+  **VM 釘 tag＋digest（學習者選 C：「能看得出 commit 的來源很重要，兩個變數一起改可以接受」）**：`image: …:${IMAGE_TAG}@${IMAGE_DIGEST}`，PostgreSQL 同（`POSTGRES_IMAGE_DIGEST`）。
+  Docker 只用 digest 拉、忽略 tag（compose v5.6／Docker 29.8 實測：不存在的 tag＋正確 digest 照樣拉得到；錯的 digest 直接失敗 → fail closed）。理由：GHCR tag 可被重新推送——Re-run 同一個 commit 的 `image` job（base tag 已搬、`metadata-action` 的 created label）就會換掉 `sha-xxxx`，rollback 時拉到沒測過的 image。
+  digest 來源：`image` job 最後一步把 `IMAGE_TAG`／`IMAGE_DIGEST` 寫進 `$GITHUB_STEP_SUMMARY`（*Deploy values*；`env:` 傳值，不把 `${{ }}` 寫進 `run:`）；**不要事後用 tag 查 digest**。每次部署驗收後在 VM 寫 `deploy-history.log` 一行（四個變數），rollback 讀它（Actions 紀錄預設只留 90 天）。
+  **Dockerfile base image 維持只寫 tag（學習者選 A）**：dependabot-core PR #15103（2026-05）的實驗開關 `docker_digest_only_update_suppression` 開啟時會壓掉「tag 不變、只有 digest 變」的 PR，`21-jre` 正好是這種（`Tag#comparable?` 為真）→ 釘 digest 可能讓 JRE 默默凍住。
+  代價：base 修補只在 `image` job build 時進來，Dependabot 的 docker `/backend` 段實際上不開 PR（註解寫在 `Dockerfile` 與 `dependabot.yml`）。補 base 修補：Re-run `main` 最新一次的 `image` job → 部署新 digest（VM 釘 digest 讓這件事安全）。
+  **升級觸發：** 確認那個實驗開關沒開（看得到別人 repo 的 digest-only PR）或 Dependabot 改成可設定 → 重新考慮 base image 釘 digest；B-15（自動部署）的 job 寫 `IMAGE_DIGEST`，不寫 tag 了事。
