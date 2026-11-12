@@ -2,12 +2,76 @@ version: 2
 updates:
   - package-ecosystem: docker
     directory: /docker/postgres
+    target-branch: dev
     schedule:
       interval: weekly
       day: monday
       time: "04:00"
       timezone: Asia/Taipei
+    commit-message:
+      prefix: chore
+      include: scope
     ignore:
       - dependency-name: postgres
         update-types:
           - version-update:semver-major
+
+  - package-ecosystem: gradle
+    directory: /backend
+    target-branch: dev
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Asia/Taipei
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      gradle-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # 大版本是一個專案（Boot 4 = B-21）；springdoc 3.x 綁著 Boot 4
+      - dependency-name: org.springframework.boot
+        update-types:
+          - version-update:semver-major
+      - dependency-name: org.springdoc*
+        update-types:
+          - version-update:semver-major
+
+  - package-ecosystem: docker
+    directory: /backend
+    target-branch: dev
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Asia/Taipei
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      # Dependabot 不認得 LTS：21-jdk 會被提議升到數字最大的 27-jdk
+      - dependency-name: eclipse-temurin
+        update-types:
+          - version-update:semver-major
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Asia/Taipei
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      github-actions:
+        patterns:
+          - "*"
