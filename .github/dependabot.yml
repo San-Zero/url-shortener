@@ -46,6 +46,12 @@ updates:
       - dependency-name: org.springdoc*
         update-types:
           - version-update:semver-major
+      - dependency-name: gradle-wrapper
+        update-types:
+          - version-update:semver-major
+      - dependency-name: org.gradle.toolchains.foojay-resolver-convention
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: docker
     directory: /backend
