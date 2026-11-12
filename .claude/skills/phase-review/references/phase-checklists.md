@@ -25,6 +25,8 @@
 - [ ] **上線後重估「本機碰不到」的輸入**（§F1–F3@11-09）：對每個公開端點問「攻擊者能控制哪個維度」——位址數量（IPv6 一個 /64 ＝ 2⁶⁴ 個 per-IP 身分）、
       header 長度（nginx 約 8 KB 才擋）、每請求寫入的 bytes；有上限的 queue／map 只限筆數不限大小。輸入上限要對齊**回應**路徑的下游（nginx `proxy_buffer_size`、Tomcat header 上限、`Location` 的百分比編碼）
 - [ ] **文件裡的指令真的跑過**（§F5@11-09、B-18）：README／runbook 的範例逐條執行（保留字、HTTP method、狀態碼）；同一類錯誤第二次出現就改成可執行的腳本
+- [ ] **規則檔對照 repo**：`CLAUDE.md` 與 `.claude/skills/**` 寫到的路徑、指令、版本、服務清單，逐項對照現況（`git ls-files`、兩個 compose 檔、
+      `ci.yml`、`build.gradle.kts`）。過時的直接改掉（這些檔不在 `backend/src`）；兩個規則檔說法不同、而且牽涉禁止事項時，列進報告讓學習者決定
 - [ ] **依賴支援期與更新機制**（§F4@11-09）：框架版本是否仍在 OSS 支援期（endoflife.date）、離最新 patch 多遠；Dependabot 是否涵蓋 build 工具、每個 Dockerfile 的 base image、GitHub Actions
 - [ ] **設定值在啟動時驗證**（§F3@10-27）：每個 `@Value`／properties 的數值，0 與負數會不會啟動成功、到第一個請求才壞；guard 加在使用點時，檢查同一個值的**其他**使用點
 

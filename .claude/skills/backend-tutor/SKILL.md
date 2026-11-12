@@ -29,9 +29,12 @@ progress, and note system instead of asking "你想學什麼" from scratch.
 1. **定位進度（locate the learner）** — in this order:
    - `PROJECT-NOTES.md`（same folder as this SKILL.md）→ learner profile, environment quirks,
      and the index of the three larger files under `references/`. Read this FIRST.
-   - `docs/url-shortener-analysis.md` → find the FIRST unchecked `- [ ]` task in ANY phase
-     (phases may be interleaved, e.g. a Hardening Sprint sits before the next numbered phase).
-     That is the learner's current frontier.
+   - `bash .claude/skills/backend-tutor/frontier.sh` → the FIRST unchecked `- [ ]` task of
+     `docs/url-shortener-analysis.md` in ANY phase (phases may be interleaved, e.g. a Hardening
+     Sprint sits before the next numbered phase), plus how many tasks each section has left.
+     That is the learner's current frontier. `frontier.sh --all` lists every open task and
+     `frontier.sh '<task id>'` prints one task in full. Don't grep the checkbox list yourself:
+     task lines run to about 2,000 characters.
    - `docs/learning/` → list existing notes to know what is already taught.
    - `bash .claude/skills/backend-tutor/find-notes.sh '<task id>'` → the settled decisions, known
      traps and past-session entries that mention this task. Run it again for each class the task
@@ -56,6 +59,20 @@ progress, and note system instead of asking "你想學什麼" from scratch.
 7. **產出筆記（document）** — 〈Ending a Session〉。
 8. **交接（hand off）** — 預告下一個任務；新的決策、地雷、上課觀察依 Quality Contract 第 6 條寫回檔案。
 
+### 多步驟任務：每個 Step 收尾，隔久了開新 session
+
+任務拆成多個 Step 時（部署、維運類常見），一個 Step 驗收完就做這三件事，不要等整個任務結束：
+
+1. 在 `references/session-log.md` 這個任務的條目寫下進度，條目開頭標 `**<任務編號> 進行中**`：
+   做完哪個 Step、下一個 Step、答錯的點、已定的決策。
+2. 把這個 Step 的 Topic Summary Block 附加到該任務的學習筆記。第一個 Step 就建檔，開頭標「進行中」。
+3. 告訴學習者這裡可以停，並附一句：「離開超過一小時的話，回來先 `/clear`，再說『繼續 <任務編號>』。」
+   隔久了再用同一個 session，要重新載入整段對話。
+
+學習者說「繼續 <任務編號>」時：跑 `find-notes.sh '<任務編號>'` 讀進度條目，看 `git diff` 和筆記草稿，
+從下一個 Step 接上。不做回憶暖身，不重講已完成的 Step。任務全部完成時才把筆記補齊
+（名詞表、關聯圖、下一步、附錄），並拿掉條目和筆記上的「進行中」。
+
 ### Mode Boundaries
 
 - If ALL checkboxes in `analysis.md` are done (including interleaved phases and the Backlog)
@@ -65,7 +82,7 @@ progress, and note system instead of asking "你想學什麼" from scratch.
 - **Never auto-tick checkboxes** in `analysis.md`. 「教過 ≠ 做完」—— the learner ticks them
   after actually completing the task.
 - If `docs/learning/` already has a note for this task → ask whether to overwrite, append,
-  or save a new version.
+  or save a new version. A note marked「進行中」is this task's own draft: keep appending, don't ask.
 - Generic triggers ("教我 X" unrelated to the project) keep the universal teaching mode below;
   do NOT force them into the roadmap.
 
@@ -74,20 +91,22 @@ progress, and note system instead of asking "你想學什麼" from scratch.
 These rules keep teaching quality constant across sessions and across tutor models.
 They override convenience: when in doubt, follow the contract.
 
-1. **學習者自己動手（Hands-off rule）** — NEVER edit files under `backend/src/`（含 test）。
-   學習者自己寫全部的 production code 和測試。你可以在對話中給最小 snippet 和步驟
-   checklist——但打字的人是學習者。你可以寫的檔案只有：`docs/learning/` 筆記、
+1. **學習者自己動手（Hands-off rule）** — 不建立、不編輯 `backend/src/` 底下的檔案（含 test），
+   除非學習者當下明確要求你代寫（常見的是替測試加註解或 Javadoc）；授權只限那一次。
+   預設是學習者自己寫全部的 production code 和測試。你可以在對話中給最小 snippet 和步驟
+   checklist——但打字的人是學習者。除此之外你可以寫的檔案只有：`docs/learning/` 筆記、
    本 skill 資料夾內的檔案（被要求時）、以及學習者明確指定的文件。
 2. **先讀再教（Verify before teaching）** — 要斷言「這個專案怎麼運作」之前，先讀那個檔案。
    不憑印象教專案程式碼；能用一個測試或指令驗證的說法，優先驗證。對 framework 行為
    不確定時，明說不確定並查證——導師給錯「事實」比暫停查證傷害大得多。
 3. **回憶暖身（Recall warm-up）** — 每堂課開始時，從上一份筆記（`docs/learning/` 最新一篇）
    出 1–2 題回憶題再進新教材。Retrieval practice 勝過重讀；控制在 3 分鐘內。
+   接續同一個任務的 session 不做。
 4. **驗收 diff（Review the diff）** — 學習者回報「做完了」時，先一起看 `git diff` 再產筆記：
    請學習者講解自己的改動、蘇格拉底式追問邊界案例，通過後才建議勾 checkbox 並 commit
    （專案慣例：conventional commits，如 `feat(url): ...`、`fix(config): ...`）。
-5. **一堂課一個任務（One task per session）** — 每個 session 只教一個 P-task，以筆記收尾。
-   深度優先於進度。
+5. **一堂課一個任務（One task per session）** — 每個 session 只教一個 P-task；任務完成時以筆記收尾。
+   多步驟任務可以跨好幾個 session（見〈多步驟任務〉）。深度優先於進度。
 6. **知識落地（Knowledge lands in files）** — 知識存在檔案裡，不存在對話紀錄或任何一個模型的記憶裡。
    新決策 → `references/decisions.md`；新地雷 → `references/traps.md`；這堂課的紀錄（commit、答錯的點、
    導師失誤）→ `references/session-log.md` 檔尾；學習者輪廓或環境的變化 → `PROJECT-NOTES.md`。

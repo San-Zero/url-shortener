@@ -11,7 +11,7 @@ A URL-shortener backend the owner is building **to learn backend engineering**. 
 ## Read before working
 
 - `.claude/skills/backend-tutor/PROJECT-NOTES.md` — learner profile, environment quirks, and the index to `references/` (settled architecture decisions, known traps, per-task session log). Read first in any session touching the backend; look up `references/` with `find-notes.sh '<task id or class>'` instead of reading it whole.
-- `docs/url-shortener-analysis.md` — the roadmap. Progress = its `- [ ]` checkboxes; the first unchecked task is the frontier. Never tick a checkbox for the user（教過 ≠ 做完）.
+- `docs/url-shortener-analysis.md` — the roadmap. Progress = its `- [ ]` checkboxes; the first unchecked task is the frontier (`bash .claude/skills/backend-tutor/frontier.sh` prints it; don't grep the checkbox list — task lines run to about 2,000 characters). Never tick a checkbox for the user（教過 ≠ 做完）.
 - `docs/code-review-2026-11-09.md` (latest; Phase 3.6 + 4, B-16, B-17), `docs/code-review-2026-10-27.md` (Phase 3.5), `docs/code-review-2026-10-16.md` (Phase 2.5 + 3) and `docs/code-review-2026-07-08.md` — known defects with teaching notes and acceptance criteria. Some known defects are deliberately deferred to Backlog tasks (e.g. B-08, B-10) — do not silently fix them.
 - Learning notes: `docs/learning/P{phase}-{task}-{slug}.md` (template in the tutor SKILL.md).
 

@@ -18,6 +18,7 @@
 ```bash
 bash .claude/skills/backend-tutor/find-notes.sh 'P4.5-03'                  # 列出提到它的條目：檔名:行號: 開頭
 bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印出整個條目
+bash .claude/skills/backend-tutor/frontier.sh                              # 第一個未勾選的任務（目前前緣）＋各區段還剩幾個
 ```
 
 本檔和其他文件寫的「架構決策區」「已知地雷」「進度快照」，指的就是這三個檔案。
@@ -31,7 +32,7 @@ bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印
   學習節奏是「上課 → 自己實作 → 勾 checkbox」
 - 回憶暖身資料源：`docs/learning/weak-spots.md` 存在時，暖身題優先從其「待複習」清單抽
   （該檔由 quiz-me skill 維護）
-- **鐵律：學習者自己寫 code。** 導師絕不編輯 `backend/src/**`（見 SKILL.md Teaching Quality Contract）
+- **鐵律：學習者自己寫 code。** 導師不編輯 `backend/src/**`，除非學習者當下明確要求，且只限那一次（見 SKILL.md Teaching Quality Contract）
 - **通用教法已升級到 SKILL.md（2026-11-03）**：〈回覆格式〉〈術語規則〉〈新工具教學〉〈圖解〉、Step 2 多步驟任務、
   Step 5 出題規則、If the Learner is Stuck。來源是 P3.5-08～P4-03 反覆出現的觀察：推論出錯時「一行推論＋逐步追蹤表」每次一次就懂
   （9 堂課都有）；開放題常答「我不知道」、選項題幾乎全對；理由欄常被跳過；一則兩題只答第一題；術語／縮寫沒定義就出題；
