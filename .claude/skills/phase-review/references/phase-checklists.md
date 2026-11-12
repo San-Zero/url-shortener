@@ -58,7 +58,8 @@
 - [ ] **`@Async` 五連環**（P3-01）：
       ① 自我呼叫不過 proxy → 靜默變同步（`@Async` 方法必須從別的 bean 呼叫）；
       ② 沒配 executor → 預設可能是無上限線程，要有 bounded `ThreadPoolTaskExecutor`
-      （core／max／queue／rejection policy 是一組取捨，正好對應 G-03）；
+      （core／max／queue／rejection policy 是一組取捨，正好對應職涯總圖的 G-03「Java 併發基礎」；
+      總圖在 vault 的 `30_Resources/Backend/roadmap-backend-engineer.md`）；
       ③ `void` 方法的例外會被吞 → `AsyncUncaughtExceptionHandler` 或至少 log；
       ④ `SecurityContext`／MDC 不會跟過去 → 需要 `TaskDecorator`（否則 async log 沒 requestId）；
       ⑤ 停機時 queue 裡的 ClickEvent 會丟——「可接受」也行，但要是明文決策
@@ -68,7 +69,7 @@
       （版本化 key／反序列化 fallback／一次性清除）？這是 2026-07-08 就預告的設計決策，
       必須有明文記錄（`.claude/skills/backend-tutor/references/decisions.md`）
 - [ ] **click_events 索引**：`url_id`（＋時間欄位）有索引且由新 migration 建立；
-      統計查詢貼 `EXPLAIN` 的證據（資料量大後這裡是第一個慢點——對應 G-01）
+      統計查詢貼 `EXPLAIN` 的證據（資料量大後這裡是第一個慢點——對應職涯總圖的 G-01「索引與查詢計畫」）
 - [ ] **stats 端點的 IDOR**（P3-03）：只有 URL 擁有者能看自己的統計——用別人的 code 打要 403／404；
       有整合測試證明
 - [ ] **MDC／結構化日誌**（P3-04）：requestId filter 排在 chain 最前；`MDC.clear()` 在 `finally`

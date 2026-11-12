@@ -48,7 +48,7 @@ description: |
 
 - **Scale**：「流量變 100×，先垮哪裡？」（追問：cache 命中率、DB replica、regional 部署）
 - **Multi-region**：「兩個機房都要能建短網址——你的 sequence 發號怎麼辦？」（Snowflake 重登場）
-- **Analytics 演進**：「每天一億次點擊，同步寫 DB 到 queue 到 stream 的演進路徑？」（接 G-04）
+- **Analytics 演進**：「每天一億次點擊，同步寫 DB 到 queue 到 stream 的演進路徑？」（接職涯總圖的 G-04「Message Queue 入門」；總圖在 vault 的 `30_Resources/Backend/roadmap-backend-engineer.md`）
 - **自我批判**：「重來一次，你會改哪個架構決策？為什麼當時沒這樣做？」
 - **約束取捨**：「只有免費層的機器，哪些設計要降級？犧牲順序怎麼排？」
 
