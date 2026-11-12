@@ -1,4 +1,7 @@
 # syntax=docker/dockerfile:1
+
+# base image 只寫 tag（P4.5-04）：每次 build 都會拿到最新的 JRE 修補。不要加 @sha256:，
+# Dependabot 可能不開「tag 沒變、只有 digest 變」的 PR，JRE 會默默停在舊版
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /workspace
 COPY gradlew settings.gradle.kts build.gradle.kts lombok.config ./

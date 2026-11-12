@@ -60,6 +60,7 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    # Dockerfile 只寫 tag、又忽略 major：這段目前不會開 PR（P4.5-04 Step 4b）
     ignore:
       # Dependabot 不認得 LTS：21-jdk 會被提議升到數字最大的 27-jdk
       - dependency-name: eclipse-temurin

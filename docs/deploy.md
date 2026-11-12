@@ -15,8 +15,8 @@ flowchart LR
     subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP 15.134.22.31"]
         sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP only"}}
         nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto"]
-        app["Spring Boot app<br/>image pinned by IMAGE_TAG"]
-        pg[("PostgreSQL 16 + pgBackRest<br/>image pinned by POSTGRES_IMAGE_TAG")]
+        app["Spring Boot app<br/>image pinned by IMAGE_TAG + IMAGE_DIGEST"]
+        pg[("PostgreSQL 16 + pgBackRest<br/>image pinned by POSTGRES_IMAGE_TAG + _DIGEST")]
         redis[("Redis 7")]
         timers["systemd timers<br/>backup 20:00 UTC · health every 30 min"]
         sg --> nginx -- "HTTP :8080" --> app
@@ -64,6 +64,7 @@ flowchart LR
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
 ├── .env                     # VM only, -rw-------; never copied from a laptop
+├── deploy-history.log       # VM only; one line per deploy: time, tags and digests (read by a rollback)
 ├── docker/
 │   └── nginx/
 │       ├── default.conf
@@ -85,10 +86,12 @@ Outside that directory: copies of the four unit files in `/etc/systemd/system/`,
 | Variable | Meaning |
 |---|---|
 | `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml` | Plain `docker compose …` reads both files |
-| `IMAGE_TAG=sha-…` | The deployed commit. Compose refuses to start without it |
+| `IMAGE_TAG=sha-…` | The deployed commit, for humans: compose pulls by `IMAGE_DIGEST` and ignores the tag. Compose refuses to start without it |
+| `IMAGE_DIGEST=sha256:…` | The image itself. Copied together with the tag from the `image` run's Summary (*Deploy values*). A GHCR tag can be pushed again (a re-run of the job, a stolen account); a digest cannot |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Generated on the VM (`openssl rand -base64 24`) |
 | `JWT_SECRET` | Generated on the VM (`openssl rand -base64 32`); different from every other environment, so tokens never cross environments |
 | `POSTGRES_IMAGE_TAG=sha-…` | The PostgreSQL image (`url-shortener-postgres`). It is rebuilt only when `docker/postgres/` changes, so it moves independently of `IMAGE_TAG` |
+| `POSTGRES_IMAGE_DIGEST=sha256:…` | The PostgreSQL image itself, from the `Postgres image` run's Summary. Same rule as `IMAGE_DIGEST` |
 | `R2_ENDPOINT` | `<account id>.r2.cloudflarestorage.com`, **without** `https://`: pgBackRest wants a host name; compose adds `https://` for rclone |
 | `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` | R2 token, Object Read & Write on `url-shortener-backup` only, no expiry. Used by pgBackRest and by rclone to read the repo |
 | `BACKUP_CIPHER_PASS` | Encrypts every backup. Also kept in the password manager: without it no backup can be read |
@@ -101,12 +104,13 @@ Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION
 ## Deploy a new version
 
 1. Merge the change into `main`. CI runs `test`, then `image` builds on an ARM runner and pushes `ghcr.io/san-zero/url-shortener:sha-<first 7 chars of the merge commit>` and `latest`.
-2. Check that the `image` job is green and note the tag.
+2. Check that the `image` job is green. The run's **Summary** shows *Deploy values*: `IMAGE_TAG=…` and `IMAGE_DIGEST=…`. Copy both lines from there — never look the digest up from the tag later: a tag pushed again would give you a different image.
 3. On the VM:
 
 ```bash
 cd ~/url-shortener
-sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=sha-NEWSHA/' .env     # always a sha tag, never latest
+sed -i -e 's/^IMAGE_TAG=.*/IMAGE_TAG=sha-NEWSHA/' \
+       -e 's/^IMAGE_DIGEST=.*/IMAGE_DIGEST=sha256:NEWDIGEST/' .env   # both from the Summary; never latest
 docker compose pull app
 docker compose up -d --wait                            # recreates the app only (~20-30 s of downtime)
 ```
@@ -122,11 +126,17 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
 
 Use GET, not `curl -I`: the security rules permit only GET on short codes, so a HEAD request gets `401` (B-18). If the register check returns `201`, registration is open and an account was just created — find out why, then delete it in psql (see [Take down a link](#take-down-a-link) for how to connect): `DELETE FROM users WHERE email = 'deploy-check@example.com';`.
 
+5. Record what is running now — a rollback reads it back:
+
+```bash
+{ date -u +%FT%TZ; grep -E '^(POSTGRES_)?IMAGE_(TAG|DIGEST)=' .env; } | paste -sd' ' >> deploy-history.log
+```
+
 There is a short outage on every deploy: one app instance, recreated in place.
 
 ## Roll back
 
-Put the previous sha back into `IMAGE_TAG` and run step 3 again. The old image is still on GHCR (and usually still on the VM). A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
+In `deploy-history.log`, find the newest line whose `IMAGE_TAG` is not the release you are rolling back (a failed deploy that never reached step 5 left no line). Copy its `IMAGE_TAG` and `IMAGE_DIGEST` back into `.env`, run the `pull` and `up` lines of step 3, then step 4. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
 
 ## Change nginx, compose or ops files
 
@@ -208,7 +218,7 @@ Do not run `daily-backup.sh` directly: the ping URL only exists in the service's
 Rules for every restore:
 
 - **Use only what the password manager holds:** the restore token (Object Read only, both buckets, no expiry, never on the VM) and the passphrase. That is all you have when the VM is gone.
-- **Use production's image** (`POSTGRES_IMAGE_TAG`). A physical backup is not portable across CPU architectures or glibc versions (collation): the laptop is amd64.
+- **Use production's image** (`POSTGRES_IMAGE_TAG` + `POSTGRES_IMAGE_DIGEST`: the last line of `deploy-history.log`, or the Summary of the `Postgres image` run that built it when the VM is gone). A physical backup is not portable across CPU architectures or glibc versions (collation): the laptop is amd64.
 - **A side container must not archive** — no `archive_mode` or `archive_command`. After promotion it is a new timeline of the same database; its WAL in the repository would make later restores follow it (`recovery_target_timeline = latest`). The read-only token is the second guard.
 - **After restoring production, advance the short-code sequence before reopening.** Codes issued after the restore point are already out in the world; without this they are issued again and old links silently redirect to new targets. Restoring to "latest" needs it too: up to an hour of WAL may not have been archived. Custom aliases created in that window cannot be protected.
 
@@ -241,7 +251,7 @@ PGBACKREST_REPO1_CIPHER_PASS=<passphrase>
 ```
 
 ```bash
-IMG=ghcr.io/san-zero/url-shortener-postgres:sha-…     # production's POSTGRES_IMAGE_TAG
+IMG=ghcr.io/san-zero/url-shortener-postgres:sha-…@sha256:…   # production's tag@digest; docker pulls by the digest
 docker run --rm -u postgres --env-file /dev/shm/restore.env "$IMG" pgbackrest info   # proves the token and the passphrase
 docker volume create pg-restore
 docker run --rm -u postgres \
@@ -275,18 +285,20 @@ docker exec -it -u postgres pg-restore psql -U urlshortener -d urlshortener   # 
 
 ## Update the PostgreSQL image
 
-Dependabot opens a pull request on Mondays when a newer `16.x-trixie` tag exists. Major versions are ignored on purpose: PostgreSQL 17 cannot open a 16 data directory — that upgrade (`pg_upgrade` or dump and restore) is a project of its own.
+Dependabot opens a pull request on Mondays when a newer `16.x-trixie` tag has existed for at least 7 days (`cooldown`). Major versions are ignored on purpose: PostgreSQL 17 cannot open a 16 data directory — that upgrade (`pg_upgrade` or dump and restore) is a project of its own.
 
-1. Merge. The `Postgres image` workflow runs only when `docker/postgres/**` or its own file changes (or by hand: `workflow_dispatch`) and pushes `ghcr.io/san-zero/url-shortener-postgres:sha-<first 7 chars of the merge commit>`.
+1. Merge. The `Postgres image` workflow runs only when `docker/postgres/**` or its own file changes (or by hand: `workflow_dispatch`) and pushes `ghcr.io/san-zero/url-shortener-postgres:sha-<first 7 chars of the merge commit>`. Copy both lines of *Deploy values* from the run's Summary.
 2. On the VM:
 
 ```bash
 cd ~/url-shortener
 sudo systemctl start url-shortener-backup.service                      # a fresh backup first
-sed -i 's/^POSTGRES_IMAGE_TAG=.*/POSTGRES_IMAGE_TAG=sha-NEWSHA/' .env
+sed -i -e 's/^POSTGRES_IMAGE_TAG=.*/POSTGRES_IMAGE_TAG=sha-NEWSHA/' \
+       -e 's/^POSTGRES_IMAGE_DIGEST=.*/POSTGRES_IMAGE_DIGEST=sha256:NEWDIGEST/' .env
 docker compose pull postgres
 docker compose up -d --wait postgres                                   # restarts PostgreSQL: a few seconds of errors
 docker compose exec -u postgres postgres pgbackrest check
+{ date -u +%FT%TZ; grep -E '^(POSTGRES_)?IMAGE_(TAG|DIGEST)=' .env; } | paste -sd' ' >> deploy-history.log
 ```
 
 If the base image moves to a new Debian release, glibc changes and with it the collation version: PostgreSQL then warns `collation version mismatch`. In every database run `REINDEX DATABASE …` and then `ALTER DATABASE … REFRESH COLLATION VERSION` (seen on a laptop going from Debian 12 to 13, glibc 2.36 → 2.41). Until then, indexes on text columns — the unique short codes, aliases and emails — may return wrong results.

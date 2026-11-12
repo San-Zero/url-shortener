@@ -34,6 +34,7 @@ jobs:
             type=sha
             type=raw,value=latest
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./docker/postgres
@@ -41,3 +42,14 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}  # 含 image 來源的 label，GHCR 靠它把 image 連到這個 repo
+      - name: Deploy values
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo '### Deploy values'
+            echo '```'
+            echo "POSTGRES_IMAGE_TAG=sha-${GITHUB_SHA::7}"
+            echo "POSTGRES_IMAGE_DIGEST=$DIGEST"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
