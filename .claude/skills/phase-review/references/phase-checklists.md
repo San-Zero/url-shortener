@@ -1,7 +1,6 @@
 # 🎯 Phase 獵點清單 — phase-review 的狩獵地圖
 
-> 由 Fable 5 於 2026-07-10 預先固化（離場前 leave-behind）：把「這個 phase 的程式碼最容易埋什麼雷」
-> 寫成清單，讓任何模型執行 review 都有相同的下限。
+> 把「這個 phase 的程式碼最容易埋什麼雷」寫成清單，讓任何模型執行 review 都有相同的下限。
 > **使用規則**：每一項都要對照實際程式碼驗證後才能成為 finding（附 file:line）；
 > 清單是下限不是上限；發現新的 phase 級獵點就補進本檔（就地維護，同 PROJECT-NOTES 規則）。
 
@@ -85,7 +84,7 @@
       而不是裸跑（container limit 下 JVM 預設值會出事）
 - [ ] **Compose 定稿**（P4-02）：app 進 compose；`depends_on` 帶 `condition: service_healthy`
       ＋各服務 healthcheck；restart policy；prod 情境下 DB／Redis port 不對外發布
-- [ ] **RFC 7807**（P4-03）：`ProblemDetail` 全覆蓋——特別是 **filter 層的錯誤不走
+- [ ] **RFC 9457**（P4-03）：`ProblemDetail` 全覆蓋——特別是 **filter 層的錯誤不走
       `@RestControllerAdvice`**：401/403（`AuthenticationEntryPoint`／`AccessDeniedHandler`）
       和 RateLimitFilter 的 429 都要手工輸出 `application/problem+json`，否則格式分裂；
       全部錯誤路徑打一輪驗 content-type 與欄位一致
@@ -96,9 +95,10 @@
 - [ ] **README**（P4-05）：從乾淨 clone 照著做一遍真的能起來；架構圖與現有 package 一致；
       API 文件和 OpenAPI 不打架；既有的 trade-off 章節（ID 生成）仍準確
 - [ ] **雲部署**（P4-06）：secrets 不進 repo／image（環境注入）；TLS 終結與 HTTP→HTTPS 導向；
-      DB／Redis 不對公網開；**反向代理後遺症**：RateLimitFilter 的 client IP 要改讀
-      `X-Forwarded-For`（P2.5-03 的前瞻債到期）、redirect 的 `Location` 在 proxy 後正確
-      （`ForwardedHeaderFilter`）；重開機自動復活（restart policy／systemd）；log 怎麼看要寫下來
+      DB／Redis 不對公網開；**反向代理後遺症**：client IP 由 `forward-headers-strategy: native`
+      （Tomcat `RemoteIpValve`，只信任私有網段的直接對端）換進 `getRemoteAddr()`——`RateLimitFilter` 不自己讀
+      `X-Forwarded-For`，也不用 `framework`／`ForwardedHeaderFilter`（沒有信任清單）；nginx 覆寫而不是附加
+      `X-Forwarded-For`；redirect 的 `Location` 在 proxy 後正確；重開機自動復活（restart policy／systemd）；log 怎麼看要寫下來
 
 ## Backlog 項目（做了才審）
 

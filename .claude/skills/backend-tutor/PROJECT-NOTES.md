@@ -106,15 +106,15 @@ bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印
   `spotlessCheck` 前後都通過）→ 兩次雜訊 hunk。建議關 Settings → Editor → Code Style → Java → JavaDoc →「Enable JavaDoc formatting」（未確認學習者已關）。
   ③ **編輯後沒存檔**（P4-02 6g）：compose／CLI 讀的是磁碟上的檔案，兩次 `up` 都讀到舊版（證據：檔案修改時間、`up` 沒有 `Recreated`）→ 改設定後先 `grep` 確認再執行
 - `.git-blame-ignore-revs` 已啟用（本機 `blame.ignoreRevsFile` 已設），renormalize commit `5e2ee25` 在內
-- Docker Compose（`docker-compose.yaml`）服務：`postgres:16`（`127.0.0.1:5432`）、`redis:7-alpine`（`127.0.0.1:6379`）、`app`（P4-02：`build: ./backend`、`image: url-shortener:dev`、`127.0.0.1:8080`）；
-  `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`；打開時 `"5050:80"` 要比照加 `127.0.0.1:`）。完整啟動：`docker compose up -d --build --wait`（先停 `bootRun`：同一個 8080）
+- Docker Compose（`docker-compose.yaml`）服務：`postgres`（自訂 image `url-shortener-postgres:dev`，`127.0.0.1:5432`）、`redis:7-alpine`（`127.0.0.1:6379`）、`app`（`build: ./backend`、`image: url-shortener:dev`，不發布任何 port）、`nginx`（`127.0.0.1:80`，唯一入口）；
+  `pgadmin` 區塊目前被註解停用（已改讀 `${PGADMIN_*}`；打開時 `"5050:80"` 要比照加 `127.0.0.1:`）。完整啟動：`docker compose up -d --build --wait`（app 不佔主機的 8080，可以和 `bootRun` 同時跑）
 - **Docker 是 Docker Desktop（29.8.2，WSL2 integration），不是 WSL 裡的原生 engine；WSL 網路模式 `mirrored`（`wslinfo --networking-mode`）。**
   後果（2026-10-30 實測）：主機連到**沒人聽的 port 不會被拒絕，而是等到逾時**（curl exit 28，不是 7）→ 檢查「port 沒對外」一律加 `--max-time`；
   `docker stop` 不加 `-t` 約 3 秒就 SIGKILL（文件寫 10 秒）。連**區網 IP**（`192.168.50.40`）上沒人在聽的 port 則是**被拒絕**（2026-10-31，P4-02 6b）。BuildKit 的 layer 快取與 cache mount 是整台 builder 共用的（任何目錄的 build 都會命中）
 - **憑證來自 repo 根目錄的 `.env`（gitignored，範本 `.env.example`）。** compose 自動讀；`application.yaml` 的
   datasource **沒有 fallback**（學習者決定），所以 `bootRun` 前要載入環境變數：
   `set -a; source ../.env; set +a`（在 `backend/`）或 IntelliJ Run Configuration。沒設時錯誤是
-  `password authentication failed for user "${DB_USER}"`（見上方地雷）
+  `password authentication failed for user "${DB_USER}"`（見 `references/traps.md`）
 - 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern + `@ServiceConnection`，需要本機 Docker，**不需要 `.env`**）。
   這句話在 2026-10-01 刪掉 `BackendApplicationTests`（`abfad28`）之後才真正成立——它是純 `@SpringBootTest`，
   靠本機 compose 的 5432 ＋ 已載入的 `DB_*` 才會過，CI 第一次跑就抓到
@@ -137,7 +137,7 @@ bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印
   後果：`main` 不能直接 push；CI 因外部因素壞掉時要先暫停 ruleset 才能合併
 - **JaCoCo（2026-10-07，commit `4c9e077`）：** `test` 結束後自動產生報告（`build/reports/jacoco/test/html/index.html`）；
   80% 行覆蓋率門檻 `jacocoTestCoverageVerification` 掛在 **`check`**，`lombok.config` 讓 Lombok 產生的程式碼不計入。
-  ~~CI 只跑 `./gradlew test` → 門檻（與 `spotlessCheck`）在 CI 不生效~~ → **P3.5-06（§F6@10-16）已修（2026-10-26，`da537d7`）**：CI 跑 `check`，
+  CI 跑 `check`（P3.5-06，`da537d7`），
   門檻與格式都由 required check `test` 擋下合併（格式的紅燈實驗已做；覆蓋率門檻沒做紅燈實驗，同一機制）
 - **ArchUnit：** `archunit-junit5:1.5.1`（聚合包；只加 `archunit` 核心會缺 `@AnalyzeClasses`/`@ArchTest`，
   只有 api 沒 engine 會 0 測試綠燈）。engine 以 JUnit Platform 1.14.4 編譯，Boot 3.5.11 BOM 釘在 1.12.2，實測可跑。
@@ -146,15 +146,9 @@ bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印
 
 ## 交接紀錄
 
-- **2026-07-08** — Claude Fable 5 完成 Phase 2 後全面 review（`docs/code-review-2026-07-08.md`），
-  新增 Phase 2.5 與 Backlog、建立本檔案與 Teaching Quality Contract；此後導師模型改為 Opus 4.8。
-  同日移除 `.agents/skills/` 重複副本，`.claude/skills/backend-tutor/` 為唯一正本。
-  同日建立 `CLAUDE.md` 與 `.claude/settings.json` 護欄（backend/src 的 Edit/Write 一律 ask），
-  並留下工具鏈計畫 `docs/claude-code-tooling-plan.md`——`phase-review`（Phase 2.5 結束時建）與
-  `quiz-me`（Phase 3 前建）兩個 skill 的規格在裡面，時間到了照規格建。
-- **2026-07-10** — Fable 5 離場前 leave-behind：**提前建置 `phase-review` 與 `quiz-me`**
-  （照工具鏈計畫 §2.1／§2.3 規格；phase-review 附 `references/phase-checklists.md`，
-  把各 phase 的審查獵點固化成清單，工具鏈計畫狀態已同步更新）。自此所有角色
-  （導師／reviewer／出題者）皆由較低階模型執行——品質依靠檔案裡的契約與 checklist，
-  不依靠模型記憶。學習者職涯總圖在 vault：`30_Resources/Backend/roadmap-backend-engineer.md`
+- repo 內的導師 skill 只有 `.claude/skills/backend-tutor/` 一份（`.agents/skills/` 的副本已移除）。
+- `phase-review` 與 `quiz-me` 的設計規格在 `docs/claude-code-tooling-plan.md`；各 phase 的審查獵點在
+  `phase-review` 的 `references/phase-checklists.md`。
+- 導師、reviewer、出題者可能由不同模型擔任——品質依靠檔案裡的契約與 checklist，不依靠模型記憶。
+- 學習者職涯總圖在 vault：`30_Resources/Backend/roadmap-backend-engineer.md`
   （本專案＝其 Stage 0，出貨定義＝P2.5→P3→P4＋B-01、B-05）。

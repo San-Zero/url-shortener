@@ -12,7 +12,7 @@ A URL-shortener backend the owner is building **to learn backend engineering**. 
 
 - `.claude/skills/backend-tutor/PROJECT-NOTES.md` — learner profile, environment quirks, and the index to `references/` (settled architecture decisions, known traps, per-task session log). Read first in any session touching the backend; look up `references/` with `find-notes.sh '<task id or class>'` instead of reading it whole.
 - `docs/url-shortener-analysis.md` — the roadmap. Progress = its `- [ ]` checkboxes; the first unchecked task is the frontier. Never tick a checkbox for the user（教過 ≠ 做完）.
-- `docs/code-review-2026-10-27.md` (latest; Phase 3.5), `docs/code-review-2026-10-16.md` (Phase 2.5 + 3) and `docs/code-review-2026-07-08.md` — known defects with teaching notes and acceptance criteria. Some known defects are deliberately deferred to Backlog tasks (e.g. B-08, B-10) — do not silently fix them.
+- `docs/code-review-2026-11-09.md` (latest; Phase 3.6 + 4, B-16, B-17), `docs/code-review-2026-10-27.md` (Phase 3.5), `docs/code-review-2026-10-16.md` (Phase 2.5 + 3) and `docs/code-review-2026-07-08.md` — known defects with teaching notes and acceptance criteria. Some known defects are deliberately deferred to Backlog tasks (e.g. B-08, B-10) — do not silently fix them.
 - Learning notes: `docs/learning/P{phase}-{task}-{slug}.md` (template in the tutor SKILL.md).
 
 ## Commands
@@ -24,19 +24,20 @@ cp .env.example .env                  # once, from repo root; fill in values (.e
 docker compose up -d postgres redis   # from repo root; for bootRun (localhost:5432 / 6379); .env must already have DB_* and JWT_SECRET
 docker compose up -d --build --wait   # full stack behind nginx on 127.0.0.1:80; the app's 8080 is not published, so bootRun can run alongside
 ./gradlew test                        # unit + slice + integration
+./gradlew check                       # what CI runs: test + JaCoCo 80% line-coverage gate + spotlessCheck
 ./gradlew test --tests "com.urlshortener.backend.service.UrlServiceTest"   # single class
 set -a; source ../.env; set +a; ./gradlew bootRun   # start on :8080; reads DB_* and JWT_SECRET env vars, no fallback
 ```
 
 - Compose (P4-02): the `app` service requires `DB_*` and `JWT_SECRET` via `${VAR:?}` (the colon also rejects the empty `JWT_SECRET=` from `.env.example`), and compose interpolates the whole file before selecting services — so even `up -d postgres redis` stops if they are missing. `DB_HOST`/`REDIS_HOST` are hard-coded to the service names in compose, never in `.env` (`bootRun` sources `.env`; `application.yaml` defaults both to `localhost`). `--build` is needed after code or `application.yaml` changes (both live in the image); compose-only changes just need `up -d`. All published ports bind `127.0.0.1`; the actuator port 8081 is never published. The app publishes no port (P4-06): nginx (`docker/nginx/default.conf`, `127.0.0.1:80`) is the only entry — reach the app directly with `docker compose exec app curl …`. After editing a file under `docker/nginx/`, run `docker compose up -d --force-recreate nginx`: on this Docker Desktop setup `restart` fails (`error mounting … no such file or directory`) once an editor has replaced a single-file bind mount by save-and-rename. A wrong Redis host still starts healthy (Lettuce connects lazily, `/readyz` excludes Redis) — verify with a real redirect, not just `healthy`.
 
-- Registration is off unless `APP_REGISTRATION_ENABLED=true` is set (B-17): `.env.example` has it, but an `.env` copied before 2026-11-08 needs the line added by hand, or register returns 403. Smoke-test redirects with GET (`curl -s -o /dev/null -w '%{http_code}'`), never `curl -I`: HEAD is not permitted on `/{code}` and returns 401 (B-18).
+- Registration is off unless `APP_REGISTRATION_ENABLED=true` is set (B-17): `.env.example` has it; if register returns 403 locally, the `.env` is missing that line — add it by hand. Smoke-test redirects with GET (`curl -s -o /dev/null -w '%{http_code}'`), never `curl -I`: HEAD is not permitted on `/{code}` and returns 401 (B-18).
 - Spring does not read `.env` itself — `bootRun` needs the `DB_*` vars exported (or set in the IDE run configuration). If they're missing, startup fails with `password authentication failed for user "${DB_USER}"`: `@ConfigurationProperties` passes unresolved placeholders through literally.
 - `jwt.secret: ${JWT_SECRET}` has no fallback on purpose (P3.5-02 — never add one back): unset → `Could not resolve placeholder 'JWT_SECRET'` (`@Value` fails fast); set-but-empty or < 32 bytes → jjwt `WeakKeyException`. Generate with `openssl rand -base64 32` and paste the output into `.env`.
 - Changing `DB_USER`/`DB_PASSWORD` in `.env` does not change an existing postgres volume's credentials (the image only applies them to an empty data dir).
 - Integration tests use Testcontainers (singleton containers started in `IntegrationTestBase`'s static block): they create their own postgres/redis via `@ServiceConnection`, so neither local compose nor `.env` is needed for tests — but a running Docker daemon is. `jwt.secret` comes from `@TestPropertySource` on `IntegrationTestBase`: don't move it into `@SpringBootTest(properties)` (three subclasses redeclare `@SpringBootTest`, which drops the parent's properties), and never add `src/test/resources/application.yaml` (it shadows the main one).
 - Flyway migrations (`backend/src/main/resources/db/migration/`) are append-only: never edit an applied `V*` file; add a new version.
-- No linter is configured.
+- Formatting is a gate: Spotless (palantir-java-format) runs in `check`, and CI's required `test` job runs `./gradlew check` — run `check`, not only `test`, before calling a change done; `./gradlew spotlessApply` fixes formatting. No other linter is configured.
 
 ## Architecture (hexagonal — `backend/src/main/java/com/urlshortener/backend/`)
 
@@ -69,4 +70,3 @@ Settled design decisions — rationale in `README.md` and PROJECT-NOTES; discuss
 - Line endings are pinned by `.gitattributes` (`* text=auto eol=lf`; `*.bat` CRLF). The owner's IDE may still write CRLF files — harmless to the index, but if a large diff appears, check `git diff --ignore-cr-at-eol` before assuming real changes. Verify `.gitattributes` edits with `git check-attr`. Stage intended paths only.
 - `.git-blame-ignore-revs` lists bulk formatting/line-ending commits; add new ones there.
 - Repo lives on ext4 inside WSL2 (`~/Projects/url-shortener`), moved from `/mnt/d` on 2026-08-17.
-- `frontend/` is an empty placeholder.
