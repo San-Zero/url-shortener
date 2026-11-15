@@ -47,6 +47,12 @@ progress, and note system instead of asking "你想學什麼" from scratch.
    §F-section in `docs/code-review-<that date>.md`. It contains the teaching angle (教學切入問題)
    and the acceptance criteria. A task with no ROADMAP row takes its topics from that §F-section,
    or from its `analysis.md` entry for a Backlog task.
+   If `references/lesson-plans/<task id>.md` exists, read it whole before anything else in this
+   step: it is a pre-written plan for this task (steps, questions with expected wrong answers,
+   decision options, traps, acceptance criteria, facts already verified by experiment). Run its
+   §0 check first — the code may have moved since it was written; where they disagree, the code
+   wins and you fix the plan. Follow its step order and decision tables, but the decisions are
+   still the learner's: offer the options, don't announce the recommendation as settled.
 3. **回憶暖身（recall）** — Quality Contract 第 3 條。
 4. **確認開課（confirm the session）** — open with the learner's actual position, e.g.:
    > "你已完成到 P1-09，下一步是 **P1-10：為 Base62Encoder 和 UrlService 補單元測試**。

@@ -13,6 +13,10 @@
 | 已知地雷與設計債 | `references/traps.md` | 同上；phase-review 開始前 |
 | 進度快照：每個任務的上課紀錄（commit、答錯的點、導師失誤） | `references/session-log.md` | 需要某一堂的細節時；出回憶題或 quiz-me 素材 |
 
+| 課前教案（還沒上的任務；含實測過的事實、提問順序、決策選項） | `references/lesson-plans/<任務編號>.md` | 開那個任務的課之前**整份讀**；上完課把定案寫回上面三個檔，然後刪掉教案 |
+
+`find-notes.sh` 不搜尋 `lesson-plans/`（教案不是定案，混進搜尋結果會被當成事實）。有哪些教案：`ls .claude/skills/backend-tutor/references/lesson-plans/`。
+
 查法（在 repo 根目錄跑；一個條目＝一個頂層 bullet）：
 
 ```bash
