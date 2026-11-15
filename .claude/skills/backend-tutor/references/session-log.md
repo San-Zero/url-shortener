@@ -539,7 +539,7 @@
   **Jackson 2.19.4 → 2.21.4（minor 跳版；3.5.13 release notes 的 Attention Required：Jackson 團隊停止支援 2.19／2.20）**、Netty 4.1.131 → 4.1.135、pgjdbc 42.7.10 → 42.7.11、
   Logback 1.5.32 → 1.5.34、Lombok 1.18.42 → 1.18.46、Caffeine 3.2.3 → 3.2.4；Lettuce 6.6.0、Flyway 11.7.2、Testcontainers 1.21.4 不變。
   Boot 本身和專案有關的修補：`EndpointRequest`（#49648、#49885、#50095；`SecurityConfig:55-56` 有用）。3.5.16 本身只升了 Spring AMQP／Data／Integration。
-- **P4.5-05 進行中**（開課 2026-11-12，跳過暖身；學習者問「能不能全部交給導師」→ 導師給分工選項（任務沒有 `backend/src` 檔案）→ 學習者選「照正常教學流程」＝學習者自己寫；筆記草稿 `P4.5-05-executable-docs-smoke-script.md`）。
+- **P4.5-05 已完成**（2026-11-12 – 11-15，跳過暖身；筆記 `P4.5-05-executable-docs-smoke-script.md`；commits `c421ae7`、`7943b2d`＋Step 5 的文件 commit（學習者）；PR #20 合併由學習者做；checkbox 待學習者自己勾；前緣 → **P4.5-06**。開課時學習者問「能不能全部交給導師」→ 導師給分工選項（任務沒有 `backend/src` 檔案）→ 學習者選「照正常教學流程」＝學習者自己寫；筆記草稿 `P4.5-05-executable-docs-smoke-script.md`）。
   步驟（Step 2 開頭重排：原表「2 換 alias → 3 腳本先用 `docs` 跑紅」自相矛盾，導師更正）：1 根因（為什麼兩次沒抓到）→ 2 `scripts/smoke.sh` 照抄 README 現況 → 跑紅 → 3 換 alias（README 兩份＋腳本）→ 跑綠 → 4 決策：誰在什麼時候跑它 → 實作 → PROJECT-NOTES → 5 README／`deploy.md` 引用腳本＋筆記。
   **Step 1 完成：** 時間線（`docs` 進 `RESERVED` 2026-08-12 `90976ae`；README 寫下 2026-11-07 `7917731`）→ 「怎麼通過檢查」選 B（沒人跑過）對、沒寫理由 → 導師補推論。
   「怎樣讓 README 壞掉時變紅」**選 C（code review 多看一眼）→ 少一個事實：README 已被看過三次（`7917731`、`bda0f90` 逐行改 main flow、`49ee957`）**→ 追蹤表＋直接給答案 B；「為什麼不是 D（MockMvc 測試）」導師補（程式碼是對的、測試碰不到 README 文字）。
@@ -551,7 +551,22 @@
   **決策（學習者，2026-11-13）：README 只留一份——main flow 改成指向 `scripts/smoke.sh`＋步驟表（端點、預期狀態碼），指令只在腳本裡（選 A，導師推薦；沒寫理由 → 導師補：兩份必分岔；B 靠人對照＝失敗兩次的機制；C 抽 README 區塊、中英兩份維護成本高）。** → Step 3 只改腳本的 alias；README 兩份在 Step 5 改。
   **Step 2 完成（2026-11-13）：** register＋login 連跑兩次綠（學習者貼完整輸出）；**導師範本缺陷：`RUN=$(date +%s)` 同一秒連跑兩次撞名 → 409（導師在 scratchpad 實跑抓到，學習者兩次隔 20 分鐘沒遇到）→ 改 `RUN="$(date +%s)-$RANDOM"`**；
   第 2～4 步加上 `ALIAS=docs` → **紅燈驗收達成**：`FAIL create: expected 201, got 400`（invalid-alias）`exit=1`（學習者沒寫預測）。導師 scratchpad：`smoke-<RUN>` 全流程 201/200/201/302/200/204/410 連跑兩次綠。
-  `scripts/smoke.sh` 是 `AM`（IntelliJ 建檔時 add 了空殼）→ commit 前要重新 `git add`。下一步 Step 3：alias 換成 `smoke-$RUN`、跑綠、commit。
+  `scripts/smoke.sh` 是 `AM`（IntelliJ 建檔時 add 了空殼）→ commit 前要重新 `git add`。
+  **Step 3 完成（2026-11-15，接續 session、不做暖身）：** 四選一（`docs`／`smoke.$RUN`／`smoke-$RUN`／`smoke`）**選 D，理由「隨機值有機會和保留字衝突」→ 少一個事實：`Set.contains` 是整串比對、`smoke-` 開頭固定 → 推論＋追蹤表**；
+  拆小成「D 第二次跑回什麼」選 C（409）對；B 的理由沒寫 → 導師補（`.` 不在 `@Pattern`）。腳本改 `ALIAS="smoke-$RUN"`＋註解（學習者照範本加了註解）；
+  兩次連跑全綠 201/200/201/302/200/204/410 `exit=0`（貼了完整輸出，沒貼 grep 檢查點 → 導師自己 grep 確認）。每次跑在本機 DB 留一個 `smoke-…` 帳號＋一條停用連結（已接受）。
+  commit `c421ae7`（學習者；`AM` 空殼重新 add，`100755`）。
+  **Step 4 完成（2026-11-15）：** 「照 B 在正式站跑，第 1 步回什麼」**選 A（201）→ 少一個事實：prod 寫死註冊關閉 → 403**；學習者自己追問「VM 跑腳本 DB 不就有測試資料？」（好問題 → 第二個理由）。
+  「完整流程在哪跑」選 B（CI 臨時 compose）、理由「有可能會忘記跑腳本」對。**決策選 A（PR＋push main、required）**，理由自己寫、代價沒寫 → 導師補；寫進 `decisions.md`。
+  「runner 沒 `.env` 會怎樣」選 B 對；「`.env` 少 `APP_REGISTRATION_ENABLED`」選 A（403）對；`if: failure()`（新工具，介紹卡）全綠時選 B（不跑）對。
+  學習者照範本寫 job（commit `7943b2d`）；**說「繼續」但 commit／push／PR 都還沒做 → 導師查到後問 A／B，學習者要求「重新說明步驟」→ 拆成 ①～④ 附預期**，之後順利。PR #20 綠：`smoke` 2m20s（build 1m55s）、`test` 2m26s。
+  ruleset 第一次檢查只有 `test`（還沒存），第二次 `test`＋`smoke` 都 15368。紅燈實驗：預測「只有 smoke 紅」選 B 對、理由沒寫 → 導師補（MockMvc 不經 nginx）；分支名打成 `somke-red-demo` → PR 建立失敗 `Head ref must be a branch` → 沿用錯名；
+  PR #21：`test` 綠、`smoke` 紅 413、`BLOCKED`；`rid=-` 題選 B 對。清理：PR #21 關閉＋分支刪除（導師確認）、本機 nginx `--force-recreate`、smoke 綠。
+  導師查證：runner image Ubuntu 26.04（20261101.186）有 jq 1.8.1、curl 8.18、Docker Compose 5.1.3、OpenSSL 3.5.5；`.env` 區塊在 scratchpad 跑 `compose config` 通過；臨時 nginx 容器實測 `client_max_body_size 10;` → POST 81 bytes 413、GET 200、`nginx -t` 通過（容器已刪）。
+  導師檢查點缺陷：job 名 grep 的 regex 也抓到 `on:` 底下的 `push:`。學習者沒採用的建議：`image` 的 `needs` 註解仍寫「測試沒過就不 build」。
+  **Step 5（2026-11-15）：** 「步驟表會不會重蹈覆轍」**選 A（會）→ 拆小成「改了狀態碼，新做法下會怎樣」選 B 對**（required → 腳本必須同 PR 改；表格只是描述過時）。**README 兩份由導師改**（學習者「README 交給你改」，學習者審 OK）。`deploy.md`「唯讀不唯讀」題選 B 對 → 導師補 C 錯在哪（B-18 的 `curl -sI` 也是唯讀）；**決策選 A（3 行維持手動＋註明只查 CI 看不到的部分；代價沒寫 → 導師補；升級觸發 B-15）**，兩份由導師改、學習者審。CLAUDE.md 選 A（Commands 加 smoke、新 bullet、Deployment「after `test` and `smoke`」），導師改、學習者審。
+  **驗收第 4 條：填空答「我忘記了」→ 選擇題 B、B、A（空格 2、3 錯：「修機制比較快」「code review 多看一眼」）→ 卡第二次 → 直接給答案＋對照表 → 學習者自己濃縮：「文件裡的指令可能會忘記跑，這次改成讓 CI 自動執行」（少了 required，導師補）。** 記進 PROJECT-NOTES 內容弱點。
+  導師：筆記補齊、traps F5 搬已修、2048 那條改成「列為延伸」。合併 PR #20 會把 #17（jjwt 0.13 等）帶進 `main` → `image` build 新 image；正式站仍是 `sha-10f322b`，部署不屬於這個任務。
 - **2026-11-15 全專案跨層審查（Phase 4.5 進行中，學習者要求提前做）：** `docs/code-review-2026-11-15.md`，5 個 findings（🟠×2、🟡×1、🧭×2）＋其他觀察；鎖定快取與交易、IP 信任鏈、JWT、備份還原。
   `./gradlew check` 193/193（`ddee329`）。`/security-review`（`main...dev`＋暫存的 `scripts/smoke.sh`）無發現。新任務：**Phase 4.6**（P4.6-01 無主連結、P4.6-02 `expiresAt` 上限、P4.6-03 正式環境還原演練）、**B-24**（forwarded header）、B-05 補 miss 路徑。
   實測：本機 compose（F1、F3；資料已清，`urls_id_seq` 157 → 160）、隔離的臨時容器（pgBackRest mini 還原演練、nginx 上游 IP）；沒有對正式站送請求。

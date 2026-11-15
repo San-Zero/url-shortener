@@ -64,6 +64,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     Lettuce 不在啟動時連線；`sendError` 會走 error dispatch；同一例外型別兩個 `@ExceptionHandler` → 啟動失敗（不是隨機、也不是編譯錯誤）；
     `RuntimeException(cause)` 的 message ＝ `cause.toString()`；層快取「一層重跑、後面全重跑」也適用於 `RUN`。
     P4.5-03：percent-encoding 一個中文字＝9 個字元（先答 3，停在 UTF-8 bytes）；`contains` 不管多出來的元素（預測「會紅」）。
+  - **「為什麼修機制」記不住**（P4.5-05）：Step 1 用選擇題答對，做完整個任務後的驗收填空答「我忘記了」，拆成選擇題後選「修機制比較快」「code review 多看一眼」（兩個都是 Step 1 已經推翻過的）→ 導師直接給答案＋對照表。quiz-me 的候選題：共同根因／為什麼第二次修機制／這次的機制是什麼。
   - 問「差別」會答成「原因」（P3.6-02）→ 用「A 證明了什麼／B 證明了什麼」的對照框架問；通則題會先只描述眼前這一側 → 給填空句一般化。
   - 卡住時會提「縮小允許的輸入」繞開問題（P3.6-01：不會寫 message → 只收 ASCII）→ 用驗收標準＋使用者代價拉回，讓它變成有意識的政策選擇。
     政策題曾用技術理由回答 → 先問「它保護誰」（P3.6-02 起已改善，會從「誰付代價」回答）。
@@ -131,6 +132,11 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   要改名必須同時改 ruleset。step 名可隨意改。熱 cache 實測：`check` 99s vs `test` 95s（+4s）；本機 `--profile` 新增 task 合計 1.8s
   （`spotlessJava` 1.26s > `jacocoTestCoverageVerification` 0.58s；覆蓋率的記錄成本早在 `test` 期間付了）。
   執行順序 `test` → `jacocoTestCoverageVerification` → `spotless*`：格式錯誤要等測試跑完才紅（紅燈實驗 PR #8 實證）。
+  **`smoke` job（P4.5-05，2026-11-15，學習者選「每個 PR＋push main、required」）：誰在什麼時候跑 `scripts/smoke.sh`＝CI，每次。** 和 `test` 平行：
+  寫一份拋棄式 `.env`（`DB_*=smoke`、`JWT_SECRET=$(openssl rand -base64 32)`、`APP_REGISTRATION_ENABLED=true`——少了它第 1 步 403）→ `docker compose up -d --build --wait` → 腳本 → `if: failure()` 印 `docker compose logs`。
+  `image` 改成 `needs: [test, smoke]`。實測 2m20s（無快取 build 約 1m55s、啟動 18s、腳本 2s），`test` 2m26s → 等待時間不變、runner 分鐘數加倍。
+  紅燈實驗（PR #21，已關）：nginx 加 `client_max_body_size 10;`（bytes）→ `test` 綠、`smoke` 紅 `FAIL register: expected 201, got 413`、nginx log `rid=-`、合併 `BLOCKED`。
+  `smoke` 補的是 `test` 碰不到的層（nginx 設定、compose 接線、環境變數）。正式站不跑它（註冊寫死關閉 → 403、會留資料），維持 `docs/deploy.md` 的唯讀檢查。
   runner 設 `CI=true` → `installGitHooks` 顯示 SKIPPED（log 已證實）。PR 事件 checkout 的是 `refs/pull/N/merge`
   （run 列表的 `headSha` 會誤導）。
   🔴 **Actions cache 地雷（2026-10-26 實測）：** ① 超過 7 天沒被存取的 cache 會被清掉（10/15 → 10/26 → miss：`Run tests` 163s vs 熱 95s，含重新下載 Gradle 本體）；
@@ -138,7 +144,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   → 比較 CI 時間前先確認兩邊 cache 狀態一致（log 的 `Cache hit for:`／`cache is not found`）；不一致時用 `gh run rerun <id>` 在熱 cache 下重跑基準。
   `ubuntu-latest` 現在是 Ubuntu 26.04（2026-11-12 的 run；10/26 還是 24.04）——行為或時間突變時先看 log 的 `Image:`／`Version:`
   **`main` 有 ruleset `protect main branch`（id `24262736`，2026-10-01 學習者建立）**：只能經 PR（approvals 0）、
-  allowed merge methods 只有 **Merge**、required check `test`、禁 force push 與刪除、bypass list 空、**不**要求 linear history。
+  allowed merge methods 只有 **Merge**、required checks `test`＋`smoke`（後者 2026-11-15 加，P4.5-05；兩個都限定來源 GitHub Actions `integration_id` 15368）、禁 force push 與刪除、bypass list 空、**不**要求 linear history。
   驗證方式：`gh api repos/San-Zero/url-shortener/rules/branches/main`（建立 ≠ 生效，要查套用到分支的規則）。
   ⚠️ 導師曾推測「GitHub Free 的 private repo 不能設 required checks」——實測可以，該推測是錯的。
   後果：`main` 不能直接 push；CI 因外部因素壞掉時要先暫停 ruleset 才能合併

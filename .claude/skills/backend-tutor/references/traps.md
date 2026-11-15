@@ -24,7 +24,6 @@
 - 🧭 **nginx 沒有覆蓋 `X-Forwarded-Host`／`X-Forwarded-Port`**（§F4@11-15 → **B-24**，B-07 之前）：`native` 讓 `RemoteIpValve` 也讀這兩個（Boot 3.5.16 預設值），client 帶的值會變成 `getServerName()`。
   今天沒有程式讀它 → 無法實測、沒有錯誤結果。`$host` 也是 client 的 `Host`（沒有 `server_name`）→ 絕對網址的網域要從設定來
 - 🧭 **cache 不保護 miss 路徑**（§F5@11-15 → 併入 **B-05**）：不存在的 code 每次 2 條 `SELECT`；已停用／過期的連結每次查 DB 後 410、不快取 → 熱門連結被停用的那一刻流量全數轉到 PostgreSQL。沒量過，先量再決定負面快取
-- 🟠 **README main flow 用保留字 `docs` 當 alias → 第 2 步 400**（§F5@11-09 → **P4.5-05**）：B-18（`curl -sI` 沒跑過）之後**第二次**「文件指令沒被執行」→ 修機制（可執行的 smoke 腳本），不只修內容
 - 🟡 **`jwt.expiration` 是無單位、無驗證的毫秒 `@Value Long`**（§F6@11-09 → **P4.5-06**）：`JWT_EXPIRATION=15` 啟動成功、登入後全部 401。搬進 `@ConfigurationProperties` 時 **`JWT_SECRET` 別跟著搬**（placeholder 字面值地雷 → 失去 P3.5-02 的 fail fast）
 - 🧭 **origin 接受任何 Cloudflare 帳號的流量**（review 11-09 其他觀察 → **B-22**，依 Cloudflare 文件、未實測）：SG 的 Cloudflare IP 範圍是所有客戶共用的 → zone 上的 edge 規則可被繞過；AOP 要用**自己 zone 的憑證**
 - 🟡 **3.5 線之後的 Tomcat／Security 修補沒有人會送來**（P4.5-04）：Tomcat 版本寫在 Boot 的 BOM，3.5 不再出 patch、Boot major 被 Dependabot 忽略 → 在 B-21 之前，Dependabot 帶不來任何 BOM 管的修補。出大漏洞時只能 `extra["tomcat.version"]` 自己蓋（沒人測過的組合）或提前做 B-21。
@@ -50,7 +49,7 @@
 - 🟡 **`psql -c "A; B"` 是同一個交易**（review 11-15 mini 演練踩到；psql 文件：一個 `-c` 裡的多個語句以單一交易執行）：`insert …; select pg_switch_wal();` 寫在同一個 `-c` 時，那筆 insert 沒出現在還原結果裡
   （推論：commit 寫在切換之後的 WAL 檔，而那個檔沒封存；未另外驗證）——做 WAL／封存實驗時每個語句各用一個 `-c`
 - 🟡 **`@MaxUrlLength(2048)` 的前提寫在別的檔案**（P4.5-03，2026-11-12）：2,048 成立是因為 nginx `proxy_buffer_size` 用預設值（這台一個 page＝4 KB，`docker/nginx/default.conf` 沒設）且 `Location` 以外的回應 header 只有約 350 bytes（實測 302 整個 header 2,401 bytes，餘裕約 1.7 KB）。
-  之後加大的回應 header（CSP、多個 `Set-Cookie`）或調高上限而沒同時調 nginx／Tomcat → 回到 502，沒有任何測試會紅（`ForwardedHeadersIntegrationTest` 等都不經 nginx）。P4.5-05 的 smoke script 可以順手釘住「最長合法網址經 nginx → 302」。
+  之後加大的回應 header（CSP、多個 `Set-Cookie`）或調高上限而沒同時調 nginx／Tomcat → 回到 502，沒有任何測試會紅（`ForwardedHeadersIntegrationTest` 等都不經 nginx）。`scripts/smoke.sh`（P4.5-05，CI 每個 PR 跑、經過 nginx）可以多一步「最長合法網址 → 302」釘住它——P4.5-05 沒做，列為延伸（筆記 §7）。
 - 🟡 **點擊的語意＝「對有效連結發出請求」，不是「成功抵達」**（P4.5-03）：`clickService.record` 在回應寫出前呼叫；nginx 的 502／504、訪客斷線、目的地掛掉 app 都看不到。`RedirectController` 只保證「`URI.create` 成功才記」（`redirectToOriginalUrl_shouldNotRecordClick_whenStoredUrlIsNotValidUri`）。別把 `URI.create` 搬回 `return` 裡。
 - 🟡 **釘選的兩個反直覺**（P4.5-04）：① `@v7` 這類浮動 tag 讓 Dependabot 的冷卻期完全失效——新版直接被用、不經 PR；冷卻期只保護釘 SHA 的 action。② Dockerfile 的 `FROM x:tag@sha256:…` 可能讓 base image 默默凍住：dependabot-core 的實驗開關 `docker_digest_only_update_suppression`（PR #15103）開啟時不開 digest-only PR。別「好心」替 `backend/Dockerfile` 加 digest（註解已寫在那裡）。
 - 🔴 **測試地雷（P3.6-06 驗收時發現）：整合測試 class 共用同一個 DB，class 之間不清資料** → 兩個測試註冊同一個 email，結果看執行順序。
@@ -111,6 +110,7 @@
 - ~~🟠 **IPv6 下 per-IP 限流失效**~~ → **P4.5-01 已修（2026-11-10，commit `e04bc98`，筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；正式站已部署 2026-11-12 `sha-10f322b`）**。原文：（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
 - ~~🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**~~ → **P4.5-02 已修（2026-11-10，commit `221b765`；正式站已部署 2026-11-12 `sha-10f322b`）**，決策見架構決策區「點擊資料與 redirect 防濫用」。原文：（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
 - ~~🟠 **`originalUrl` 無長度上限**~~ → **P4.5-03 已修（2026-11-12，commit `f50a431`，筆記 `P4.5-03-original-url-length-limit.md`；正式站已部署 2026-11-12 `sha-10f322b`）**，決策見架構決策區「`originalUrl` 長度上限」。原文：（§F3@11-09 → **P4.5-03**）：本機實測 ≈4.5 KB → 201 但經 nginx **502**（`proxy_buffer_size` 預設一個 page＝4 KB）、≈9 KB → Tomcat `HeadersTooLargeException` 500；**失敗的 redirect 仍記點擊**（點擊在回應寫出前記錄）。
+- ~~🟠 **README main flow 用保留字 `docs` 當 alias → 第 2 步 400**~~ → **P4.5-05 已修（2026-11-15，commits `c421ae7`（腳本）、`7943b2d`（`smoke` job）＋README／`deploy.md`／CLAUDE.md；筆記 `P4.5-05-executable-docs-smoke-script.md`）**，決策見架構決策區「文件指令的執行機制」。守門：`scripts/smoke.sh` 由 CI 的 required `smoke` job 每個 PR 跑；README 只留步驟表＋指向腳本（**不要把可執行的 curl 加回 README**）。原文：（§F5@11-09 → **P4.5-05**）：B-18（`curl -sI` 沒跑過）之後**第二次**「文件指令沒被執行」→ 修機制（可執行的 smoke 腳本），不只修內容
   spring-web 6.2.16 `HttpHeaders:1370-1371` `setLocation` 用 `toASCIIString()` → 中文 1 字＝9 個 header 字元 → 要量編碼後長度（長度單位家族第三次：P3.5-04、P3.6-01）
 - ~~🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**~~ → **P4.5-04 repo 端已修（2026-11-12：3.5.16、Dependabot 四段＋7 天冷卻期、actions 釘 SHA、VM 釘 tag＋digest；正式站已部署 2026-11-12 `sha-10f322b`、第一批 Dependabot PR #16／#17 已合併）**，決策見架構決策區「依賴更新與供應鏈釘選」。原文：（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
 - ~~🟠 **註冊密碼 > 72 UTF-8 bytes → 500**（§F1@10-27 → **P3.6-01**）~~ → **P3.6-01 已修（2026-10-27，commit `27c4ca6`，筆記 `P3.6-01-password-length-units.md`）**。

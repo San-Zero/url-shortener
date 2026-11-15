@@ -369,3 +369,10 @@
   **Dockerfile base image 維持只寫 tag（學習者選 A）**：dependabot-core PR #15103（2026-05）的實驗開關 `docker_digest_only_update_suppression` 開啟時會壓掉「tag 不變、只有 digest 變」的 PR，`21-jre` 正好是這種（`Tag#comparable?` 為真）→ 釘 digest 可能讓 JRE 默默凍住。
   代價：base 修補只在 `image` job build 時進來，Dependabot 的 docker `/backend` 段實際上不開 PR（註解寫在 `Dockerfile` 與 `dependabot.yml`）。補 base 修補：Re-run `main` 最新一次的 `image` job → 部署新 digest（VM 釘 digest 讓這件事安全）。
   **升級觸發：** 確認那個實驗開關沒開（看得到別人 repo 的 digest-only PR）或 Dependabot 改成可設定 → 重新考慮 base image 釘 digest；B-15（自動部署）的 job 寫 `IMAGE_DIGEST`，不寫 tag 了事。
+- **文件指令的執行機制（P4.5-05，2026-11-15 課中定案，學習者拍板；`smoke` job commit `7943b2d`、ruleset 同日加上 required；README 改寫在 Step 5）：** README 的 main flow 只留一份——可執行的版本是 `scripts/smoke.sh`（commit `c421ae7`），README 改成指向它＋步驟表（2026-11-13 決策，Step 5 實作）。
+  腳本：`expect <狀態碼> <名稱> <curl 參數…>` 逐步比對 201/200/201/302/200/204/410，不符就印 body、exit 1；每次用 `RUN="$(date +%s)-$RANDOM"`，email `smoke-$RUN@example.com`、alias `smoke-$RUN`（`RESERVED` 是整串比對；軟刪除不釋放 alias → 固定值第二次 409）。
+  **誰跑它：CI 新增 job `smoke`，每個 PR 和 push 到 `main` 都跑，加進 `main` ruleset 的 required checks（學習者選 A：「腳本代表網站的基本功能，我必須要知道這些功能有沒有被改壞」）。**
+  代價（學習者沒寫，導師補）：每次多一段 runner 時間（private repo，吃每月免費額度）；CI 本身出問題時 PR 卡住、要先暫停 ruleset；job 名 `smoke` 和 `test` 一樣成為契約。
+  被否決：不設 required（紅了照樣合併＝靠人注意）、只在合併後跑（壞掉時已在 `main`）、合併前在筆電手動跑（靠人記得——B-18、`docs` 兩次失敗的機制）。
+  **正式站不跑完整流程**：`docker-compose.prod.yaml` 寫死註冊關閉 → 第 1 步 403；就算開著也會每次部署在正式 DB 留帳號＋永不釋放的 alias，打開註冊又是 B-17 要擋的事。正式站維持 `docs/deploy.md` 的唯讀檢查（readyz、`/hello` 302、register 403）。
+  **`deploy.md`（學習者選 A，2026-11-15）：3 行唯讀檢查維持手動，第 1 步改成「`test`、`smoke` 都過 `image` 才 build」，並註明這 3 行只檢查 CI 看不到的部分（Cloudflare、origin 憑證、prod override、VM）。** 代價（導師補）：正式站的檢查仍是手動文字，靠「每次部署都有人執行」保護；**升級觸發：B-15 自動部署 → 做成腳本、變成 pipeline 的 step。**
