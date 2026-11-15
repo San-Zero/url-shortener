@@ -556,3 +556,8 @@
   `./gradlew check` 193/193（`ddee329`）。`/security-review`（`main...dev`＋暫存的 `scripts/smoke.sh`）無發現。新任務：**Phase 4.6**（P4.6-01 無主連結、P4.6-02 `expiresAt` 上限、P4.6-03 正式環境還原演練）、**B-24**（forwarded header）、B-05 補 miss 路徑。
   實測：本機 compose（F1、F3；資料已清，`urls_id_seq` 157 → 160）、隔離的臨時容器（pgBackRest mini 還原演練、nginx 上游 IP）；沒有對正式站送請求。
   這次重新算過 P4-04 接受的 evict 競態：需要「key 當下不在 cache」，熱門連結的命中路徑不寫 cache → 維持接受。前緣不變：**P4.5-05**（進行中）→ P4.5-06 → P4.6-01。
+- **2026-11-15 tutor 系統檢修（學習者要求；範圍 `SKILL.md`、`traps.md`、`PROJECT-NOTES.md`、`CLAUDE.md`）：** 把靠推測的做法寫成規則、刪掉過時內容。
+  `SKILL.md`（只動專案段落；〈回覆格式〉以後以 vault 為準、沒動）：Quality Contract 第 1 條分四類檔案＋commit 規則、第 2 條加六個斷言前檢查、第 3 條暖身改成「先確認開課、再用一行提供、可跳過」、第 4 條驗收四步；
+  新增〈檢查點與實驗〉〈通用流程在本專案的調整〉。`traps.md` 分成「仍然有效／已修／拆檔前的決策與查證」三節（條目原文照搬），刪 5 條、改寫 2 條；phase-review 改成只逐條讀第一節。
+  `PROJECT-NOTES.md`、`CLAUDE.md` 更新過時的事實（程度、CI runner、ArchUnit 五條規則、`@SpringBootTest` 子類別數），`CLAUDE.md` 補上限流、點擊資料、輸入上限三段決策。
+  **待學習者確認的三個判斷：** 暖身的新做法；交付物不在 `backend/src` 時開課先問分工；沒被要求不碰正式站。

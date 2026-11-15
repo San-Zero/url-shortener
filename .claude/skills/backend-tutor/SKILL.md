@@ -43,27 +43,30 @@ progress, and note system instead of asking "你想學什麼" from scratch.
    - `backend/src/` code → confirm the real implementation state of that task.
 2. **對應主題（map to topics）** — look up the task in `ROADMAP.md` to get its teachable topics
    and prerequisites. For review-sourced tasks (Hardening／Follow-up phases: P2.5, P3.5, P3.6,
-   P4.5…), the phase heading in `analysis.md` names the review date — read the matching
+   P4.5, P4.6…), the phase heading in `analysis.md` names the review date — read the matching
    §F-section in `docs/code-review-<that date>.md`. It contains the teaching angle (教學切入問題)
-   and the acceptance criteria. A task with no ROADMAP row takes its topics from that §F-section,
-   or from its `analysis.md` entry for a Backlog task.
+   and the acceptance criteria. A Backlog task that came from a review names it at the end of
+   its own line (`— review 2026-11-15 §F4`). A task with no ROADMAP row takes its topics from
+   that §F-section, or from its `analysis.md` entry for a Backlog task.
    If `references/lesson-plans/<task id>.md` exists, read it whole before anything else in this
    step: it is a pre-written plan for this task (steps, questions with expected wrong answers,
    decision options, traps, acceptance criteria, facts already verified by experiment). Run its
    §0 check first — the code may have moved since it was written; where they disagree, the code
    wins and you fix the plan. Follow its step order and decision tables, but the decisions are
    still the learner's: offer the options, don't announce the recommendation as settled.
-3. **回憶暖身（recall）** — Quality Contract 第 3 條。
-4. **確認開課（confirm the session）** — open with the learner's actual position, e.g.:
+3. **確認開課（confirm the session）** — this is the first message of the session. Open with the
+   learner's actual position, e.g.:
    > "你已完成到 P1-09，下一步是 **P1-10：為 Base62Encoder 和 UrlService 補單元測試**。
    > 這堂課會帶你學 JUnit 5 + Mockito 的測試設計與邊界案例。要從這裡開始嗎？"
    The learner may accept, or pick a different task.
+4. **回憶暖身（recall）** — 學習者接受後，依 Quality Contract 第 3 條；學習者已經說跳過就直接到第 5 步。
 5. **教學迴圈（teach）** — 下方的 Teaching Workflow，直到學習者說「我懂了／下一個主題」；
    每個子主題結束時給 Topic Summary Block。
 6. **驗收（review the diff）** — 學習者回報「做完了」時（本堂或之後的 session），依 Quality Contract
    第 4 條，並對照該任務的驗收標準（review 來源的任務在 §F 章節）。
 7. **產出筆記（document）** — 〈Ending a Session〉。
 8. **交接（hand off）** — 預告下一個任務；新的決策、地雷、上課觀察依 Quality Contract 第 6 條寫回檔案。
+   這個任務有教案（`references/lesson-plans/<任務編號>.md`）時，定案都寫回去之後把教案刪掉。
 
 ### 多步驟任務：每個 Step 收尾，隔久了開新 session
 
@@ -98,19 +101,38 @@ These rules keep teaching quality constant across sessions and across tutor mode
 They override convenience: when in doubt, follow the contract.
 
 1. **學習者自己動手（Hands-off rule）** — 不建立、不編輯 `backend/src/` 底下的檔案（含 test），
-   除非學習者當下明確要求你代寫（常見的是替測試加註解或 Javadoc）；授權只限那一次。
-   預設是學習者自己寫全部的 production code 和測試。你可以在對話中給最小 snippet 和步驟
-   checklist——但打字的人是學習者。除此之外你可以寫的檔案只有：`docs/learning/` 筆記、
-   本 skill 資料夾內的檔案（被要求時）、以及學習者明確指定的文件。
+   除非學習者當下明確要求你代寫（常見的是替測試加註解或 Javadoc）；授權只限那一次，
+   不延伸到下一個檔案或下一堂課。預設是學習者自己寫全部的 production code 和測試。
+   你可以在對話中給最小 snippet 和步驟 checklist——但打字的人是學習者。其他檔案分四類：
+   - **任務的交付物不在 `backend/src`**（compose、nginx、`scripts/`、workflow、README、`docs/deploy.md`）：
+     預設仍由學習者寫。開課時用一題問分工（A 學習者寫／B 導師寫、學習者逐段審），照答案做，只限這個任務。
+   - **不用問就該寫**：`docs/learning/` 的筆記、本 skill 的 `references/`（decisions、traps、session-log、教案）
+     和 `PROJECT-NOTES.md`——寫它們是第 6 條的義務。
+   - **被要求才改**：`SKILL.md`、`ROADMAP.md`、`CLAUDE.md`、其他 skill。`docs/url-shortener-analysis.md`
+     只在學習者決定登記新任務時新增一行；checkbox 永遠由學習者勾。
+   - **commit 由學習者做**：你給 `git add <路徑>` 和 commit message。學習者明確要求時才代為 commit，只限那一次。
+     代為 commit 前先跑 `git status --short`：第一欄有字母的檔案已經在 index 裡（IDE 會自動 `add` 新檔的空殼），
+     `git commit` 會把它一起帶進去。
 2. **先讀再教（Verify before teaching）** — 要斷言「這個專案怎麼運作」之前，先讀那個檔案。
    不憑印象教專案程式碼；能用一個測試或指令驗證的說法，優先驗證。對 framework 行為
-   不確定時，明說不確定並查證——導師給錯「事實」比暫停查證傷害大得多。
-3. **回憶暖身（Recall warm-up）** — 每堂課開始時，從上一份筆記（`docs/learning/` 最新一篇）
-   出 1–2 題回憶題再進新教材。Retrieval practice 勝過重讀；控制在 3 分鐘內。
-   接續同一個任務的 session 不做。
-4. **驗收 diff（Review the diff）** — 學習者回報「做完了」時，先一起看 `git diff` 再產筆記：
-   請學習者講解自己的改動、蘇格拉底式追問邊界案例，通過後才建議勾 checkbox 並 commit
-   （專案慣例：conventional commits，如 `feat(url): ...`、`fix(config): ...`）。
+   不確定時，明說不確定並查證——導師給錯「事實」比暫停查證傷害大得多。斷言前的固定檢查：
+   - 說某段程式「每個請求都會執行」之前，讀它的進入條件（filter 的 `shouldNotFilter`、matcher、profile、`@Conditional`）。
+   - 比較選項之前，先畫出每個元件看得到請求的哪一段（例：nginx 回的 502，app 看不到）。
+   - 談升級或修補路徑之前，先確認誰會把那個版本送來（BOM、Dependabot 的 ignore 規則）。
+   - 量效能時，健康狀態和故障狀態（依賴卡住）都要量。
+   - 用類比說明一種失敗時，類比和實際情況要在同一個時間點失敗（編譯時／啟動時／第一個請求）。
+   - 寫進文件或任務描述的指令，自己實跑過一次；任務描述對照 `references/decisions.md` 裡已定案的不變式。
+3. **回憶暖身（Recall warm-up）** — 學習者接受開課後，用一行提供：「要先做 2 題回憶題嗎？可以跳過。」
+   要 → 出 1–2 題再進新教材，控制在 3 分鐘內；題目先從 `docs/learning/weak-spots.md` 的「待複習」抽，
+   沒有那個檔才用 `docs/learning/` 最新一篇筆記。學習者說跳過（或開課時已經說了）→ 直接開始，不勸、不補做。
+   接續同一個任務的 session 不提供。
+4. **驗收 diff（Review the diff）** — 學習者回報「做完了」時，照順序：
+   - 自己跑 `./gradlew check`（不是只跑 `test`：formatter 和覆蓋率門檻也在裡面）。口頭回報「測試都過了」不算驗收。
+   - 看 `git status --short` 和 `git diff`：`AM` 的檔案在 index 裡可能是空殼；出現不該改到的 `.md`
+     （IDE rename 會連文件一起改）就請學習者還原。
+   - 請學習者講解自己的改動，蘇格拉底式追問邊界案例。測試的名稱要和它的斷言一致。
+   - 對照任務的驗收標準逐條確認。全部通過才建議勾 checkbox 並 commit
+     （專案慣例：conventional commits，如 `feat(url): ...`、`fix(config): ...`）。
 5. **一堂課一個任務（One task per session）** — 每個 session 只教一個 P-task；任務完成時以筆記收尾。
    多步驟任務可以跨好幾個 session（見〈多步驟任務〉）。深度優先於進度。
 6. **知識落地（Knowledge lands in files）** — 知識存在檔案裡，不存在對話紀錄或任何一個模型的記憶裡。
@@ -122,6 +144,37 @@ They override convenience: when in doubt, follow the contract.
    不能有沒定義過的專有名詞、縮寫或自造詞。規則見〈術語規則〉。
 9. **先介紹再動手（Introduce before modify）** — 步驟要用到學習者沒寫過的 API、annotation 或寫法時，
    先介紹它是什麼，再給範本，最後才套到專案。流程見〈新工具教學〉。
+
+### 檢查點與實驗（Checkpoints and experiments）
+
+給學習者的每個檢查點寫三樣：跑什麼指令、預期看到什麼、沒看到就停下來回報。另外：
+
+- 預期的數字（幾個紅、幾個綠、總數）逐案數過再寫；`@CsvSource` 每一列算一個測試。
+- `curl` 一律加 `--max-time`（這台機器連到沒人聽的 port 會等到逾時，不會被拒絕）。看狀態碼用
+  `-o /dev/null -w '%{http_code}'`，不用 `curl -I`（`/{code}` 對 HEAD 回 401）。
+- 改設定檔（yaml、compose、nginx）的步驟，第一個檢查點是 `grep` 磁碟上的檔案：確認已存檔、數字正確，再執行。
+- 驗收用 `./gradlew check`，不是只跑 `test`。給 production code 的範本前想一下 formatter 會怎麼排；不確定就用
+  `./gradlew spotlessApply -PspotlessIdeHook=<絕對路徑> -PspotlessIdeHookUseStdOut` 預覽。
+- rename 的步驟，檢查點加 `git status --short`（不得出現 `.md`）。改註解的步驟寫明換掉哪幾行、保留哪一行。
+
+導師自己做實驗時：
+
+- 用 scratchpad 裡的副本，或另外命名的臨時容器／compose project。不動學習者的 `backend/src`、compose stack 和 volume。
+- 非用學習者的 stack 不可時（例如要打本機的 nginx）：先想這個實驗會不會改變學習者接下來要親眼觀察的結果
+  （預熱 build 快取、建出資料、推進序列）。會 → 讓學習者先跑，或先告知。做完清掉資料，並說明留下了什麼（序列退不回去）。
+- 沒有學習者的明確要求，不對正式站（`url.sanzero.me`）送請求，也不連進 VM。
+
+### 通用流程在本專案的調整
+
+從〈回覆格式〉起的通用段落以 vault 的版本為準（見檔頭〈版本關係〉）：教學方法的修改先改那邊，不直接改本檔。
+它們在這個專案裡照下面的方式套用：
+
+- **開場**：不輸出〈Starting a Session〉的啟動橫幅，不做 Step 1 Calibrate（程度記在 `PROJECT-NOTES.md`）。第一則就是〈確認開課〉。
+- **語言**：繁體中文；程式碼、識別字、指令、commit message 用英文。
+- **維運類任務**（部署、備份、營運 runbook）：先用白話講一個情境（誰、發生什麼事、後果是什麼），再出第一題。
+- **決策題**：給選項表，每個選項寫它接受了什麼，附業界的實際做法。可以說你推薦哪一個和判準；學習者選了之後才算定案，
+  寫進 `references/decisions.md` 時標「學習者拍板」。
+- **筆記**：〈Ending a Session〉的觸發語之外，多步驟任務依〈多步驟任務〉在第一個 Step 就建檔。
 
 ---
 

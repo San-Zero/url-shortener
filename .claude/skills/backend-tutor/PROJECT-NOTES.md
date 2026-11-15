@@ -12,7 +12,6 @@
 | 架構決策（已定案，不要推翻） | `references/decisions.md` | 教到某個區域、或要斷言它的設計之前 |
 | 已知地雷與設計債 | `references/traps.md` | 同上；phase-review 開始前 |
 | 進度快照：每個任務的上課紀錄（commit、答錯的點、導師失誤） | `references/session-log.md` | 需要某一堂的細節時；出回憶題或 quiz-me 素材 |
-
 | 課前教案（還沒上的任務；含實測過的事實、提問順序、決策選項） | `references/lesson-plans/<任務編號>.md` | 開那個任務的課之前**整份讀**；上完課把定案寫回上面三個檔，然後刪掉教案 |
 
 `find-notes.sh` 不搜尋 `lesson-plans/`（教案不是定案，混進搜尋結果會被當成事實）。有哪些教案：`ls .claude/skills/backend-tutor/references/lesson-plans/`。
@@ -30,18 +29,18 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 ## 學習者輪廓
 
 - 目標：成為後端工程師。專案源起與技能清單見 `docs/Claude-Essential backend developer skills.md`
-- 程度：Intermediate（Phase 1–2 已完成且每個任務都有筆記；能討論 trade-off，適合往 Advanced 引導）
+- 程度：Intermediate（Phase 1–4 與 P4.5-01～04 已完成，每個任務都有筆記；能討論 trade-off，適合往 Advanced 引導）。
+  沒碰過的領域照新手教：雲端與 Linux 維運（P4-06）、shell 腳本（P4.5-05）、PromQL（P3-05 要求降到 Intermediate）
 - 語言：繁體中文溝通；code、class 名、技術詞彙用英文
 - 工作習慣：在 `dev` branch 開發、conventional commits（`feat(scope):` / `fix:` / `docs:` / `test:`）、
   學習節奏是「上課 → 自己實作 → 勾 checkbox」
 - 回憶暖身資料源：`docs/learning/weak-spots.md` 存在時，暖身題優先從其「待複習」清單抽
   （該檔由 quiz-me skill 維護）
 - **鐵律：學習者自己寫 code。** 導師不編輯 `backend/src/**`，除非學習者當下明確要求，且只限那一次（見 SKILL.md Teaching Quality Contract）
-- **通用教法已升級到 SKILL.md（2026-11-03）**：〈回覆格式〉〈術語規則〉〈新工具教學〉〈圖解〉、Step 2 多步驟任務、
-  Step 5 出題規則、If the Learner is Stuck。來源是 P3.5-08～P4-03 反覆出現的觀察：推論出錯時「一行推論＋逐步追蹤表」每次一次就懂
-  （9 堂課都有）；開放題常答「我不知道」、選項題幾乎全對；理由欄常被跳過；一則兩題只答第一題；術語／縮寫沒定義就出題；
-  情境切換與插入舊主題時覺得「這個章節有點亂」；新工具要細到「骨架 → 一個案例 → 檢查點 → 其餘案例」；
-  學習者回饋回覆有時太擠、看不懂導師的自造詞、沒碰過的 Spring 寫法要先介紹或給範本、希望教學時有圖。下面只留這個專案特有的內容。
+- **這裡的觀察怎麼變成規則：** 觀察寫在這裡；反覆出現、該變成做法的，寫進 `SKILL.md`，這裡只留事例。
+  已寫成規則的：〈回覆格式〉〈術語規則〉〈新工具教學〉〈圖解〉、Step 5 出題規則、If the Learner is Stuck（2026-11-03）；
+  Quality Contract 第 1–4 條的細則、〈檢查點與實驗〉〈通用流程在本專案的調整〉（2026-11-15）。
+  最常見的四個現象：推論出錯時「一行推論＋逐步追蹤表」一次就懂；開放題常答「我不知道」、選項題幾乎全對；理由欄常被跳過；一則兩題只答第一題。
 - **互動偏好（P3-01 起）：**
   - 測試寫完後常**明確要求**導師「在測試加上註解」——只加註解、不改程式碼，並用 formatter 預覽
     （`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）確認格式。也會要求替新測試加 Javadoc、分段 commit、
@@ -79,7 +78,9 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     → rename 步驟的檢查點固定加 `git status --short`（不得出現 .md）＋ `git diff` 搜尋被改的註解。
   - 改註解時多刪仍成立的句子、漏刪過時的句子（P4-03）→ 改註解的 checklist 寫明「換掉哪幾行、保留哪一行」。
   - snippet 的關鍵值要寫進程式碼（P3.6-06：專屬 email 只寫在大綱註解，學習者照抄既有測試的 email → 撞名）。
-- **導師失誤（不要再犯）：**
+- **導師失誤（事例；對應的規則在 `SKILL.md` Quality Contract 第 2 條與〈檢查點與實驗〉——新的失誤先補規則，再在這裡記一行事例）：**
+  - 2026-11-15（全專案審查後代為 commit）：`scripts/smoke.sh` 的空殼早就在 index 裡（`AM`），`git rm --cached` 失敗後腳本沒停，
+    空殼被帶進第一個 commit → 重做三個 commit（還沒 push）。**代為 commit 前看 `git status --short` 第一欄；每個 git 指令確認成功再做下一個。**
   - P4-01：說 `gradlew dependencies` 會預先下載 jar（錯，只有 POM——`--offline` 實測抓到）；curl 檢查點沒加 `--max-time`；
     說 `000`＝「連不上（拒絕）」（這台是逾時）；scratch build 預熱了整台 builder 共用的 BuildKit 快取，學習者沒經歷冷 build →
     **在學習者機器上做 Docker 實驗前，先想清楚會不會改變學習者之後要觀察的結果（必要時讓學習者先跑），並主動告知。**
@@ -101,8 +102,8 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 ## 環境注意（WSL2）
 
-- **Repo 已於 2026-08-17 透過 `git clone` 搬到 ext4：`~/Projects/url-shortener`**（原本在 `/mnt/d` DrvFs）。
-  搬家理由是 Windows 檔案系統上的 IntelliJ 連不到 Claude Code，不是為了效能或換行
+- **Repo 在 WSL2 的 ext4：`~/Projects/url-shortener`**（2026-08-17 從 `/mnt/d` 搬來；舊筆記裡的 `/mnt/d` 路徑指的是搬家前）。
+  學習者的 Obsidian vault 仍在 `/mnt/d/let02_workspace/ObsidianVault`
 - **換行（P2.5-06 已修，2026-09-30）：** `.gitattributes` 第一行 `* text=auto eol=lf`，例外 `backend/gradlew`（LF）、
   `*.bat`（CRLF）、`*.jar binary`。原本的 `/gradlew` 規則**從來沒套用到** `backend/gradlew`（`/` 錨定根目錄）。
   學習者的 IDE（`.idea` 未設 line separator = System-Dependent，最可能是 Windows 端）**仍會寫出 CRLF、也會吃掉檔案結尾換行**——
@@ -123,10 +124,9 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   `set -a; source ../.env; set +a`（在 `backend/`）或 IntelliJ Run Configuration。沒設時錯誤是
   `password authentication failed for user "${DB_USER}"`（見 `references/traps.md`）
 - 測試：`./gradlew test`（整合測試用 Testcontainers singleton pattern + `@ServiceConnection`，需要本機 Docker，**不需要 `.env`**）。
-  這句話在 2026-10-01 刪掉 `BackendApplicationTests`（`abfad28`）之後才真正成立——它是純 `@SpringBootTest`，
-  靠本機 compose 的 5432 ＋ 已載入的 `DB_*` 才會過，CI 第一次跑就抓到
-- **CI（P2.5-07，2026-10-01；P3.5-06 改跑 `check`，2026-10-26，commit `da537d7`）：** `.github/workflows/ci.yml`，`ubuntu-latest` + `actions/checkout@v7` +
-  `actions/setup-java@v6`（`temurin` / `21` / `cache: gradle`）→ step `Run checks`：`./gradlew check`（`working-directory: backend`）。
+  新的整合測試一律繼承 `IntegrationTestBase`：純 `@SpringBootTest` 會去連本機 compose 的 5432，在 CI 上失敗
+- **CI（P2.5-07，2026-10-01；P3.5-06 改跑 `check`，2026-10-26，commit `da537d7`）：** `.github/workflows/ci.yml`，`ubuntu-latest` + `actions/checkout` +
+  `actions/setup-java`（`temurin` / `21` / `cache: gradle`；action 都釘 commit SHA，P4.5-04）→ step `Run checks`：`./gradlew check`（`working-directory: backend`）。
   **job 名維持 `test`＝ required check 的名字**：ruleset 按名字等，改 job 名 → PR 永遠 `Expected — Waiting for status to be reported`（bypass list 空 → 誰都不能合併），
   要改名必須同時改 ruleset。step 名可隨意改。熱 cache 實測：`check` 99s vs `test` 95s（+4s）；本機 `--profile` 新增 task 合計 1.8s
   （`spotlessJava` 1.26s > `jacocoTestCoverageVerification` 0.58s；覆蓋率的記錄成本早在 `test` 期間付了）。
@@ -136,7 +136,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   🔴 **Actions cache 地雷（2026-10-26 實測）：** ① 超過 7 天沒被存取的 cache 會被清掉（10/15 → 10/26 → miss：`Run tests` 163s vs 熱 95s，含重新下載 Gradle 本體）；
   ② cache 有 scope：run 只讀得到自己 ref（PR 是 `refs/pull/N/merge`）與 base branch（`main`）的 cache——PR #8 讀不到 PR #7 存的（`gh cache list --json ref` 可查）。
   → 比較 CI 時間前先確認兩邊 cache 狀態一致（log 的 `Cache hit for:`／`cache is not found`）；不一致時用 `gh run rerun <id>` 在熱 cache 下重跑基準。
-  `ubuntu-latest` 自 2026-10-19 起陸續改指 Ubuntu 26（run annotation）；10/26 的 run 仍是 `ubuntu-24.04`——行為或時間突變時先看 log 的 `Image:`／`Version:`
+  `ubuntu-latest` 現在是 Ubuntu 26.04（2026-11-12 的 run；10/26 還是 24.04）——行為或時間突變時先看 log 的 `Image:`／`Version:`
   **`main` 有 ruleset `protect main branch`（id `24262736`，2026-10-01 學習者建立）**：只能經 PR（approvals 0）、
   allowed merge methods 只有 **Merge**、required check `test`、禁 force push 與刪除、bypass list 空、**不**要求 linear history。
   驗證方式：`gh api repos/San-Zero/url-shortener/rules/branches/main`（建立 ≠ 生效，要查套用到分支的規則）。
@@ -147,9 +147,10 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   CI 跑 `check`（P3.5-06，`da537d7`），
   門檻與格式都由 required check `test` 擋下合併（格式的紅燈實驗已做；覆蓋率門檻沒做紅燈實驗，同一機制）
 - **ArchUnit：** `archunit-junit5:1.5.1`（聚合包；只加 `archunit` 核心會缺 `@AnalyzeClasses`/`@ArchTest`，
-  只有 api 沒 engine 會 0 測試綠燈）。engine 以 JUnit Platform 1.14.4 編譯，Boot 3.5.11 BOM 釘在 1.12.2，實測可跑。
-  規則在 `backend/src/test/.../architecture/ArchitectureTest.java`：security filter 不得 `beMetaAnnotatedWith(Component)`、
-  domain 不依賴 `org.springframework..`
+  只有 api 沒 engine 會 0 測試綠燈）。規則在 `backend/src/test/.../architecture/ArchitectureTest.java`，目前五條：
+  `domain_has_no_spring`、`security_filters_must_not_be_components`、`application_does_not_depend_on_infrastructure`、
+  `domain_does_not_depend_on_outer_layers`、`no_name_service_lookups`（擋 `InetAddress` 的 `getHostName`／`getByName` 這類會查 DNS 的呼叫）。
+  ArchUnit 讀 bytecode：沒用到的 import 不算依賴，mutation 要真的用到那個型別
 
 ## 交接紀錄
 
