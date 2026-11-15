@@ -103,7 +103,7 @@ Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION
 
 ## Deploy a new version
 
-1. Merge the change into `main`. CI runs `test`, then `image` builds on an ARM runner and pushes `ghcr.io/san-zero/url-shortener:sha-<first 7 chars of the merge commit>` and `latest`.
+1. Merge the change into `main`. CI runs `test` and `smoke` (`scripts/smoke.sh` against a fresh Compose stack); only when both pass does `image` build on an ARM runner and push `ghcr.io/san-zero/url-shortener:sha-<first 7 chars of the merge commit>` and `latest`.
 2. Check that the `image` job is green. The run's **Summary** shows *Deploy values*: `IMAGE_TAG=…` and `IMAGE_DIGEST=…`. Copy both lines from there — never look the digest up from the tag later: a tag pushed again would give you a different image.
 3. On the VM:
 
@@ -125,6 +125,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
 ```
 
 Use GET, not `curl -I`: the security rules permit only GET on short codes, so a HEAD request gets `401` (B-18). If the register check returns `201`, registration is open and an account was just created — find out why, then delete it in psql (see [Take down a link](#take-down-a-link) for how to connect): `DELETE FROM users WHERE email = 'deploy-check@example.com';`.
+
+These checks cover only what CI cannot see: Cloudflare, the origin certificate, the production override and the VM. The full main flow already ran against this commit in CI (`image` waits for `smoke`), and it must not run here: registration is closed in production, so `scripts/smoke.sh` would stop at step 1 with `403` — and even with registration open, every run would leave an account and a link in the production database.
 
 5. Record what is running now — a rollback reads it back:
 

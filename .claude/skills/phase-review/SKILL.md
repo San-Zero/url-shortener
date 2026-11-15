@@ -28,7 +28,7 @@ description: |
 
 ## Startup Procedure（照順序）
 
-1. 讀 `CLAUDE.md` → `.claude/skills/backend-tutor/PROJECT-NOTES.md` → `.claude/skills/backend-tutor/references/traps.md`（已知地雷，避免重複報）
+1. 讀 `CLAUDE.md` → `.claude/skills/backend-tutor/PROJECT-NOTES.md` → `.claude/skills/backend-tutor/references/traps.md` 的「仍然有效」一節（已知地雷，避免重複報；「已修」與第三節不用整節讀，查到相關區域時用 `find-notes.sh`）
    → 最新一份 `docs/code-review-*.md`（格式範本＋前次 findings 是否已修）
    → `docs/url-shortener-analysis.md`（確認哪個 phase 剛結束、哪些 checkbox 已勾）
 2. `git log --oneline <上次 review 日期>..HEAD` 圈出本次審查範圍（新增／修改了什麼）
@@ -64,7 +64,8 @@ description: |
 
 1. **Findings → 任務**：修復型開新的 hardening 小節追加進 `analysis.md`
    （沿用編號慣例：Phase N 之後＝ `PN.5-XX`，附 §F 參照）；前瞻／選修型續 `B-NN` 進 Backlog
-2. **新地雷 → `.claude/skills/backend-tutor/references/traps.md`**（一行一雷，附 §F 與任務 ID）
+2. **新地雷 → `.claude/skills/backend-tutor/references/traps.md` 的「仍然有效」**（一行一雷，附 §F 與任務 ID；有任務的放第一小節）。
+   重驗時發現已修的：整條搬到「已修」並標任務、日期、commit（該檔檔頭的維護規則）
 3. **向學習者回報**：總評一句話＋findings 數量與最高嚴重度＋建議的下一堂課（通常是 F1）
 
 ## Anti-patterns

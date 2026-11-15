@@ -13,7 +13,8 @@
 - [ ] **Migration 紀律**：舊 migration 檔零改動（append-only）；新 schema 變更有對應 `V<n>`；
       新表／新查詢欄位有沒有該建的索引（但別重複 UNIQUE 隱含的索引——F5 的教訓）
 - [ ] **測試對層**：新功能有測試、且測在對的層（mock 測邏輯、整合測接縫——單元測不到 DB 約束）
-- [ ] **地雷重驗**：`.claude/skills/backend-tutor/references/traps.md` 逐條看是否仍成立／已修（已修就更新該檔）
+- [ ] **地雷重驗**：`.claude/skills/backend-tutor/references/traps.md` 的「仍然有效」一節逐條看是否仍成立；已修的搬到「已修」，
+      事實過時的就地改掉（照該檔檔頭的維護規則）
 - [ ] **Repo 衛生**：垃圾檔、`.env` 是否入版控、換行字元假 diff（`git diff --ignore-cr-at-eol` 判別）
 - [ ] **不變式的每條寫入路徑**（2026-10-16 §F1 的教訓）：對每個宣稱的不變式（唯一性、命名空間、擁有權），列出**所有**會讓它變假的寫入路徑，
       逐條確認有檢查——「我在 X 檢查過」不等於「它不可能變假」。筆記裡的宣稱也要用這個方法驗
@@ -28,6 +29,11 @@
 - [ ] **規則檔對照 repo**：`CLAUDE.md` 與 `.claude/skills/**` 寫到的路徑、指令、版本、服務清單，逐項對照現況（`git ls-files`、兩個 compose 檔、
       `ci.yml`、`build.gradle.kts`）。過時的直接改掉（這些檔不在 `backend/src`）；兩個規則檔說法不同、而且牽涉禁止事項時，列進報告讓學習者決定
 - [ ] **依賴支援期與更新機制**（§F4@11-09）：框架版本是否仍在 OSS 支援期（endoflife.date）、離最新 patch 多遠；Dependabot 是否涵蓋 build 工具、每個 Dockerfile 的 base image、GitHub Actions
+- [ ] **身分查不到時的方向**（§F1@11-15）：每個「principal → 使用者」的查詢（`findByEmail`…），查不到時是拒絕還是繼續（`orElse(null)`）；同一個查詢的所有呼叫點方向要一致。
+      順便查測試有沒有靠「不存在的使用者」建資料——那代表某條路徑 fail open
+- [ ] **欄位值域**（§F3@11-15）：長度以外，時間與數值欄位對照下游型別的值域（`ZonedDateTime` 年份到 9 位數、PostgreSQL `timestamptz` 到 294276 年）；用超出範圍的值實測，看是 400 還是 500
+- [ ] **繞過 app 的寫入與還原**（§F2@11-15）：runbook 裡每個直接改資料庫的步驟（SQL 修資料、下架、還原），是否處理了 cache 與其他層的狀態；還原流程是否整條在新機器上走過、RTO 是否有數字
+- [ ] **proxy 轉傳的 header 逐項列舉**（§F4@11-15）：app 相信的每個 forwarded header（`For`／`Proto`／`Host`／`Port`），proxy 是否都明確覆蓋或清空；有沒有程式用請求的 host 組絕對網址
 - [ ] **設定值在啟動時驗證**（§F3@10-27）：每個 `@Value`／properties 的數值，0 與負數會不會啟動成功、到第一個請求才壞；guard 加在使用點時，檢查同一個值的**其他**使用點
 
 ## Phase 2.5 結束（驗七個修復「修對了沒」——修錯比沒修更難察覺）

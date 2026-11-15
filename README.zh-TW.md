@@ -4,7 +4,7 @@
 
 **線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。線上版暫時關閉註冊；想試完整的 API，請照[快速開始](#快速開始docker-compose)在本機跑。
 
-一個用 **Java 21 / Spring Boot 3.5** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查。
+一個用 **Java 21 / Spring Boot 3.5** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查，再對完整的 Compose stack 跑一遍主要流程。
 
 **技術棧：** Java 21 · Spring Boot 3.5（Web、Security、Data JPA、Data Redis、Validation、Actuator）· PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5、Mockito、Testcontainers、ArchUnit · Gradle（Kotlin DSL）、Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
 
@@ -97,33 +97,23 @@ curl -fsS http://127.0.0.1/readyz
 
 `DB_*` 和 `JWT_SECRET` 沒設定時，Compose 會拒絕啟動（空的 `JWT_SECRET=` 也算沒設定）。請求經過 `127.0.0.1:80` 的 Nginx；app 自己的 port 不對外，Actuator 的 `8081` 也不對外。所有對外的 port 都只綁 `127.0.0.1`。
 
-走一遍主要流程：
+用 smoke 腳本走一遍主要流程（需要 `curl` 和 `jq`）。它會依序執行下表的每一步、檢查每個狀態碼，遇到第一個不符的就停下來：
 
 ```bash
-# 1. 註冊，然後登入
-curl -s -X POST http://127.0.0.1/api/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
-curl -s -X POST http://127.0.0.1/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
-TOKEN='<登入回應裡的 accessToken>'
-
-# 2. 建立一個帶 alias 的連結
-curl -s -X POST http://127.0.0.1/api/urls \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"originalUrl":"https://example.com/docs","customAlias":"docs"}'
-
-# 3. 打開它（302），再看統計
-curl -si http://127.0.0.1/docs | head -n 5
-curl -s http://127.0.0.1/api/urls/docs/stats -H "Authorization: Bearer $TOKEN"
-
-# 4. 停用它（204）；之後轉址回 410
-curl -si -X DELETE http://127.0.0.1/api/urls/docs -H "Authorization: Bearer $TOKEN" | head -n 1
-curl -si http://127.0.0.1/docs | head -n 1
+scripts/smoke.sh                        # 預設打 http://127.0.0.1；第一個參數可以換成別的 base URL
 ```
 
-點擊是非同步記錄的，所以統計可能比轉址晚一點點才更新。
+| 步驟 | 請求 | 預期 |
+|---|---|---|
+| 1 | `POST /api/auth/register` | `201` |
+| 2 | `POST /api/auth/login`（回傳 `accessToken`） | `200` |
+| 3 | `POST /api/urls`，帶 `customAlias` | `201` |
+| 4 | `GET /{alias}` | `302` |
+| 5 | `GET /api/urls/{alias}/stats` | `200` |
+| 6 | `DELETE /api/urls/{alias}` | `204` |
+| 7 | 再一次 `GET /{alias}` | `410` |
+
+每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用）。不要拿它打線上版：那裡關閉了註冊，第 1 步會回 `403`。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
 
 ## 本機開發
 
@@ -145,7 +135,7 @@ set -a; source ../.env; set +a          # Spring 不會自己讀 .env
 ```bash
 cd backend
 ./gradlew test             # 單元、slice、整合測試
-./gradlew check            # 測試 + Spotless 格式檢查（CI 跑的就是這個）
+./gradlew check            # 測試 + Spotless 格式檢查（CI 的 test job 跑的就是這個）
 ./gradlew spotlessApply    # 自動排版
 ```
 

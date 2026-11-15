@@ -103,7 +103,7 @@ compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少�
 
 ## 部署新版
 
-1. 把改動 merge 進 `main`。CI 先跑 `test`，接著 `image` 在 ARM 機器上 build，推送 `ghcr.io/san-zero/url-shortener:sha-<merge commit 的前 7 碼>` 和 `latest`。
+1. 把改動 merge 進 `main`。CI 會跑 `test` 和 `smoke`（對一套全新的 Compose stack 跑 `scripts/smoke.sh`），兩個都通過，`image` 才會在 ARM 機器上 build，推送 `ghcr.io/san-zero/url-shortener:sha-<merge commit 的前 7 碼>` 和 `latest`。
 2. 確認 `image` job 是綠的。打開那次執行的 **Summary**，*Deploy values* 會列出 `IMAGE_TAG=…` 和 `IMAGE_DIGEST=…`，兩行都從這裡複製。不要事後再用 tag 去查 digest：tag 如果被重新推送過，查到的就是另一個 image。
 3. 在 VM 上：
 
@@ -125,6 +125,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
 ```
 
 要用 GET，不要用 `curl -I`：安全規則對短碼只放行 GET，HEAD 請求會拿到 `401`（B-18）。如果註冊那條回 `201`，代表註冊是開著的，而且剛剛建立了一個帳號——先查出原因，再到 psql 刪掉它（怎麼連線見[下架一條連結](#下架一條連結)）：`DELETE FROM users WHERE email = 'deploy-check@example.com';`。
+
+這幾條只檢查 CI 看不到的部分：Cloudflare、origin 憑證、正式環境的 override 和 VM。完整的主要流程已經在 CI 對這個 commit 跑過（`image` 會等 `smoke`），而且不能在這裡跑：正式環境關閉了註冊，`scripts/smoke.sh` 會停在第 1 步、回 `403`；就算註冊開著，每跑一次也會在正式資料庫留下一個帳號和一條連結。
 
 5. 記下現在跑的是哪一版，退版時會讀它：
 
