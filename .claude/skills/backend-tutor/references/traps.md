@@ -3,16 +3,29 @@
 > `PROJECT-NOTES.md` 的一部分。不要整份讀：在 repo 根目錄跑 `bash .claude/skills/backend-tutor/find-notes.sh '<任務編號或類別名>'`，只讀相關條目。例外：phase-review 的地雷重驗要逐條讀完。
 > 維護規則：一個地雷一個頂層 bullet，附 §F 與任務編號；修掉的就地標記或刪除。
 
-## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）、`docs/code-review-2026-10-27.md`（標「§F@10-27」者）與 `docs/code-review-2026-11-09.md`（標「§F@11-09」者））
+## 已知地雷與設計債（教案素材；細節、教學切入問題、驗收標準見 `docs/code-review-2026-07-08.md`（§F 編號無日期者）、`docs/code-review-2026-10-16.md`（標「§F@10-16」者）、`docs/code-review-2026-10-27.md`（標「§F@10-27」者）、`docs/code-review-2026-11-09.md`（標「§F@11-09」者）與 `docs/code-review-2026-11-15.md`（標「§F@11-15」者））
 
-- ~~🟠 **IPv6 下 per-IP 限流失效**~~ → **P4.5-01 已修（2026-11-10，commit `e04bc98`，筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；正式站待部署）**。原文：（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
-- ~~🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**~~ → **P4.5-02 已修（2026-11-10，commit `221b765`；正式站待部署）**，決策見架構決策區「點擊資料與 redirect 防濫用」。原文：（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
-- ~~🟠 **`originalUrl` 無長度上限**~~ → **P4.5-03 已修（2026-11-12，commit `f50a431`，筆記 `P4.5-03-original-url-length-limit.md`；正式站待部署）**，決策見架構決策區「`originalUrl` 長度上限」。原文：（§F3@11-09 → **P4.5-03**）：本機實測 ≈4.5 KB → 201 但經 nginx **502**（`proxy_buffer_size` 預設一個 page＝4 KB）、≈9 KB → Tomcat `HeadersTooLargeException` 500；**失敗的 redirect 仍記點擊**（點擊在回應寫出前記錄）。
+- 🟠 **帳號列不見後，有效的 token 仍能建立無主連結**（§F1@11-15 → **P4.6-01**）：`UrlService.generateShortUrl:57` `orElse(null)` → 201、`user_id NULL`、任何人用 API 都停用不了（本機實測）；`deactivate`／stats 同一個查詢卻是 403。
+  `ON DELETE SET NULL` → **刪帳號不會下架對方的連結**。至少 3 個整合測試（`ForwardedHeaders`／`RequestIdHeader`／`StructuredLogging`）用不存在的 `nobody@example.com` 建資料，修好會紅
+- 🟠 **正式環境還原沒演練過；大綱沒處理 Redis 與還原點之後的下架**（§F2@11-15 → **P4.6-03**）：Redis 有 volume＋預設 RDB（`save 3600 1 300 100 60 10000`）→ cache 撐得過重啟與 DB 還原，最長 12h 與 DB 不一致；
+  還原點之後的停用會復活。本機 mini 演練（posix repo、amd64）：還原到全新 volume（`pgdata` 不存在也行）→ timeline 2 → `check`／backup 通過；序列還原後往前跳（WAL 每次預記 32 個值），但遺失區間超過 32 次 `nextval` 就不夠 → `setval` 仍必要
+- 🟡 **`expiresAt` 沒有上限**（§F3@11-15 → **P4.6-02**）：`+300000-01-01T00:00:00Z` → PostgreSQL `timestamp out of range`（SQLState 22008）→ 500；帶 alias → 被 B-10 的猜測翻成 409 `duplicate-alias`。
+  「上限沒對齊下游」家族第四次，第一次是**值域**不是長度（`ZonedDateTime` 年份到 9 位數、`timestamptz` 到 294276 年）
+- 🧭 **nginx 沒有覆蓋 `X-Forwarded-Host`／`X-Forwarded-Port`**（§F4@11-15 → **B-24**，B-07 之前）：`native` 讓 `RemoteIpValve` 也讀這兩個（Boot 3.5.16 預設值），client 帶的值會變成 `getServerName()`。
+  今天沒有程式讀它 → 無法實測、沒有錯誤結果。`$host` 也是 client 的 `Host`（沒有 `server_name`）→ 絕對網址的網域要從設定來
+- 🧭 **cache 不保護 miss 路徑**（§F5@11-15 → 併入 **B-05**）：不存在的 code 每次 2 條 `SELECT`；已停用／過期的連結每次查 DB 後 410、不快取 → 熱門連結被停用的那一刻流量全數轉到 PostgreSQL。沒量過，先量再決定負面快取
+- 🟡 **nginx 只在啟動時解析 `app`**（review 11-15 其他觀察，隔離實測）：單純重建 app 會拿回同一個 IP（所以部署一直沒事）；中間若有別的容器（`vault-copy`、`nginx -t` 的臨時容器）先拿走那個 IP → app 換 IP → **502**，要 `--force-recreate nginx`
+- 🟡 **`psql -c "A; B"` 是同一個交易**（review 11-15 mini 演練踩到；psql 文件：一個 `-c` 裡的多個語句以單一交易執行）：`insert …; select pg_switch_wal();` 寫在同一個 `-c` 時，那筆 insert 沒出現在還原結果裡
+  （推論：commit 寫在切換之後的 WAL 檔，而那個檔沒封存；未另外驗證）——做 WAL／封存實驗時每個語句各用一個 `-c`
+
+- ~~🟠 **IPv6 下 per-IP 限流失效**~~ → **P4.5-01 已修（2026-11-10，commit `e04bc98`，筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；正式站已部署 2026-11-12 `sha-10f322b`）**。原文：（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
+- ~~🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**~~ → **P4.5-02 已修（2026-11-10，commit `221b765`；正式站已部署 2026-11-12 `sha-10f322b`）**，決策見架構決策區「點擊資料與 redirect 防濫用」。原文：（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
+- ~~🟠 **`originalUrl` 無長度上限**~~ → **P4.5-03 已修（2026-11-12，commit `f50a431`，筆記 `P4.5-03-original-url-length-limit.md`；正式站已部署 2026-11-12 `sha-10f322b`）**，決策見架構決策區「`originalUrl` 長度上限」。原文：（§F3@11-09 → **P4.5-03**）：本機實測 ≈4.5 KB → 201 但經 nginx **502**（`proxy_buffer_size` 預設一個 page＝4 KB）、≈9 KB → Tomcat `HeadersTooLargeException` 500；**失敗的 redirect 仍記點擊**（點擊在回應寫出前記錄）。
   spring-web 6.2.16 `HttpHeaders:1370-1371` `setLocation` 用 `toASCIIString()` → 中文 1 字＝9 個 header 字元 → 要量編碼後長度（長度單位家族第三次：P3.5-04、P3.6-01）
 - 🟡 **`@MaxUrlLength(2048)` 的前提寫在別的檔案**（P4.5-03，2026-11-12）：2,048 成立是因為 nginx `proxy_buffer_size` 用預設值（這台一個 page＝4 KB，`docker/nginx/default.conf` 沒設）且 `Location` 以外的回應 header 只有約 350 bytes（實測 302 整個 header 2,401 bytes，餘裕約 1.7 KB）。
   之後加大的回應 header（CSP、多個 `Set-Cookie`）或調高上限而沒同時調 nginx／Tomcat → 回到 502，沒有任何測試會紅（`ForwardedHeadersIntegrationTest` 等都不經 nginx）。P4.5-05 的 smoke script 可以順手釘住「最長合法網址經 nginx → 302」。
 - 🟡 **點擊的語意＝「對有效連結發出請求」，不是「成功抵達」**（P4.5-03）：`clickService.record` 在回應寫出前呼叫；nginx 的 502／504、訪客斷線、目的地掛掉 app 都看不到。`RedirectController` 只保證「`URI.create` 成功才記」（`redirectToOriginalUrl_shouldNotRecordClick_whenStoredUrlIsNotValidUri`）。別把 `URI.create` 搬回 `return` 裡。
-- ~~🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**~~ → **P4.5-04 repo 端已修（2026-11-12：3.5.16、Dependabot 四段＋7 天冷卻期、actions 釘 SHA、VM 釘 tag＋digest；正式站待部署、第一批 Dependabot PR 待看）**，決策見架構決策區「依賴更新與供應鏈釘選」。原文：（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
+- ~~🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**~~ → **P4.5-04 repo 端已修（2026-11-12：3.5.16、Dependabot 四段＋7 天冷卻期、actions 釘 SHA、VM 釘 tag＋digest；正式站已部署 2026-11-12 `sha-10f322b`、第一批 Dependabot PR #16／#17 已合併）**，決策見架構決策區「依賴更新與供應鏈釘選」。原文：（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
 - 🟡 **3.5 線之後的 Tomcat／Security 修補沒有人會送來**（P4.5-04）：Tomcat 版本寫在 Boot 的 BOM，3.5 不再出 patch、Boot major 被 Dependabot 忽略 → 在 B-21 之前，Dependabot 帶不來任何 BOM 管的修補。出大漏洞時只能 `extra["tomcat.version"]` 自己蓋（沒人測過的組合）或提前做 B-21。
 - 🟡 **釘選的兩個反直覺**（P4.5-04）：① `@v7` 這類浮動 tag 讓 Dependabot 的冷卻期完全失效——新版直接被用、不經 PR；冷卻期只保護釘 SHA 的 action。② Dockerfile 的 `FROM x:tag@sha256:…` 可能讓 base image 默默凍住：dependabot-core 的實驗開關 `docker_digest_only_update_suppression`（PR #15103）開啟時不開 digest-only PR。別「好心」替 `backend/Dockerfile` 加 digest（註解已寫在那裡）。
 

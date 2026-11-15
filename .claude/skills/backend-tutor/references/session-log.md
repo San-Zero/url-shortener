@@ -552,3 +552,7 @@
   **Step 2 完成（2026-11-13）：** register＋login 連跑兩次綠（學習者貼完整輸出）；**導師範本缺陷：`RUN=$(date +%s)` 同一秒連跑兩次撞名 → 409（導師在 scratchpad 實跑抓到，學習者兩次隔 20 分鐘沒遇到）→ 改 `RUN="$(date +%s)-$RANDOM"`**；
   第 2～4 步加上 `ALIAS=docs` → **紅燈驗收達成**：`FAIL create: expected 201, got 400`（invalid-alias）`exit=1`（學習者沒寫預測）。導師 scratchpad：`smoke-<RUN>` 全流程 201/200/201/302/200/204/410 連跑兩次綠。
   `scripts/smoke.sh` 是 `AM`（IntelliJ 建檔時 add 了空殼）→ commit 前要重新 `git add`。下一步 Step 3：alias 換成 `smoke-$RUN`、跑綠、commit。
+- **2026-11-15 全專案跨層審查（Phase 4.5 進行中，學習者要求提前做）：** `docs/code-review-2026-11-15.md`，5 個 findings（🟠×2、🟡×1、🧭×2）＋其他觀察；鎖定快取與交易、IP 信任鏈、JWT、備份還原。
+  `./gradlew check` 193/193（`ddee329`）。`/security-review`（`main...dev`＋暫存的 `scripts/smoke.sh`）無發現。新任務：**Phase 4.6**（P4.6-01 無主連結、P4.6-02 `expiresAt` 上限、P4.6-03 正式環境還原演練）、**B-24**（forwarded header）、B-05 補 miss 路徑。
+  實測：本機 compose（F1、F3；資料已清，`urls_id_seq` 157 → 160）、隔離的臨時容器（pgBackRest mini 還原演練、nginx 上游 IP）；沒有對正式站送請求。
+  這次重新算過 P4-04 接受的 evict 競態：需要「key 當下不在 cache」，熱門連結的命中路徑不寫 cache → 維持接受。前緣不變：**P4.5-05**（進行中）→ P4.5-06 → P4.6-01。
