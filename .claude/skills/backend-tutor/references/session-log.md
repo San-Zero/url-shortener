@@ -539,3 +539,16 @@
   **Jackson 2.19.4 → 2.21.4（minor 跳版；3.5.13 release notes 的 Attention Required：Jackson 團隊停止支援 2.19／2.20）**、Netty 4.1.131 → 4.1.135、pgjdbc 42.7.10 → 42.7.11、
   Logback 1.5.32 → 1.5.34、Lombok 1.18.42 → 1.18.46、Caffeine 3.2.3 → 3.2.4；Lettuce 6.6.0、Flyway 11.7.2、Testcontainers 1.21.4 不變。
   Boot 本身和專案有關的修補：`EndpointRequest`（#49648、#49885、#50095；`SecurityConfig:55-56` 有用）。3.5.16 本身只升了 Spring AMQP／Data／Integration。
+- **P4.5-05 進行中**（開課 2026-11-12，跳過暖身；學習者問「能不能全部交給導師」→ 導師給分工選項（任務沒有 `backend/src` 檔案）→ 學習者選「照正常教學流程」＝學習者自己寫；筆記草稿 `P4.5-05-executable-docs-smoke-script.md`）。
+  步驟（Step 2 開頭重排：原表「2 換 alias → 3 腳本先用 `docs` 跑紅」自相矛盾，導師更正）：1 根因（為什麼兩次沒抓到）→ 2 `scripts/smoke.sh` 照抄 README 現況 → 跑紅 → 3 換 alias（README 兩份＋腳本）→ 跑綠 → 4 決策：誰在什麼時候跑它 → 實作 → PROJECT-NOTES → 5 README／`deploy.md` 引用腳本＋筆記。
+  **Step 1 完成：** 時間線（`docs` 進 `RESERVED` 2026-08-12 `90976ae`；README 寫下 2026-11-07 `7917731`）→ 「怎麼通過檢查」選 B（沒人跑過）對、沒寫理由 → 導師補推論。
+  「怎樣讓 README 壞掉時變紅」**選 C（code review 多看一眼）→ 少一個事實：README 已被看過三次（`7917731`、`bda0f90` 逐行改 main flow、`49ee957`）**→ 追蹤表＋直接給答案 B；「為什麼不是 D（MockMvc 測試）」導師補（程式碼是對的、測試碰不到 README 文字）。
+  驗收填空（共同根因／為什麼修機制）**答「我不知道」→ 拆成兩題選擇題，兩題都選 B 對。**
+  **Step 3 備忘：** 新 alias 的條件（不在 `RESERVED`、可預見的未來不會被加——`RESERVED` 的成員都是路徑名稱）；提醒 Step 3 的重跑問題（alias／email 唯一 → 409、登入限流 5 分鐘內 429）。
+  **Step 2 進行中：** `set -e` 題選 B 對（curl 4xx 也 exit 0）、`-f` 題選 B 對（410 是正確結果、302 vs 200 分不出）、`shift 2` 預測題選 B 對；骨架（`expect` 函式＋register）第一次跑 409（本機 DB 已有 `alice@example.com`，學習者貼了完整輸出、沒寫預測）。
+  **學習者說看不懂 `shift 2`、`"$@"`、`BASE` 那行** → 位置參數＋兩張追蹤表；「刪掉 `shift 2` 會怎樣」選 C（bash 報錯）→ 少一個事實：bash 不解讀 curl 的參數 → 導師在 scratchpad 實跑（`201`／`register` 被當主機，13 秒）→ 懂。
+  可重跑題選 B（時間戳）對、沒理由 → 導師補（C：軟刪除不釋放 alias，失敗只往後挪一步；A：清掉本機資料、正式站不可能）。「腳本用 `smoke-<ts>` 後抓得到 README 的錯值嗎」**選 A（會）→ 錯，和 Step 1 的 D 同一個坑**（腳本不讀 README）→ 追蹤表。
+  **決策（學習者，2026-11-13）：README 只留一份——main flow 改成指向 `scripts/smoke.sh`＋步驟表（端點、預期狀態碼），指令只在腳本裡（選 A，導師推薦；沒寫理由 → 導師補：兩份必分岔；B 靠人對照＝失敗兩次的機制；C 抽 README 區塊、中英兩份維護成本高）。** → Step 3 只改腳本的 alias；README 兩份在 Step 5 改。
+  **Step 2 完成（2026-11-13）：** register＋login 連跑兩次綠（學習者貼完整輸出）；**導師範本缺陷：`RUN=$(date +%s)` 同一秒連跑兩次撞名 → 409（導師在 scratchpad 實跑抓到，學習者兩次隔 20 分鐘沒遇到）→ 改 `RUN="$(date +%s)-$RANDOM"`**；
+  第 2～4 步加上 `ALIAS=docs` → **紅燈驗收達成**：`FAIL create: expected 201, got 400`（invalid-alias）`exit=1`（學習者沒寫預測）。導師 scratchpad：`smoke-<RUN>` 全流程 201/200/201/302/200/204/410 連跑兩次綠。
+  `scripts/smoke.sh` 是 `AM`（IntelliJ 建檔時 add 了空殼）→ commit 前要重新 `git add`。下一步 Step 3：alias 換成 `smoke-$RUN`、跑綠、commit。
