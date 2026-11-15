@@ -4,7 +4,7 @@
 
 **Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Registration on the live site is temporarily closed; to try the whole API, run it locally with the [Quick start](#quick-start-docker-compose).
 
-A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request.
+A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request, then runs the main flow against the full Compose stack.
 
 **Stack:** Java 21 · Spring Boot 3.5 (Web, Security, Data JPA, Data Redis, Validation, Actuator) · PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5, Mockito, Testcontainers, ArchUnit · Gradle (Kotlin DSL), Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
 
@@ -97,33 +97,23 @@ curl -fsS http://127.0.0.1/readyz
 
 Compose refuses to start until `DB_*` and `JWT_SECRET` are set (an empty `JWT_SECRET=` counts as missing). Requests go through Nginx on `127.0.0.1:80`; the app's own port is not published, and neither is the Actuator port `8081`. Every published port binds to `127.0.0.1`.
 
-Try the main flow:
+Try the main flow with the smoke script (needs `curl` and `jq`). It runs the steps below, checks every status code, and stops at the first one that differs:
 
 ```bash
-# 1. Register, then log in
-curl -s -X POST http://127.0.0.1/api/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
-curl -s -X POST http://127.0.0.1/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
-TOKEN='<accessToken from the login response>'
-
-# 2. Create a link with an alias
-curl -s -X POST http://127.0.0.1/api/urls \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"originalUrl":"https://example.com/docs","customAlias":"docs"}'
-
-# 3. Follow it (302), then read its stats
-curl -si http://127.0.0.1/docs | head -n 5
-curl -s http://127.0.0.1/api/urls/docs/stats -H "Authorization: Bearer $TOKEN"
-
-# 4. Deactivate it (204); the redirect now returns 410
-curl -si -X DELETE http://127.0.0.1/api/urls/docs -H "Authorization: Bearer $TOKEN" | head -n 1
-curl -si http://127.0.0.1/docs | head -n 1
+scripts/smoke.sh                        # http://127.0.0.1 by default; another base URL can be passed as the first argument
 ```
 
-Clicks are recorded asynchronously, so the stats may lag the redirect by a moment.
+| Step | Request | Expected |
+|---|---|---|
+| 1 | `POST /api/auth/register` | `201` |
+| 2 | `POST /api/auth/login` (returns `accessToken`) | `200` |
+| 3 | `POST /api/urls` with a `customAlias` | `201` |
+| 4 | `GET /{alias}` | `302` |
+| 5 | `GET /api/urls/{alias}/stats` | `200` |
+| 6 | `DELETE /api/urls/{alias}` | `204` |
+| 7 | `GET /{alias}` again | `410` |
+
+Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it). Don't point it at the live site: registration is closed there, so step 1 returns `403`. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
 
 ## Local development
 
@@ -145,7 +135,7 @@ set -a; source ../.env; set +a          # Spring does not read .env itself
 ```bash
 cd backend
 ./gradlew test             # unit, slice and integration tests
-./gradlew check            # tests + Spotless format check (what CI runs)
+./gradlew check            # tests + Spotless format check (CI's test job)
 ./gradlew spotlessApply    # format the code
 ```
 
