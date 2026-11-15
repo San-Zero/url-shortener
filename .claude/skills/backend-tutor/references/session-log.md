@@ -539,7 +539,7 @@
   **Jackson 2.19.4 → 2.21.4（minor 跳版；3.5.13 release notes 的 Attention Required：Jackson 團隊停止支援 2.19／2.20）**、Netty 4.1.131 → 4.1.135、pgjdbc 42.7.10 → 42.7.11、
   Logback 1.5.32 → 1.5.34、Lombok 1.18.42 → 1.18.46、Caffeine 3.2.3 → 3.2.4；Lettuce 6.6.0、Flyway 11.7.2、Testcontainers 1.21.4 不變。
   Boot 本身和專案有關的修補：`EndpointRequest`（#49648、#49885、#50095；`SecurityConfig:55-56` 有用）。3.5.16 本身只升了 Spring AMQP／Data／Integration。
-- **P4.5-05 已完成**（2026-11-12 – 11-15，跳過暖身；筆記 `P4.5-05-executable-docs-smoke-script.md`；commits `c421ae7`、`7943b2d`＋Step 5 的文件 commit（學習者）；PR #20 合併由學習者做；checkbox 待學習者自己勾；前緣 → **P4.5-06**。開課時學習者問「能不能全部交給導師」→ 導師給分工選項（任務沒有 `backend/src` 檔案）→ 學習者選「照正常教學流程」＝學習者自己寫；筆記草稿 `P4.5-05-executable-docs-smoke-script.md`）。
+- **P4.5-05 已完成**（2026-11-12 – 11-15，跳過暖身；筆記 `P4.5-05-executable-docs-smoke-script.md`；commits `c421ae7`、`7943b2d`＋Step 5 的文件 commit（學習者）；PR #20 學習者合併（merge commit `66d0364`，2026-11-15 15:10Z）；`main` CI run 43728408591：`smoke` 15:13:00、`test` 15:13:56 → `image` 15:14:02 才開始（`needs: [test, smoke]` 首次在 `main` 生效），全綠、未部署；checkbox 學習者已勾（`06af7ca`）；前緣 → **P4.5-06**。開課時學習者問「能不能全部交給導師」→ 導師給分工選項（任務沒有 `backend/src` 檔案）→ 學習者選「照正常教學流程」＝學習者自己寫；筆記草稿 `P4.5-05-executable-docs-smoke-script.md`）。
   步驟（Step 2 開頭重排：原表「2 換 alias → 3 腳本先用 `docs` 跑紅」自相矛盾，導師更正）：1 根因（為什麼兩次沒抓到）→ 2 `scripts/smoke.sh` 照抄 README 現況 → 跑紅 → 3 換 alias（README 兩份＋腳本）→ 跑綠 → 4 決策：誰在什麼時候跑它 → 實作 → PROJECT-NOTES → 5 README／`deploy.md` 引用腳本＋筆記。
   **Step 1 完成：** 時間線（`docs` 進 `RESERVED` 2026-08-12 `90976ae`；README 寫下 2026-11-07 `7917731`）→ 「怎麼通過檢查」選 B（沒人跑過）對、沒寫理由 → 導師補推論。
   「怎樣讓 README 壞掉時變紅」**選 C（code review 多看一眼）→ 少一個事實：README 已被看過三次（`7917731`、`bda0f90` 逐行改 main flow、`49ee957`）**→ 追蹤表＋直接給答案 B；「為什麼不是 D（MockMvc 測試）」導師補（程式碼是對的、測試碰不到 README 文字）。
