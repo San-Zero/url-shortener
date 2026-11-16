@@ -24,7 +24,6 @@
 - 🧭 **nginx 沒有覆蓋 `X-Forwarded-Host`／`X-Forwarded-Port`**（§F4@11-15 → **B-24**，B-07 之前）：`native` 讓 `RemoteIpValve` 也讀這兩個（Boot 3.5.16 預設值），client 帶的值會變成 `getServerName()`。
   今天沒有程式讀它 → 無法實測、沒有錯誤結果。`$host` 也是 client 的 `Host`（沒有 `server_name`）→ 絕對網址的網域要從設定來
 - 🧭 **cache 不保護 miss 路徑**（§F5@11-15 → 併入 **B-05**）：不存在的 code 每次 2 條 `SELECT`；已停用／過期的連結每次查 DB 後 410、不快取 → 熱門連結被停用的那一刻流量全數轉到 PostgreSQL。沒量過，先量再決定負面快取
-- 🟡 **`jwt.expiration` 是無單位、無驗證的毫秒 `@Value Long`**（§F6@11-09 → **P4.5-06**）：`JWT_EXPIRATION=15` 啟動成功、登入後全部 401。搬進 `@ConfigurationProperties` 時 **`JWT_SECRET` 別跟著搬**（placeholder 字面值地雷 → 失去 P3.5-02 的 fail fast）
 - 🧭 **origin 接受任何 Cloudflare 帳號的流量**（review 11-09 其他觀察 → **B-22**，依 Cloudflare 文件、未實測）：SG 的 Cloudflare IP 範圍是所有客戶共用的 → zone 上的 edge 規則可被繞過；AOP 要用**自己 zone 的憑證**
 - 🟡 **3.5 線之後的 Tomcat／Security 修補沒有人會送來**（P4.5-04）：Tomcat 版本寫在 Boot 的 BOM，3.5 不再出 patch、Boot major 被 Dependabot 忽略 → 在 B-21 之前，Dependabot 帶不來任何 BOM 管的修補。出大漏洞時只能 `extra["tomcat.version"]` 自己蓋（沒人測過的組合）或提前做 B-21。
 - 🟡 **`POST /api/auth/**` 整段公開**（`SecurityConfig.java:60`；P2.5-01 修掉 `GET /api/urls/**` 之後留下的同型問題 → **B-01**）：
@@ -101,6 +100,10 @@
   ⑦ Spring 測試交易也認得 `jakarta.transaction.Transactional`（spring-test 6.2.16 `TransactionalTestExecutionListener:161` →
   spring-tx `AnnotationTransactionAttributeSource:86-90`），所以 import 錯了**不會報錯**，只是跟專案慣例不一致。
   ⑧ Mockito mock interface 時 `default` 方法也被 mock 掉（不執行實作）——把規則放進 port 的 `default` 方法會讓既有 stub 失效
+- **Spring Boot 的 `Duration` 簡寫只接受「一個數字＋一個單位」**（P4.5-06 Step 3 發現；`DurationStyle.SIMPLE`，Boot 3.5.16）：`299s`、`15m` 可以，**`4m59s`、`1h1s`、`1h30m` 不行** →
+  `IllegalArgumentException: '4m59s' is not a valid duration`，啟動照樣失敗（最外層點名屬性），但 **`rootCause()` 只有值、沒有屬性名**。
+  組合值用 ISO-8601（`PT4M59S`）。測試地雷：驗證規則的失敗案例用了組合寫法 → 空殼階段就紅（轉換錯誤，不是缺規則）＝**紅在錯的原因**；
+  斷言 `rootCause()` 含屬性名才把它抓出來。紅燈檢查點要核對失敗訊息，不只數量。
 - **`IntegrationTestBase` 的 `@Testcontainers` 是 no-op**（2026-10-01 P2.5-07 課中發現，未登記為任務）：
   它只管理 `@Container` 欄位，而這裡沒有任何 `@Container`（容器由 static block 手動 `start()`）。
   真正起作用的是容器欄位＋`@ServiceConnection`。拿掉行為不變；留著會誤導讀者（學習者就以為它是必要元件）
@@ -113,6 +116,7 @@
 - ~~🟠 **README main flow 用保留字 `docs` 當 alias → 第 2 步 400**~~ → **P4.5-05 已修（2026-11-15，commits `c421ae7`（腳本）、`7943b2d`（`smoke` job）＋README／`deploy.md`／CLAUDE.md；筆記 `P4.5-05-executable-docs-smoke-script.md`）**，決策見架構決策區「文件指令的執行機制」。守門：`scripts/smoke.sh` 由 CI 的 required `smoke` job 每個 PR 跑；README 只留步驟表＋指向腳本（**不要把可執行的 curl 加回 README**）。原文：（§F5@11-09 → **P4.5-05**）：B-18（`curl -sI` 沒跑過）之後**第二次**「文件指令沒被執行」→ 修機制（可執行的 smoke 腳本），不只修內容
   spring-web 6.2.16 `HttpHeaders:1370-1371` `setLocation` 用 `toASCIIString()` → 中文 1 字＝9 個 header 字元 → 要量編碼後長度（長度單位家族第三次：P3.5-04、P3.6-01）
 - ~~🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**~~ → **P4.5-04 repo 端已修（2026-11-12：3.5.16、Dependabot 四段＋7 天冷卻期、actions 釘 SHA、VM 釘 tag＋digest；正式站已部署 2026-11-12 `sha-10f322b`、第一批 Dependabot PR #16／#17 已合併）**，決策見架構決策區「依賴更新與供應鏈釘選」。原文：（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
+- ~~🟡 **`jwt.expiration` 是無單位、無驗證的毫秒 `@Value Long`**~~ → **P4.5-06 已修（2026-11-17，commit `659894e`，筆記 `P4.5-06-jwt-expiration-duration.md`）**，決策見架構決策區「JWT 設定分兩處讀」。守門：`JwtPropertiesTest`（`0`／`-5m`／`15`／`299s`、`3601s`／`15h` 啟動失敗）；secret 的 fail fast 只有 `env -u JWT_SECRET` 手動實測，**沒有自動測試**。原文：（§F6@11-09 → **P4.5-06**）：`JWT_EXPIRATION=15` 啟動成功、登入後全部 401。搬進 `@ConfigurationProperties` 時 **`JWT_SECRET` 別跟著搬**（placeholder 字面值地雷 → 失去 P3.5-02 的 fail fast）
 - ~~🟠 **註冊密碼 > 72 UTF-8 bytes → 500**（§F1@10-27 → **P3.6-01**）~~ → **P3.6-01 已修（2026-10-27，commit `27c4ca6`，筆記 `P3.6-01-password-length-units.md`）**。
   原問題：`@Size(max = 72)` 數 UTF-16 `char`，BCrypt（spring-security-crypto 6.5.8 `BCrypt:590,615-616`）數 UTF-8 bytes → `encode` 丟 `IllegalArgumentException` → catch-all 500。
   **定案：** `password` ＝ `@NotBlank`＋`@BcryptPassword`（72 UTF-8 bytes、`<=`、`getBytes(UTF_8)` 與 BCrypt 同換算；72 寫死在有名字的 constraint）＋`@Size(min = 8)`（政策，字元）。

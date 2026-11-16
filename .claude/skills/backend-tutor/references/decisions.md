@@ -13,6 +13,15 @@
   value 為 JSON `{"id","originalUrl"}`，TTL = min(URL 剩餘壽命, `cache.ttl` 預設 12h)。決策細節見下方「§F8 決策」。
   P3.6-03 起 `cache.ttl` 由 `CacheProperties`（`Duration`、`@DurationMin(seconds = 1)`）在啟動時驗證——下限是 1 **秒**因為有期限分支用 `toSeconds()`；
   有期限分支的 `if (ttl < 1)` 仍要留（守的是執行期的剩餘壽命，不是設定值）
+- **JWT 設定分兩處讀（P4.5-06，2026-11-16，學習者拍板選 A；`659894e`）：** `jwt.expiration` 搬進 `JwtProperties`（`Duration`、啟動時驗證）；**`jwt.secret` 留在 `@Value`**——`@Value` 經 `PropertySourcesPlaceholderConfigurer`（`ignoreUnresolvablePlaceholders = false`）找不到 `JWT_SECRET` 就丟例外，`@ConfigurationProperties` 的 `Binder` 寫死 `true`、保留字面值（Boot 3.5.16／Spring 6.2.19 bytecode 確認）。
+  學習者理由：「能接受 jwt 設定分兩處讀取；secret 這類從環境變數讀的值比較特別」，並要求在程式碼加註解說明。被否決：B（兩個都搬＋`@NotBlank`／`@Size(min = 32)`／擋 `${` 的 `@Pattern`——把框架給的防線換成自己寫的 regex）、C（都留 `@Value`＋`@PostConstruct` 手動 `if`）。
+  `@Value` 只擋「沒設」；空字串、太短由 jjwt `hmacShaKeyFor` 的 ≥ 32 bytes 擋。前提：yaml 的 `${JWT_SECRET}` 永遠不加預設值（P3.5-02）
+  **下限 `@DurationMin(minutes = 5)`（學習者拍板，理由「照 Keycloak 預設」）：** 擋 `0`／負數／無單位的 `15`／`900`／`3600`／`86400`（後兩者是「以為單位是秒」）。Keycloak 的 5 分鐘是 access token 預設值、AWS Cognito 的 5 分鐘是允許範圍的下限。代價（導師補）：不能設短於 5 分鐘；單元測試直接 `new` record 不經綁定驗證，不受影響。
+  **上限 `@DurationMax(hours = 1)`（學習者拍板，理由「最多只能被盜用 1 小時」）：** B-01 之前沒有登出／作廢，上限＝偷來的 token 最大可用時間；擋 `15h`／`1d`／`150m`。代價：B-01 之前登入最多維持 1 小時。**B-01 只能收緊、不能放寬**（長時間登入改由 refresh token 負責）。被否決：不設上限、`hours = 24`（`15h` 擋不住）。
+  **注入方式 B（學習者拍板）：** `JwtTokenProvider(@Value("${jwt.secret}") String secret, JwtProperties jwtProperties)`，在建構子算 `secretKey`、欄位 `final`、拿掉 `@PostConstruct init()`；
+  理由「和其他 Properties 統一（`RedisCacheService`、`RateLimitFilter` 都從建構子拿）」。被否決：A（`@Autowired` 欄位，測試繼續靠 `ReflectionTestUtils` 的字串欄位名）、C（混兩種注入）。
+  `@EnableConfigurationProperties` 加在 `SecurityConfig`（與 `RateLimitProperties` 並列）；建構子上方的兩行註解說明 secret 為什麼不搬（學習者要求）。
+  record 上的 `@DurationMin`／`@DurationMax` 只在綁定時檢查：單元測試直接 `new JwtProperties(...)` 不受限，規則本身由 `JwtPropertiesTest`（`ApplicationContextRunner`）守。
 - **Redirect 用 302 not 301：** 保留未來統計每次點擊的可能（301 會被瀏覽器快取、跳過 server）
 - **Alias 與 shortCode 共用查詢命名空間：** 建立時查兩欄（`existsByCustomAlias || existsByShortCode`），
   redirect 先查 `short_code` 再查 `custom_alias`

@@ -576,3 +576,18 @@
   新增〈檢查點與實驗〉〈通用流程在本專案的調整〉。`traps.md` 分成「仍然有效／已修／拆檔前的決策與查證」三節（條目原文照搬），刪 5 條、改寫 2 條；phase-review 改成只逐條讀第一節。
   `PROJECT-NOTES.md`、`CLAUDE.md` 更新過時的事實（程度、CI runner、ArchUnit 五條規則、`@SpringBootTest` 子類別數），`CLAUDE.md` 補上限流、點擊資料、輸入上限三段決策。
   **待學習者確認的三個判斷：** 暖身的新做法；交付物不在 `backend/src` 時開課先問分工；沒被要求不碰正式站。
+- **P4.5-06 已完成**（2026-11-16 – 11-17，跳過暖身；筆記 `P4.5-06-jwt-expiration-duration.md`；沒有教案，步驟由導師排；commits `659894e`（程式碼）、`d98b0b6`（筆記＋checkbox，學習者已勾）；前緣 → **P4.6-01**；未部署）。
+  步驟：1 現況（怎麼壞）→ 2 決策（放哪裡、`JWT_SECRET` 怎麼處理、上下限）→ 3 實作（測試紅 → 綠、yaml `15m`）→ 4 驗證 `env -u JWT_SECRET` 仍啟動失敗＋筆記。交付物全在 `backend/src` → 學習者寫，不問分工。
+  **Step 1 完成：** `JWT_EXPIRATION=30` 情境選 B（啟動成功、登入 200、下一個請求 401）對，**填空沒寫 → 導師補**；P3.6-03 可套用的做法選 A、B 對，「為什麼不是 C」自己答對（要等到登入才出錯）；
+  「只改 `Duration`、`15` 轉成什麼」選 B（15 ms）對。
+  導師查證：`DurationStyle` 實跑（見筆記附錄）；**審查 §F6 的情境「VM `.env` 加 `JWT_EXPIRATION=15`」單獨不會生效**——compose 只傳 `environment:` 列出的變數；生效路徑是 `bootRun` 或有人改 compose。
+  **Step 2 完成（2026-11-16）：** 「secret 搬進 record、沒設時拿到什麼」選 D（字面值）對；「之後 app 會怎樣」選 B（jjwt `WeakKeyException`）對 → 導師補「運氣：變數名 ≥ 32 bytes 就會通過」。學習者要求看 B 的改動 → 導師給 A／B 對照表；**學習者兩次表示不懂 `@Value` 為什麼一定擋**（第二次問「它擋的 secret 和 expiration 是一樣的嗎？」）→ 一行推論＋逐步追蹤表（兩層佔位符），確認題選 A 對 → 懂。**決策①選 A（只搬 expiration），理由與代價自己寫**，並提議在程式碼加註解；下限 `minutes = 5`（理由「照 Keycloak 預設」，代價沒寫 → 導師補）；上限 `hours = 1`（理由「最多只能被盜用 1 小時」）。三項寫進 `decisions.md`。
+  插曲：學習者要求檢查 P4.6 與 P4.5-06＋B-01 的衝突，考慮 P4.5 做完先做 B-01 → 導師分析：P4.5-06 是 B-01 的範本（教案 D6）、不衝突；P4.6-01（帳號不在的有效 token，若在 filter 查 DB 會打破 B-01「stateless」前提）建議在 B-01 前；P4.6-03（還原後作廢的 refresh token 會復活）建議在 B-01 後；P4.6-02 無關。建議順序 P4.5-06 → P4.6-01 → B-01 → P4.6-02 → P4.6-03，**交接時再請學習者定案**。
+  **Step 3 完成（2026-11-17，未 commit）：** 3-1 分類 10 個邊界值：9 個對、**漏放 `15`**（屬失敗組）→ 導師直接補。3-2 `JwtPropertiesTest`（11 個：太短 4、太長 2、範圍內 `@CsvSource` 4 含舊值 `900000`、預設 1）＋空殼 record → 7 紅。
+  3-3 加 `@DurationMin(minutes = 5) @DurationMax(hours = 1) @DefaultValue("15m")` 後**仍 2 紅**：導師出的 `4m59s`、`1h1s` 不是合法簡寫（導師失誤，見 PROJECT-NOTES）→ 改 `299s`、`3601s` → 全綠。
+  3-4 注入方式選 **B**（理由「和其他 Properties 統一」，見 decisions）；兩個單元測試改成 `new JwtTokenProvider(SECRET, new JwtProperties(EXPIRATION))`、拿掉 `ReflectionTestUtils`；yaml `15m`；`check` 綠（導師重跑）。
+  **建構子上方說明 secret 的註解第一次沒加**（自己在 Step 2 要求的）→ 提醒一次後補上。邊界題「直接 `new JwtProperties(Duration.ofMillis(15))`」選 B（正常建立）對，理由「只有在 Spring 啟動時才檢查」→ 導師精確化成「綁定 `@Validated` 的 properties bean 時」。
+  **Step 4 完成（2026-11-17）：** 預測「`env -u JWT_SECRET` bootRun」選 A（`Could not resolve placeholder`）對，實測輸出 `Could not resolve placeholder 'JWT_SECRET' in value "${JWT_SECRET}" <-- "${jwt.secret}"`（postgres／redis 先起來，否則 Flyway 先失敗）。
+  驗收第三條填空：①「正式環境的人看不到；沒寫單位也有 `@DurationMin` 擋」→ 導師精確化成「寫 `.env` 的人」；②「`@Value` 會擋下來；**`@Value`** 會把字面值當 secret」→ 第二個主詞寫錯（應為 `@ConfigurationProperties`），導師當筆誤直接修正、沒再追問——**quiz-me 候選題**（兩者對未解析佔位符的反應）。
+  commit 前 `git add backend/src` 把 `AM` 空殼換成完整內容；兩個 commit 都由學習者做。下一個任務的順序（P4.6-01 → B-01 → P4.6-02 → P4.6-03）**交接時請學習者定案**。
+  候選（未提）：P3.5-02 的 fail fast 沒有自動測試——若寫，`ApplicationContextRunner` 要加 `PropertyPlaceholderAutoConfiguration`，否則 context 的預設 resolver 是寬鬆的，`${jwt.secret}` 會照抄（未實測，教之前先驗證）。
