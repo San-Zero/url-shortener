@@ -589,5 +589,5 @@
   **建構子上方說明 secret 的註解第一次沒加**（自己在 Step 2 要求的）→ 提醒一次後補上。邊界題「直接 `new JwtProperties(Duration.ofMillis(15))`」選 B（正常建立）對，理由「只有在 Spring 啟動時才檢查」→ 導師精確化成「綁定 `@Validated` 的 properties bean 時」。
   **Step 4 完成（2026-11-17）：** 預測「`env -u JWT_SECRET` bootRun」選 A（`Could not resolve placeholder`）對，實測輸出 `Could not resolve placeholder 'JWT_SECRET' in value "${JWT_SECRET}" <-- "${jwt.secret}"`（postgres／redis 先起來，否則 Flyway 先失敗）。
   驗收第三條填空：①「正式環境的人看不到；沒寫單位也有 `@DurationMin` 擋」→ 導師精確化成「寫 `.env` 的人」；②「`@Value` 會擋下來；**`@Value`** 會把字面值當 secret」→ 第二個主詞寫錯（應為 `@ConfigurationProperties`），導師當筆誤直接修正、沒再追問——**quiz-me 候選題**（兩者對未解析佔位符的反應）。
-  commit 前 `git add backend/src` 把 `AM` 空殼換成完整內容；兩個 commit 都由學習者做。下一個任務的順序（P4.6-01 → B-01 → P4.6-02 → P4.6-03）**交接時請學習者定案**。
+  commit 前 `git add backend/src` 把 `AM` 空殼換成完整內容；兩個 commit 都由學習者做。**交接（2026-11-17）：順序學習者選 A＝P4.6-01 → B-01 → P4.6-02 → P4.6-03**（沒寫理由 → 導師補：P4.6-03 的還原演練要涵蓋 B-01 帶來的「作廢的 refresh token 復活」；接受的代價是 P4.6-02／03 晚一個任務，B-19 開放前仍須完成 P4.6-03）。`analysis.md` 的 Suggested order 那行沒改（要改的話由學習者決定）。
   候選（未提）：P3.5-02 的 fail fast 沒有自動測試——若寫，`ApplicationContextRunner` 要加 `PropertyPlaceholderAutoConfiguration`，否則 context 的預設 resolver 是寬鬆的，`${jwt.secret}` 會照抄（未實測，教之前先驗證）。
