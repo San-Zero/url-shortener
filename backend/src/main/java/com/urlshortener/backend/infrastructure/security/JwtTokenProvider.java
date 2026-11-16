@@ -3,8 +3,8 @@ package com.urlshortener.backend.infrastructure.security;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Date;
 import javax.crypto.SecretKey;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,16 +15,14 @@ public class JwtTokenProvider {
 
     private static final String USER_ID_CLAIM = "userId";
 
-    @Value("${jwt.secret}")
-    private String secret;
+    private final Duration expiration;
 
-    @Value("${jwt.expiration}")
-    private Long expiration;
+    private final SecretKey secretKey;
 
-    private SecretKey secretKey;
-
-    @PostConstruct
-    public void init() {
+    // secret 刻意不搬進 JwtProperties：@Value 找不到 JWT_SECRET 會啟動失敗，
+    // @ConfigurationProperties 卻會把 "${JWT_SECRET}" 字面值當成 secret 照常啟動（P3.5-02 的 fail fast 就沒了）
+    public JwtTokenProvider(@Value("${jwt.secret}") String secret, JwtProperties jwtProperties) {
+        this.expiration = jwtProperties.expiration();
         this.secretKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -33,7 +31,7 @@ public class JwtTokenProvider {
                 .subject(email)
                 .claim(USER_ID_CLAIM, userId)
                 .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + expiration))
+                .expiration(new Date(System.currentTimeMillis() + expiration.toMillis()))
                 .signWith(secretKey)
                 .compact();
     }

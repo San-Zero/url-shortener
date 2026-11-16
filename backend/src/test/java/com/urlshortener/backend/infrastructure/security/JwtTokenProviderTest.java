@@ -4,10 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import java.time.Duration;
 import java.util.Date;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * 驗 JwtTokenProvider 的 userId claim（P3-04 Step 3）：登入時把 userId 寫進 token，之後每個 request 不必為了 log 查 DB。
@@ -15,16 +14,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 public class JwtTokenProviderTest {
 
     private static final String SECRET = "test-secret-key-that-is-at-least-32-bytes!";
-    private static final long EXPIRATION = 900_000L; // 15 minutes
-
-    private final JwtTokenProvider jwtTokenProvider = new JwtTokenProvider();
-
-    @BeforeEach
-    public void setUp() {
-        ReflectionTestUtils.setField(jwtTokenProvider, "secret", SECRET);
-        ReflectionTestUtils.setField(jwtTokenProvider, "expiration", EXPIRATION);
-        jwtTokenProvider.init();
-    }
+    private static final Duration EXPIRATION = Duration.ofMinutes(15);
+    private final JwtTokenProvider jwtTokenProvider = new JwtTokenProvider(SECRET, new JwtProperties(EXPIRATION));
 
     /**
      * 新簽發的 token 同時帶 email（subject）與 userId。
@@ -55,7 +46,7 @@ public class JwtTokenProviderTest {
         return Jwts.builder()
                 .subject(email)
                 .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + EXPIRATION))
+                .expiration(new Date(System.currentTimeMillis() + EXPIRATION.toMillis()))
                 .signWith(Keys.hmacShaKeyFor(SECRET.getBytes()))
                 .compact();
     }
