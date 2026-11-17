@@ -15,8 +15,6 @@
 
 ### 有任務追蹤
 
-- 🟠 **帳號列不見後，有效的 token 仍能建立無主連結**（§F1@11-15 → **P4.6-01**）：`UrlService.generateShortUrl:57` `orElse(null)` → 201、`user_id NULL`、任何人用 API 都停用不了（本機實測）；`deactivate`／stats 同一個查詢卻是 403。
-  `ON DELETE SET NULL` → **刪帳號不會下架對方的連結**。至少 3 個整合測試（`ForwardedHeaders`／`RequestIdHeader`／`StructuredLogging`）用不存在的 `nobody@example.com` 建資料，修好會紅
 - 🟠 **正式環境還原沒演練過；大綱沒處理 Redis 與還原點之後的下架**（§F2@11-15 → **P4.6-03**）：Redis 有 volume＋預設 RDB（`save 3600 1 300 100 60 10000`）→ cache 撐得過重啟與 DB 還原，最長 12h 與 DB 不一致；
   還原點之後的停用會復活。本機 mini 演練（posix repo、amd64）：還原到全新 volume（`pgdata` 不存在也行）→ timeline 2 → `check`／backup 通過；序列還原後往前跳（WAL 每次預記 32 個值），但遺失區間超過 32 次 `nextval` 就不夠 → `setval` 仍必要
 - 🟡 **`expiresAt` 沒有上限**（§F3@11-15 → **P4.6-02**）：`+300000-01-01T00:00:00Z` → PostgreSQL `timestamp out of range`（SQLState 22008）→ 500；帶 alias → 被 B-10 的猜測翻成 409 `duplicate-alias`。
@@ -44,6 +42,7 @@
 
 ### 沒有任務追蹤（框架行為、環境、已接受的風險、測試地雷）
 
+- 🔴 **runbook SQL 的佔位字沒加引號、又和欄位同名 → 每一列都符合**（P4.6-01 Step 5，導師在臨時資料庫實測）：`WHERE user_id = USER_ID` 沒被替換時，PostgreSQL 把 `USER_ID` 當成欄位 `user_id`（不分大小寫）→ `user_id = user_id` → **停用了所有人的連結**，沒有任何錯誤。寫給人照抄的 SQL：佔位字一律放在引號裡（`'EMAIL'` 沒換 → 比對不到 → 0 列），或用一定會語法錯誤的形式（`<ID>`）；能用「會自我檢查」的條件（例如 `password_hash LIKE '!disabled%'`）把影響範圍鎖在前一步確認過的對象。
 - 🟡 **nginx 只在啟動時解析 `app`**（review 11-15 其他觀察，隔離實測）：單純重建 app 會拿回同一個 IP（所以部署一直沒事）；中間若有別的容器（`vault-copy`、`nginx -t` 的臨時容器）先拿走那個 IP → app 換 IP → **502**，要 `--force-recreate nginx`
 - 🟡 **`psql -c "A; B"` 是同一個交易**（review 11-15 mini 演練踩到；psql 文件：一個 `-c` 裡的多個語句以單一交易執行）：`insert …; select pg_switch_wal();` 寫在同一個 `-c` 時，那筆 insert 沒出現在還原結果裡
   （推論：commit 寫在切換之後的 WAL 檔，而那個檔沒封存；未另外驗證）——做 WAL／封存實驗時每個語句各用一個 `-c`
@@ -110,6 +109,8 @@
 
 ## 已修（碰到同一區域時用 find-notes 查；不要整節讀）
 
+- ~~🟠 **帳號列不見後，有效的 token 仍能建立無主連結**~~ → **P4.6-01 已修（2026-11-18，commit `60bf75a`＋測試 `133f271`＋runbook `c7e6b0e`，筆記 `P4.6-01-valid-token-missing-account.md`；正式站未部署）**，決策見架構決策區「token 有效、帳號不在」。守門：`MissingAccountIntegrationTest`（三端點同一個 401）、`UrlOwnershipIntegrationTest`（非擁有者 403＋`type`＋DB 仍啟用）、三個 service 測試的 `verifyNoInteractions`（先查帳號）。不要做：把 `getAuthenticatedUser` 改回 `orElse(null)`；在 handler 自組 401（格式只由 `problemWriter` 決定）；runbook 改成先 `DELETE` 帳號。原文：（§F1@11-15 → **P4.6-01**）：`UrlService.generateShortUrl:57` `orElse(null)` → 201、`user_id NULL`、任何人用 API 都停用不了（本機實測）；`deactivate`／stats 同一個查詢卻是 403。
+  `ON DELETE SET NULL` → **刪帳號不會下架對方的連結**。至少 3 個整合測試（`ForwardedHeaders`／`RequestIdHeader`／`StructuredLogging`）用不存在的 `nobody@example.com` 建資料，修好會紅
 - ~~🟠 **IPv6 下 per-IP 限流失效**~~ → **P4.5-01 已修（2026-11-10，commit `e04bc98`，筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；正式站已部署 2026-11-12 `sha-10f322b`）**。原文：（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
 - ~~🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**~~ → **P4.5-02 已修（2026-11-10，commit `221b765`；正式站已部署 2026-11-12 `sha-10f322b`）**，決策見架構決策區「點擊資料與 redirect 防濫用」。原文：（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
 - ~~🟠 **`originalUrl` 無長度上限**~~ → **P4.5-03 已修（2026-11-12，commit `f50a431`，筆記 `P4.5-03-original-url-length-limit.md`；正式站已部署 2026-11-12 `sha-10f322b`）**，決策見架構決策區「`originalUrl` 長度上限」。原文：（§F3@11-09 → **P4.5-03**）：本機實測 ≈4.5 KB → 201 但經 nginx **502**（`proxy_buffer_size` 預設一個 page＝4 KB）、≈9 KB → Tomcat `HeadersTooLargeException` 500；**失敗的 redirect 仍記點擊**（點擊在回應寫出前記錄）。
