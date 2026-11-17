@@ -379,6 +379,56 @@ curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/CODE        # 41
 
 The row stays and the code is never reused (soft delete, P4-04). Rehearsed on the local stack: after the `UPDATE` alone both codes still returned `302` from the cache; after the `DEL`, `410`.
 
+## Disable an account
+
+There is no admin API and no suspended state yet (B-25). To block an account — someone creating phishing links, for example — lock it first, then deactivate every link it owns, and do that again once its last access token has expired. **Never `DELETE` the user row:** `urls.user_id` is `ON DELETE SET NULL`, so the links would lose their owner — they would keep redirecting, and nothing would show who created them.
+
+**1. Lock the account.** Replace the password hash with a note. It does not look like BCrypt, so every login fails (the app logs `Encoded password does not look like BCrypt`), and the row records when and why. Note the time: step 3 counts from here.
+
+```bash
+# VM
+cd ~/url-shortener
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+```sql
+BEGIN;
+UPDATE users SET password_hash = '!disabled YYYY-MM-DD REASON'   -- keep the '!disabled' prefix: step 2 checks it
+  WHERE email = lower('EMAIL')
+  RETURNING id, email;     -- exactly one row → COMMIT; anything else → ROLLBACK
+COMMIT;
+```
+
+Tokens issued before the lock keep working for up to 15 minutes (`jwt.expiration`), and the account still exists, so it can create links until they expire.
+
+**2. Deactivate all of its links and delete their cache keys.** As with a single link, a cached link keeps redirecting until its entry expires. The `UPDATE` touches only an account locked in step 1, so a misspelled email or a skipped step 1 changes nothing and prints `0`. Keep the placeholder inside the quotes: an unquoted placeholder that matches a column name (`WHERE user_id = USER_ID`) compares the column with itself and matches every row — in the rehearsal it deactivated every user's links. That is why this step finds the account by its quoted email, not by an id.
+
+```bash
+# VM, ~/url-shortener; replace EMAIL inside the SQL
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtX -v ON_ERROR_STOP=1' > /tmp/disable-keys.txt <<'SQL'
+WITH d AS (
+  UPDATE urls SET is_active = false
+   WHERE user_id = (SELECT id FROM users
+                     WHERE email = lower('EMAIL') AND password_hash LIKE '!disabled%')
+  RETURNING short_code, custom_alias
+)
+SELECT 'url:v2:' || short_code FROM d
+UNION ALL
+SELECT 'url:v2:' || custom_alias FROM d WHERE custom_alias IS NOT NULL;
+SQL
+wc -l < /tmp/disable-keys.txt     # cache keys: one per link plus one per alias; 0 → check the email and step 1
+xargs -r docker compose exec -T redis redis-cli DEL < /tmp/disable-keys.txt     # how many of them were cached
+curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/disable-keys.txt | cut -d: -f3)"   # 410
+```
+
+It covers every link the account owns, already deactivated ones included, so running it again is harmless.
+
+**3. Fifteen minutes after step 1, run step 2 again.** It catches the links created with a token issued before the lock. After that the account can do nothing: it cannot log in, and every token it held has expired.
+
+When B-01 adds refresh tokens, this procedure must also revoke the account's refresh tokens (B-01 adds that step); when B-25 adds a suspended state, it replaces step 1.
+
+Rehearsed on a throwaway PostgreSQL + Redis: step 2 deactivated the locked account's links (one with an alias) and deleted their keys, left another user's link and keys alone, and printed `0` for an unlocked account and for the unchanged placeholder; the second run caught a link added after the first. Rehearsed on the local stack (2026-11-18): after step 1, login returned `401` and the app logged the BCrypt warning; the first run of step 2 found 3 keys (two links and an alias), deleted 3, and all three codes returned `410`; a link created afterwards with the token from before the lock returned `302` until the second run (4 keys, 1 deleted), then `410`.
+
 ## Logs
 
 ```bash
@@ -396,4 +446,4 @@ docker compose logs app --tail 50       # JSON lines; search by requestId
 - **Manual deploys:** tag edit and `scp` by hand (B-15).
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
 - **No destination screening:** links are not checked against threat intelligence (B-11). Registration is temporarily closed, so today only the admin's account can create links.
-- **No admin tools:** taking down someone else's link is the manual procedure in [Take down a link](#take-down-a-link).
+- **No admin tools:** taking down someone else's link or blocking an account is a manual procedure — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account). There is no suspended state (B-25).

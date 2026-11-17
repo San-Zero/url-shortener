@@ -379,6 +379,56 @@ curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/CODE        # 41
 
 資料列會留著，code 也永遠不會再被使用（soft delete，P4-04）。已經在本機演練過：只跑 `UPDATE` 時，兩個 code 都還是從快取回 `302`；跑完 `DEL` 之後變成 `410`。
 
+## 停用帳號
+
+沒有管理員 API，也還沒有「停權」狀態（B-25）。要封鎖一個帳號（例如有人在大量建立釣魚連結），先鎖住帳號，再停用他所有的連結，等他手上最後一顆 access token 過期後再停用一次。**不要 `DELETE` 帳號那一列：** `urls.user_id` 是 `ON DELETE SET NULL`，他的連結會失去擁有者——照常轉址，而且再也查不出是誰建的。
+
+**1. 鎖住帳號。** 把密碼 hash 換成一段說明。它看起來不像 BCrypt，所以每次登入都會失敗（app 會記一行 `Encoded password does not look like BCrypt`），這一列也記下了何時、為什麼被封鎖。記下現在的時間：第 3 步從這裡開始算。
+
+```bash
+# VM
+cd ~/url-shortener
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+```sql
+BEGIN;
+UPDATE users SET password_hash = '!disabled YYYY-MM-DD 原因'   -- 開頭的 '!disabled' 要留著：第 2 步會檢查它
+  WHERE email = lower('EMAIL')
+  RETURNING id, email;     -- 剛好一列 → COMMIT；其他情況 → ROLLBACK
+COMMIT;
+```
+
+鎖住之前發出的 token 最多還能用 15 分鐘（`jwt.expiration`），帳號也還在，所以 token 過期前他還能建立連結。
+
+**2. 停用他所有的連結，刪掉快取 key。** 和下架單一連結一樣：已經被快取的連結會繼續轉址，直到快取過期。`UPDATE` 只會動到第 1 步鎖住的帳號，所以 email 打錯、或跳過了第 1 步，什麼都不會改，印出 `0`。佔位字要留在引號裡：沒加引號、又剛好和欄位同名的佔位字（`WHERE user_id = USER_ID`）會變成「欄位等於自己」，每一列都符合——演練時它停用了所有人的連結。所以這一步用加了引號的 email 找帳號，不用 id。
+
+```bash
+# VM，~/url-shortener；把 SQL 裡的 EMAIL 換掉
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtX -v ON_ERROR_STOP=1' > /tmp/disable-keys.txt <<'SQL'
+WITH d AS (
+  UPDATE urls SET is_active = false
+   WHERE user_id = (SELECT id FROM users
+                     WHERE email = lower('EMAIL') AND password_hash LIKE '!disabled%')
+  RETURNING short_code, custom_alias
+)
+SELECT 'url:v2:' || short_code FROM d
+UNION ALL
+SELECT 'url:v2:' || custom_alias FROM d WHERE custom_alias IS NOT NULL;
+SQL
+wc -l < /tmp/disable-keys.txt     # 快取 key 數：每條連結一個，有 alias 再多一個；0 → 檢查 email 和第 1 步
+xargs -r docker compose exec -T redis redis-cli DEL < /tmp/disable-keys.txt     # 其中有幾個真的在快取裡
+curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/disable-keys.txt | cut -d: -f3)"   # 410
+```
+
+它涵蓋這個帳號的每一條連結（包括已經停用的），所以重跑沒有副作用。
+
+**3. 第 1 步滿 15 分鐘後，再跑一次第 2 步。** 這次會掃到他用「鎖住之前拿到的 token」建立的連結。之後這個帳號什麼都做不了：不能登入，手上的 token 也全部過期了。
+
+B-01 加入 refresh token 之後，這個流程還要作廢他的 refresh token（B-01 會補上這一步）；B-25 加入停權狀態之後，第 1 步會換成設定停權。
+
+已經在臨時的 PostgreSQL＋Redis 演練過：第 2 步停用了被鎖帳號的連結（其中一條有 alias）並刪掉它們的 key，另一個使用者的連結和 key 都沒動到；帳號沒鎖、或佔位字沒換時都印出 `0`；第二次執行掃到了第一次之後才新增的連結。也在本機 stack 演練過（2026-11-18）：第 1 步之後登入回 `401`，app 記下了 BCrypt 的警告；第一次跑第 2 步找到 3 個 key（兩條連結＋一個 alias）、刪掉 3 個，三個 code 都回 `410`；之後用鎖住前拿到的 token 建的連結回 `302`，直到第二次執行（4 個 key、刪掉 1 個）後變成 `410`。
+
 ## Log
 
 ```bash
@@ -396,4 +446,4 @@ nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請�
 - **手動部署：** 要手動改 tag、手動 `scp`（B-15）。
 - **只有一個 instance：** 每次部署、重開機都會短暫中斷；限流額度存在記憶體裡（B-02）。
 - **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。註冊暫時關閉，所以目前只有管理者自己的帳號能建立連結。
-- **沒有管理工具：** 要下架別人的連結，只能照[下架一條連結](#下架一條連結)手動操作。
+- **沒有管理工具：** 下架別人的連結、封鎖帳號都只能手動操作——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。還沒有停權狀態（B-25）。
