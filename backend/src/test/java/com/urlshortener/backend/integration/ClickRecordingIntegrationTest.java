@@ -6,8 +6,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
-import com.urlshortener.backend.application.dto.CreateUrlResponse;
+import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.infrastructure.persistence.SpringDataUrlRepository;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,9 @@ public class ClickRecordingIntegrationTest extends IntegrationTestBase {
     @Autowired
     UrlService urlService;
 
+    @Autowired
+    UserService userService;
+
     // generateShortUrl 的回應沒有 id → 用 short code 回查 DB 取得 url_id
     @Autowired
     SpringDataUrlRepository urlRepo;
@@ -68,10 +72,12 @@ public class ClickRecordingIntegrationTest extends IntegrationTestBase {
         //      那幾段壞掉時這裡也會紅，誤導你去查錯地方
         //   ② 避開限流：POST /api/urls 有 rate limit（容量 10），而計數器在共用的 context 裡、所有測試共享
         // email 對不到任何使用者 → userId 為 null（urls.user_id 允許 null），不影響這個測試
-        CreateUrlResponse createUrlResponse = urlService.generateShortUrl(
-                new CreateUrlRequest("https://example.com", null, null), "nobody@example.com");
+        String email = "redirect-should-record@example.com";
+        userService.register(new RegisterRequest(email, "password123"));
 
-        String shortCode = createUrlResponse.getShortCode();
+        String shortCode = urlService
+                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), email)
+                .getShortCode();
 
         Long urlId = urlRepo.findByShortCode(shortCode).orElseThrow().getId();
 
@@ -101,10 +107,12 @@ public class ClickRecordingIntegrationTest extends IntegrationTestBase {
     @Test
     void redirect_shouldTruncateUserAgent_whenUserAgentExceedsLimit() throws Exception {
         // ── Arrange ──────────────────────────────
-        CreateUrlResponse createUrlResponse = urlService.generateShortUrl(
-                new CreateUrlRequest("https://example.com", null, null), "nobody@example.com");
+        String email = "redirect-should-truncate@example.com";
+        userService.register(new RegisterRequest(email, "password123"));
 
-        String shortCode = createUrlResponse.getShortCode();
+        String shortCode = urlService
+                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), email)
+                .getShortCode();
 
         Long urlId = urlRepo.findByShortCode(shortCode).orElseThrow().getId();
         String userAgent = "a".repeat(512) + "b".repeat(7488); // 共 8000，審查實測的長度

@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
+import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.application.service.UserService;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,12 +30,17 @@ public class ForwardedHeadersIntegrationTest extends IntegrationTestBase {
     UrlService urlService;
 
     @Autowired
+    UserService userService;
+
+    @Autowired
     JdbcTemplate jdbcTemplate;
 
     @Test
     void redirect_shouldRecordClientIpFromXForwardedFor_whenPeerIsInternalProxy() {
+        String email = "redirect-should-record-client-ip@example.com";
+        userService.register(new RegisterRequest(email, "password123"));
         String shortCode = urlService
-                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), "nobody@example.com")
+                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), email)
                 .getShortCode();
 
         HttpHeaders headers = new HttpHeaders();

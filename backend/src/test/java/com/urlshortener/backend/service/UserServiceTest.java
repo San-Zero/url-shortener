@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UserService;
+import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
@@ -165,5 +166,24 @@ public class UserServiceTest {
         // 確認有跑 BCrypt，而且 hash 是 encode 的產物：
         //   改回 orElseThrow → matches 沒被呼叫 → 紅；改成寫死的假字串 → 參數對不上 → 紅。
         verify(passwordEncoder).matches("pw", "dummy_hash");
+    }
+
+    @Test
+    void getAuthenticatedUser_success() {
+        User stored = User.builder().id(1L).email("test@test.com").build();
+        when(userRepository.findByEmail("test@test.com")).thenReturn(Optional.of(stored));
+
+        User authenticatedUser = userService.getAuthenticatedUser("test@test.com");
+
+        assertThat(authenticatedUser.getId()).isEqualTo(stored.getId());
+        assertThat(authenticatedUser.getEmail()).isEqualTo(stored.getEmail());
+    }
+
+    @Test
+    void getAuthenticatedUser_unknownEmail_throws() {
+        when(userRepository.findByEmail("nobody@test.com")).thenReturn(Optional.empty());
+
+        assertThrows(
+                AuthenticatedUserNotFoundException.class, () -> userService.getAuthenticatedUser("nobody@test.com"));
     }
 }

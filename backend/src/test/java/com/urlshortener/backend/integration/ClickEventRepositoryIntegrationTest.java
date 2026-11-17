@@ -3,8 +3,9 @@ package com.urlshortener.backend.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
-import com.urlshortener.backend.application.dto.CreateUrlResponse;
+import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.port.ClickEventRepository;
 import com.urlshortener.backend.infrastructure.persistence.SpringDataUrlRepository;
 import java.time.Instant;
@@ -51,6 +52,9 @@ public class ClickEventRepositoryIntegrationTest extends IntegrationTestBase {
     UrlService urlService;
 
     @Autowired
+    UserService userService;
+
+    @Autowired
     SpringDataUrlRepository urlRepository;
 
     @Autowired
@@ -69,10 +73,12 @@ public class ClickEventRepositoryIntegrationTest extends IntegrationTestBase {
         jdbcTemplate.execute("SET LOCAL TIME ZONE 'Asia/Taipei'");
 
         // 建 URL 照 ClickRecordingIntegrationTest 的做法：直接呼叫 service（click_events.url_id 有 FK，必須真的有一筆 URL）
-        CreateUrlResponse createUrlResponse = urlService.generateShortUrl(
-                new CreateUrlRequest("https://example.com", null, null), "nobody@example.com");
+        String email = "count-by-url-id@example.com";
+        userService.register(new RegisterRequest(email, "password123"));
 
-        String shortCode = createUrlResponse.getShortCode();
+        String shortCode = urlService
+                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), email)
+                .getShortCode();
 
         Long urlId = urlRepository.findByShortCode(shortCode).orElseThrow().getId();
 

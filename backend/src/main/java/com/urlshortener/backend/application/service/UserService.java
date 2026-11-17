@@ -2,6 +2,7 @@ package com.urlshortener.backend.application.service;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
+import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
@@ -92,6 +93,18 @@ public class UserService {
         }
 
         return optionalUser.get();
+    }
+
+    /**
+     * 用 token 裡的 email 找出目前登入的使用者。需要身分的操作都經過這裡，「查不到怎麼辦」只有這一個答案。
+     *
+     * @throws AuthenticatedUserNotFoundException token 還有效、帳號卻已經不在（例如被刪除）；會被轉成和 token 過期一樣的 401
+     */
+    public User getAuthenticatedUser(String email) {
+        // 不做 normalize：email 來自 token，token 是用資料庫裡的 email（註冊時已轉小寫）簽發的
+        return userRepository
+                .findByEmail(email)
+                .orElseThrow(() -> new AuthenticatedUserNotFoundException("Authenticated user no longer exists."));
     }
 
     private static String normalizeEmail(String email) {

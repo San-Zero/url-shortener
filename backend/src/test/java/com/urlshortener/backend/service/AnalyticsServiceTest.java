@@ -9,12 +9,13 @@ import com.urlshortener.backend.application.dto.UrlStatsResponse;
 import com.urlshortener.backend.application.dto.UrlStatsResponse.Bucket;
 import com.urlshortener.backend.application.service.AnalyticsService;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.application.service.UserService;
+import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.ClickEventRepository;
-import com.urlshortener.backend.domain.port.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -56,15 +57,15 @@ public class AnalyticsServiceTest {
 
     // 共用骨架：只放「建立物件」，stub 留在各測試裡（同 UrlServiceTest 的規則）
     @Mock
-    ClickEventRepository clickEventRepository;
+    ClickEventRepository mockClickEventRepository;
 
     Clock clock;
 
     @Mock
-    UrlService urlService;
+    UrlService mockUrlService;
 
     @Mock
-    UserRepository userRepository;
+    UserService mockUserService;
 
     AnalyticsService analyticsService;
 
@@ -75,7 +76,7 @@ public class AnalyticsServiceTest {
         // ⚠️ clock 故意帶 Asia/Taipei（不是 UTC）：service 只能拿 clock 的「時間點」，時區必須自己明寫 UTC。
         //    若 service 誤寫成 LocalDate.now(clock)，今天會變成台北的 10/5 → 測試紅。守的是「以 UTC 切天」這條規則。
         clock = Clock.fixed(Instant.parse("2026-10-04T23:30:00Z"), ZoneId.of("Asia/Taipei"));
-        analyticsService = new AnalyticsService(clickEventRepository, clock, urlService, userRepository);
+        analyticsService = new AnalyticsService(mockClickEventRepository, clock, mockUrlService, mockUserService);
     }
 
     /**
@@ -98,18 +99,18 @@ public class AnalyticsServiceTest {
         Instant expectedFrom = Instant.parse("2026-09-28T00:00:00Z");
 
         // 連結屬於 OWNER、來查的也是 OWNER → 通過存取檢查，才走得到統計
-        when(urlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(urlOwnedBy(OWNER_ID)));
+        when(mockUrlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(urlOwnedBy(OWNER_ID)));
 
-        when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(owner()));
+        when(mockUserService.getAuthenticatedUser(OWNER_EMAIL)).thenReturn(owner());
 
         // 42 刻意和每日加總（3 + 5 = 8）不同：總數是「全部歷史」，不是近 7 天的加總。
         //   若有人改成把 dailyClicks 加起來當 total，這裡會紅
-        when(clickEventRepository.countByUrlId(URL_ID)).thenReturn(42L);
+        when(mockClickEventRepository.countByUrlId(URL_ID)).thenReturn(42L);
         // ⚠️ 靈魂：stub 用「確切值」，不用 any() —— stub 本身就是 from 的驗證，不需要 ArgumentCaptor。
         //    from 算錯 → 這行 stub 對不上 → Mockito 對未 stub 的 Map 方法回傳空 Map → 7 天全部補成 0 → 下面 3L / 5L 的斷言紅。
         //    所以 stub 的值必須「非零」：若只斷言「有 7 筆」，from 錯了照樣全 0、照樣綠（假綠）。
         // 只給兩天、中間留空 → 補零邏輯才會被測到（7 天都有資料的話，getOrDefault 改成 get 也照樣綠）
-        when(clickEventRepository.countByUrlIdGroupByDate(URL_ID, expectedFrom))
+        when(mockClickEventRepository.countByUrlIdGroupByDate(URL_ID, expectedFrom))
                 .thenReturn(Map.of(LocalDate.parse("2026-09-28"), 3L, LocalDate.parse("2026-10-02"), 5L));
 
         // ── Act ──────────────────────────────────
@@ -142,8 +143,8 @@ public class AnalyticsServiceTest {
     void getUrlStats_shouldDenyAndQueryNothing_whenRequesterIsNotOwner() {
         // ── Arrange ──────────────────────────────
         // 跟第 1 個測試只差一項：連結的擁有者是 OTHER，不是來查的 OWNER
-        when(urlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(urlOwnedBy(OTHER_ID)));
-        when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(owner()));
+        when(mockUrlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(urlOwnedBy(OTHER_ID)));
+        when(mockUserService.getAuthenticatedUser(OWNER_EMAIL)).thenReturn(owner());
 
         // ── Act + Assert ─────────────────────────
         // 只斷言例外型別，不斷言訊息文字：訊息改措辭不是行為改變，綁死文字會讓測試 over-specified
@@ -152,7 +153,7 @@ public class AnalyticsServiceTest {
         // ⚠️ 靈魂：權限檢查必須在「做事」之前。
         //    只斷言例外不夠 —— 若把檢查搬到統計查詢之後，例外照樣丟出，但被拒絕的請求已經消耗了兩條查詢。
         //    這行是唯一抓得到「檢查順序錯了」的斷言
-        verifyNoInteractions(clickEventRepository);
+        verifyNoInteractions(mockClickEventRepository);
     }
 
     /**
@@ -164,32 +165,30 @@ public class AnalyticsServiceTest {
     @Test
     void getUrlStats_shouldDenyAndQueryNothing_whenUrlHasNoOwner() {
         // ── Arrange ──────────────────────────────
-        when(urlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(urlOwnedBy(null)));
-        when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(owner()));
+        when(mockUrlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(urlOwnedBy(null)));
+        when(mockUserService.getAuthenticatedUser(OWNER_EMAIL)).thenReturn(owner());
 
         // ── Act + Assert ─────────────────────────
         assertThatThrownBy(() -> analyticsService.getUrlStats(CODE, OWNER_EMAIL))
                 .isInstanceOf(UrlAccessDeniedException.class);
-        verifyNoInteractions(clickEventRepository);
+        verifyNoInteractions(mockClickEventRepository);
     }
 
     /**
-     * 驗「token 有效，但 email 在 DB 找不到（例如帳號已刪除）」→ 403，與「不是擁有者」同一個例外、同一句訊息 —— 不讓對方分辨「帳號不存在」和「不是你的」。
+     * 驗「token 有效、帳號已不在」→ AuthenticatedUserNotFoundException（handler 轉成 401），而且在查 code 之前就丟出。
      *
-     * <p>守的是 service ② 用 orElseThrow。若改成照抄 UrlService.generateShortUrl 的 {@code .map(User::getId).orElse(null)}，
-     * 再加上 isOwnedBy 被改成 Objects.equals，兩個 null 就會被判定成「是擁有者」（縱深防禦：每一層都要自己正確）。
+     * <p>先查帳號，回應就和 code 存不存在無關：拿著這顆 token 的人只會知道「自己的帳號不在了」。
      */
     @Test
-    void getUrlStats_shouldDenyAndQueryNothing_whenRequesterNotFound() {
+    void getUrlStats_shouldThrowBeforeLookingUpCode_whenAuthenticatedUserIsGone() {
         // ── Arrange ──────────────────────────────
-        when(urlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(urlOwnedBy(OWNER_ID)));
-        // Optional.empty() 本來就是 Mockito 的預設值；明寫出來，讓「請求者找不到」這個情境一眼可見
-        when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.empty());
+        when(mockUserService.getAuthenticatedUser(OWNER_EMAIL))
+                .thenThrow(new AuthenticatedUserNotFoundException("Authenticated user no longer exists."));
 
         // ── Act + Assert ─────────────────────────
         assertThatThrownBy(() -> analyticsService.getUrlStats(CODE, OWNER_EMAIL))
-                .isInstanceOf(UrlAccessDeniedException.class);
-        verifyNoInteractions(clickEventRepository);
+                .isInstanceOf(AuthenticatedUserNotFoundException.class);
+        verifyNoInteractions(mockUrlService, mockClickEventRepository); // 先查帳號：連 code 都還沒查
     }
 
     /**
@@ -200,12 +199,13 @@ public class AnalyticsServiceTest {
     @Test
     void getUrlStats_shouldThrowNotFound_whenCodeDoesNotExist() {
         // ── Arrange ──────────────────────────────
-        when(urlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.empty());
+        when(mockUserService.getAuthenticatedUser(OWNER_EMAIL)).thenReturn(owner());
+        when(mockUrlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.empty());
 
         // ── Act + Assert ─────────────────────────
         assertThatThrownBy(() -> analyticsService.getUrlStats(CODE, OWNER_EMAIL))
                 .isInstanceOf(UrlNotFoundException.class);
-        verifyNoInteractions(clickEventRepository);
+        verifyNoInteractions(mockClickEventRepository);
     }
 
     /**
@@ -227,10 +227,10 @@ public class AnalyticsServiceTest {
                 .expiresAt(ZonedDateTime.parse("2026-01-01T00:00:00Z"))
                 .build();
 
-        when(urlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(expiredUrl));
-        when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(owner()));
+        when(mockUrlService.findByCodeIncludingExpired(CODE)).thenReturn(Optional.of(expiredUrl));
+        when(mockUserService.getAuthenticatedUser(OWNER_EMAIL)).thenReturn(owner());
 
-        when(clickEventRepository.countByUrlId(URL_ID)).thenReturn(42L);
+        when(mockClickEventRepository.countByUrlId(URL_ID)).thenReturn(42L);
         // 每日統計刻意不 stub：沒 stub 的 Map 方法回空 Map → 補成 7 個 0，不影響這個測試。
         // 統計算得對不對是第 1 個測試的事；這裡只證明「有拿到統計、沒被擋下」
 
