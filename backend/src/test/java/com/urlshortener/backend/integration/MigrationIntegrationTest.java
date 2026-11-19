@@ -22,4 +22,13 @@ public class MigrationIntegrationTest extends IntegrationTestBase {
         // anySatisfy 而非 allSatisfy：表名打錯得到空 list 時要紅，allSatisfy 會空真通過。
         assertThat(result).anySatisfy(def -> assertThat(def).endsWith("USING btree (url_id, clicked_at)"));
     }
+
+    @Test
+    public void refreshTokens_shouldHaveSeparateIndexesOnFamilyIdAndUserId() {
+        String sql = "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'refresh_tokens'";
+        List<String> result = jdbcTemplate.queryForList(sql, String.class);
+
+        assertThat(result).anySatisfy(def -> assertThat(def).endsWith("USING btree (family_id)"));
+        assertThat(result).anySatisfy(def -> assertThat(def).endsWith("USING btree (user_id)"));
+    }
 }
