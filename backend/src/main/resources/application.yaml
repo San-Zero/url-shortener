@@ -54,6 +54,9 @@ jwt:
   secret: ${JWT_SECRET}
   expiration: 15m
 
+refresh-token:
+  expiration: 7d
+
 cache:
   ttl: 12h
 

@@ -1,5 +1,6 @@
 package com.urlshortener.backend.infrastructure.security;
 
+import com.urlshortener.backend.application.config.RefreshTokenProperties;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 import org.springframework.boot.actuate.endpoint.web.WebServerNamespace;
@@ -16,7 +17,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 @Configuration
-@EnableConfigurationProperties({RateLimitProperties.class, JwtProperties.class})
+@EnableConfigurationProperties({RateLimitProperties.class, JwtProperties.class, RefreshTokenProperties.class})
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
