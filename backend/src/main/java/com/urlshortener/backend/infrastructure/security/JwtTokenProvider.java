@@ -1,5 +1,7 @@
 package com.urlshortener.backend.infrastructure.security;
 
+import com.urlshortener.backend.domain.model.User;
+import com.urlshortener.backend.domain.port.AccessTokenIssuer;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -11,7 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
-public class JwtTokenProvider {
+public class JwtTokenProvider implements AccessTokenIssuer {
 
     private static final String USER_ID_CLAIM = "userId";
 
@@ -24,6 +26,11 @@ public class JwtTokenProvider {
     public JwtTokenProvider(@Value("${jwt.secret}") String secret, JwtProperties jwtProperties) {
         this.expiration = jwtProperties.expiration();
         this.secretKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Override
+    public String issue(User user) {
+        return generateToken(user.getEmail(), user.getId());
     }
 
     public String generateToken(String email, long userId) {
