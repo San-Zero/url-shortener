@@ -7,9 +7,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.urlshortener.backend.application.dto.TokenPair;
+import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
-import com.urlshortener.backend.infrastructure.security.JwtTokenProvider;
 import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,7 +33,7 @@ public class AuthControllerTest {
     UserService userService;
 
     @MockitoBean
-    JwtTokenProvider jwtTokenProvider;
+    AuthService authService;
 
     @Test
     void register_shouldReturn403RegistrationClosed_whenRegistrationIsClosed() throws Exception {
@@ -46,5 +47,17 @@ public class AuthControllerTest {
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.type").value("/problems/registration-closed"))
                 .andExpect(jsonPath("$.title").value("Registration Closed"));
+    }
+
+    @Test
+    void login_shouldReturnAccessAndRefreshToken() throws Exception {
+        when(authService.login(any())).thenReturn(new TokenPair("access-jwt", "refresh-raw"));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"user@example.com\",\"password\":\"password123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("access-jwt"))
+                .andExpect(jsonPath("$.refreshToken").value("refresh-raw"));
     }
 }
