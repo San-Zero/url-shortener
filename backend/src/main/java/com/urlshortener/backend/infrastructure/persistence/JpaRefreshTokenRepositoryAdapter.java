@@ -2,6 +2,8 @@ package com.urlshortener.backend.infrastructure.persistence;
 
 import com.urlshortener.backend.domain.model.RefreshToken;
 import com.urlshortener.backend.domain.port.RefreshTokenRepository;
+import java.time.ZonedDateTime;
+import java.util.Optional;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -27,6 +29,16 @@ public class JpaRefreshTokenRepositoryAdapter implements RefreshTokenRepository 
         RefreshTokenEntity saved = refreshTokenRepository.save(entity);
 
         return toDomain(saved);
+    }
+
+    @Override
+    public int markUsed(String tokenHash, ZonedDateTime now) {
+        return refreshTokenRepository.markUsed(tokenHash, now);
+    }
+
+    @Override
+    public Optional<RefreshToken> findByTokenHash(String tokenHash) {
+        return refreshTokenRepository.findByTokenHash(tokenHash).map(this::toDomain);
     }
 
     private RefreshToken toDomain(RefreshTokenEntity entity) {
