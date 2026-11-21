@@ -107,6 +107,11 @@ public class UserService {
                 .orElseThrow(() -> new AuthenticatedUserNotFoundException("Authenticated user no longer exists."));
     }
 
+    // 回傳 Optional，讓呼叫者決定找不到資料後要怎麼處理
+    public Optional<User> findById(Long id) {
+        return userRepository.findById(id);
+    }
+
     private static String normalizeEmail(String email) {
         return email.toLowerCase(Locale.ROOT);
     }
