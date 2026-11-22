@@ -1,6 +1,7 @@
 package com.urlshortener.backend.interfaces.rest;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
+import com.urlshortener.backend.application.dto.RefreshRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.dto.RegisterResponse;
 import com.urlshortener.backend.application.dto.TokenPair;
@@ -74,6 +75,29 @@ public class AuthController {
     @PostMapping("/login")
     public TokenResponse login(@Valid @RequestBody LoginRequest request) {
         TokenPair tokens = authService.login(request);
+
+        return new TokenResponse(tokens.accessToken(), tokens.refreshToken());
+    }
+
+    @ResponseStatus(HttpStatus.OK)
+    @ApiResponse(
+            responseCode = "400",
+            description = "無效的請求，缺少必要欄位或格式錯誤",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ValidationProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "401",
+            description = "refresh token 無效、過期或已作廢",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
+    @SecurityRequirements // 公開：來換新的人，access token 通常已經過期
+    @PostMapping("/refresh")
+    public TokenResponse refresh(@Valid @RequestBody RefreshRequest request) {
+        TokenPair tokens = authService.refresh(request.refreshToken());
 
         return new TokenResponse(tokens.accessToken(), tokens.refreshToken());
     }

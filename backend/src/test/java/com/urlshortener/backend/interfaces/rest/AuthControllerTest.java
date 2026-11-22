@@ -1,6 +1,7 @@
 package com.urlshortener.backend.interfaces.rest;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -10,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.urlshortener.backend.application.dto.TokenPair;
 import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.application.service.UserService;
+import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
 import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
 import org.junit.jupiter.api.Test;
@@ -59,5 +61,43 @@ public class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").value("access-jwt"))
                 .andExpect(jsonPath("$.refreshToken").value("refresh-raw"));
+    }
+
+    @Test
+    void refresh_shouldReturnNewTokenPair() throws Exception {
+        when(authService.refresh("old-refresh")).thenReturn(new TokenPair("new-access", "new-refresh"));
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"old-refresh\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("new-access"))
+                .andExpect(jsonPath("$.refreshToken").value("new-refresh"));
+    }
+
+    @Test
+    void refresh_shouldReturn401InvalidRefreshToken_whenTokenIsRejected() throws Exception {
+        when(authService.refresh(any())).thenThrow(new InvalidRefreshTokenException());
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"bad-refresh\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("/problems/invalid-refresh-token"))
+                .andExpect(jsonPath("$.title").value("Invalid Refresh Token"))
+                .andExpect(jsonPath("$.detail").value("Refresh token is invalid, expired, or revoked."));
+    }
+
+    @Test
+    void refresh_shouldReturn400_whenTokenIsBlank() throws Exception {
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errors[0].field").value("refreshToken"));
+
+        verifyNoInteractions(authService);
     }
 }
