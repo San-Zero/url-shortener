@@ -45,15 +45,21 @@ public class AuthService {
 
     public TokenPair login(LoginRequest request) {
         User user = userService.login(request);
+
+        ZonedDateTime now = ZonedDateTime.now(clock);
+
+        return issueTokenPair(user, UUID.randomUUID(), now.plus(refreshTokenProperties.expiration()), now);
+    }
+
+    private TokenPair issueTokenPair(User user, UUID familyId, ZonedDateTime expiresAt, ZonedDateTime now) {
         String accessToken = accessTokenIssuer.issue(user);
         String raw = generateRawToken();
-        ZonedDateTime now = ZonedDateTime.now(clock);
 
         RefreshToken refreshToken = RefreshToken.builder()
                 .tokenHash(sha256Hex(raw))
                 .userId(user.getId())
-                .familyId(UUID.randomUUID())
-                .expiresAt(now.plus(refreshTokenProperties.expiration()))
+                .familyId(familyId)
+                .expiresAt(expiresAt)
                 .usedAt(null)
                 .revokedAt(null)
                 .createdAt(now)
