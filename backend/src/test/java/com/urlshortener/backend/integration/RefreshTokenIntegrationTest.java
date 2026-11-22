@@ -2,6 +2,7 @@ package com.urlshortener.backend.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
@@ -10,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +19,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 @AutoConfigureMockMvc
 public class RefreshTokenIntegrationTest extends IntegrationTestBase {
@@ -62,6 +65,82 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
                 .isEqualTo(1); // hash stored
         assertThat(jdbcTemplate.queryForObject(sql, Integer.class, refreshToken))
                 .isZero(); // raw token not stored
+    }
+
+    @Test
+    void refresh_shouldIssueWorkingAccessToken_andRotateWithinTheSameFamily() throws Exception {
+        String oldRefresh = loginAndGetRefreshToken();
+        String body = refresh(oldRefresh)
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String newAccess = JsonPath.read(body, "$.accessToken");
+        String newRefresh = JsonPath.read(body, "$.refreshToken");
+        assertThat(newRefresh).isNotEqualTo(oldRefresh);
+
+        // 新的 access token 真的能用：拿它去建一個短網址
+        mockMvc.perform(post("/api/urls")
+                        .header("Authorization", "Bearer " + newAccess)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"originalUrl\":\"https://example.com\"}"))
+                .andExpect(status().isCreated());
+
+        String sql = "SELECT family_id, expires_at, used_at FROM refresh_tokens WHERE token_hash = ?";
+        Map<String, Object> oldRow = jdbcTemplate.queryForMap(sql, sha256Hex(oldRefresh));
+        Map<String, Object> newRow = jdbcTemplate.queryForMap(sql, sha256Hex(newRefresh));
+
+        assertThat(oldRow.get("used_at")).isNotNull();
+        assertThat(newRow.get("used_at")).isNull();
+        assertThat(newRow.get("family_id")).isEqualTo(oldRow.get("family_id"));
+        assertThat(newRow.get("expires_at")).isEqualTo(oldRow.get("expires_at"));
+    }
+
+    @Test
+    void refresh_shouldReturn401_whenOldTokenIsReused() throws Exception {
+        String oldRefresh = loginAndGetRefreshToken();
+        refresh(oldRefresh).andExpect(status().isOk());
+
+        expectInvalidRefreshToken(refresh(oldRefresh));
+    }
+
+    @Test
+    void refresh_shouldReturn401_whenTokenIsExpired() throws Exception {
+        String oldRefresh = loginAndGetRefreshToken();
+
+        jdbcTemplate.update(
+                "UPDATE refresh_tokens SET expires_at = NOW() - INTERVAL '1 hour' WHERE token_hash = ?",
+                sha256Hex(oldRefresh));
+
+        expectInvalidRefreshToken(refresh(oldRefresh));
+    }
+
+    @Test
+    void refresh_shouldReturn401_whenTokenWasNeverIssued() throws Exception {
+        expectInvalidRefreshToken(refresh("never-issued-token"));
+    }
+
+    private String loginAndGetRefreshToken() throws Exception {
+        String body = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return JsonPath.read(body, "$.refreshToken");
+    }
+
+    private ResultActions refresh(String refreshToken) throws Exception {
+        return mockMvc.perform(post("/api/auth/refresh")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"refreshToken\":\"" + refreshToken + "\"}"));
+    }
+
+    private static void expectInvalidRefreshToken(ResultActions result) throws Exception {
+        result.andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.type").value("/problems/invalid-refresh-token"));
     }
 
     private static String sha256Hex(String raw) throws NoSuchAlgorithmException {
