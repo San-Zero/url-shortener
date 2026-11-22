@@ -6,12 +6,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.urlshortener.backend.application.service.AuthService;
+import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.infrastructure.persistence.SpringDataUserRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +40,9 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
 
     @Autowired
     JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    AuthService authService;
 
     private static final String EMAIL = "test@example.com";
     private static final String PASSWORD = "password"; // RegisterRequest 要求至少 8 字元、至多 72 UTF-8 bytes
@@ -118,6 +129,45 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     @Test
     void refresh_shouldReturn401_whenTokenWasNeverIssued() throws Exception {
         expectInvalidRefreshToken(refresh("never-issued-token"));
+    }
+
+    @Test
+    void refresh_shouldLetExactlyOneOfConcurrentRequestsSucceed() throws Exception {
+        String refreshToken = loginAndGetRefreshToken();
+
+        int threads = 8;
+        CountDownLatch startGate = new CountDownLatch(1);
+        List<Future<Boolean>> results = new ArrayList<>();
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            for (int i = 0; i < threads; i++) {
+                results.add(pool.submit(() -> {
+                    startGate.await(); // 全部先在這裡等
+                    try {
+                        authService.refresh(refreshToken);
+                        return true;
+                    } catch (InvalidRefreshTokenException e) {
+                        return false;
+                    }
+                }));
+            }
+            startGate.countDown(); // 同時放行
+        } // close() 會等所有工作做完
+
+        int successes = 0;
+        for (Future<Boolean> result : results) {
+            if (result.get()) {
+                successes++;
+            }
+        }
+        assertThat(successes).isEqualTo(1);
+
+        Integer familySize = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM refresh_tokens"
+                        + " WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = ?)",
+                Integer.class,
+                sha256Hex(refreshToken));
+        assertThat(familySize).isEqualTo(2); // 原本那張 + 唯一成功換到的那張
     }
 
     private String loginAndGetRefreshToken() throws Exception {
