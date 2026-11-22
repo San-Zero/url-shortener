@@ -2,6 +2,8 @@ package com.urlshortener.backend.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -13,6 +15,7 @@ import com.urlshortener.backend.application.dto.TokenPair;
 import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
+import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.model.RefreshToken;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.AccessTokenIssuer;
@@ -24,8 +27,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -138,6 +144,92 @@ public class AuthServiceTest {
                 .hasMessageContaining("Invalid credentials");
 
         verifyNoInteractions(mockAccessTokenIssuer, mockRefreshTokenRepository);
+    }
+
+    @Test
+    void refresh_shouldIssueNewPairInSameFamily_keepingOriginalExpiry() throws Exception {
+        String oldRaw = "old-raw-token";
+        String oldHash = sha256Hex(oldRaw);
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        UUID familyId = UUID.randomUUID();
+        ZonedDateTime originalExpiry = ZonedDateTime.parse("2026-10-08T00:00:00Z");
+        RefreshToken old = RefreshToken.builder()
+                .id(10L)
+                .tokenHash(oldHash)
+                .userId(1L)
+                .familyId(familyId)
+                .expiresAt(originalExpiry)
+                .createdAt(now.minusDays(3))
+                .usedAt(now)
+                .build();
+        User user = User.builder().id(1L).email("test@test.com").build();
+
+        when(mockRefreshTokenRepository.markUsed(oldHash, now)).thenReturn(1);
+        when(mockRefreshTokenRepository.findByTokenHash(oldHash)).thenReturn(Optional.of(old));
+        when(mockUserService.findById(1L)).thenReturn(Optional.of(user));
+        when(mockAccessTokenIssuer.issue(user)).thenReturn("new-access");
+
+        TokenPair pair = authService.refresh(oldRaw);
+
+        assertThat(pair.accessToken()).isEqualTo("new-access");
+        assertThat(pair.refreshToken()).isNotEqualTo(oldRaw).matches("^[A-Za-z0-9_-]{43}$");
+
+        ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(mockRefreshTokenRepository).save(captor.capture());
+
+        RefreshToken saved = captor.getValue();
+
+        assertThat(saved.getTokenHash()).isEqualTo(sha256Hex(pair.refreshToken()));
+        assertThat(saved.getUserId()).isEqualTo(1L);
+        assertThat(saved.getFamilyId()).isEqualTo(familyId);
+        assertThat(saved.getExpiresAt()).isEqualTo(originalExpiry);
+        assertThat(saved.getCreatedAt().toInstant()).isEqualTo(now.toInstant());
+        assertThat(saved.getUsedAt()).isNull();
+        assertThat(saved.getRevokedAt()).isNull();
+    }
+
+    @Test
+    void refresh_shouldIssueNothing_whenTokenCannotBeUsed() throws Exception {
+        String raw = "raw-token";
+        ZonedDateTime now = ZonedDateTime.now(clock);
+
+        when(mockRefreshTokenRepository.markUsed(sha256Hex(raw), now)).thenReturn(0);
+
+        assertThatThrownBy(() -> authService.refresh(raw))
+                .isInstanceOf(InvalidRefreshTokenException.class)
+                .hasMessageContaining("Refresh token is invalid, expired, or revoked.");
+
+        verify(mockRefreshTokenRepository, never()).save(any());
+        verifyNoInteractions(mockUserService, mockAccessTokenIssuer);
+    }
+
+    @Test
+    void refresh_shouldIssueNothing_whenUserNoLongerExists() throws Exception {
+        String raw = "raw-token";
+        String hash = sha256Hex(raw);
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        UUID familyId = UUID.randomUUID();
+        ZonedDateTime originalExpiry = ZonedDateTime.parse("2026-10-08T00:00:00Z");
+        RefreshToken old = RefreshToken.builder()
+                .id(10L)
+                .tokenHash(hash)
+                .userId(1L)
+                .familyId(familyId)
+                .expiresAt(originalExpiry)
+                .createdAt(now.minusDays(3))
+                .usedAt(now)
+                .build();
+
+        when(mockRefreshTokenRepository.markUsed(hash, now)).thenReturn(1);
+        when(mockRefreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(old));
+        when(mockUserService.findById(1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.refresh(raw))
+                .isInstanceOf(InvalidRefreshTokenException.class)
+                .hasMessageContaining("Refresh token is invalid, expired, or revoked.");
+
+        verify(mockRefreshTokenRepository, never()).save(any());
+        verifyNoInteractions(mockAccessTokenIssuer);
     }
 
     private static String sha256Hex(String raw) throws NoSuchAlgorithmException {

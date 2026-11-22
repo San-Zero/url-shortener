@@ -3,6 +3,7 @@ package com.urlshortener.backend.application.service;
 import com.urlshortener.backend.application.config.RefreshTokenProperties;
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.TokenPair;
+import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.model.RefreshToken;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.AccessTokenIssuer;
@@ -17,6 +18,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuthService {
@@ -49,6 +51,26 @@ public class AuthService {
         ZonedDateTime now = ZonedDateTime.now(clock);
 
         return issueTokenPair(user, UUID.randomUUID(), now.plus(refreshTokenProperties.expiration()), now);
+    }
+
+    @Transactional
+    public TokenPair refresh(String rawRefreshToken) {
+        String tokenHash = sha256Hex(rawRefreshToken);
+        ZonedDateTime now = ZonedDateTime.now(clock);
+
+        if (refreshTokenRepository.markUsed(tokenHash, now) == 0) {
+            throw new InvalidRefreshTokenException();
+        }
+
+        RefreshToken old = refreshTokenRepository
+                .findByTokenHash(tokenHash)
+                .orElseThrow(() -> new IllegalStateException("Refresh token row missing right after markUsed"));
+
+        // 幾乎不會發生：refresh_tokens.user_id 設了 ON DELETE CASCADE，刪除帳號時券會一起被刪，上面的 markUsed 早就回 0。
+        // 仍然回和其他換新失敗一樣的 401：對外只有一種錯誤類型，呼叫者分辨不出「這張券曾經是真的」。
+        User user = userService.findById(old.getUserId()).orElseThrow(InvalidRefreshTokenException::new);
+
+        return issueTokenPair(user, old.getFamilyId(), old.getExpiresAt(), now);
     }
 
     private TokenPair issueTokenPair(User user, UUID familyId, ZonedDateTime expiresAt, ZonedDateTime now) {
