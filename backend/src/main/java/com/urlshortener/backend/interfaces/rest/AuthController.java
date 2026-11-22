@@ -1,10 +1,10 @@
 package com.urlshortener.backend.interfaces.rest;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
-import com.urlshortener.backend.application.dto.LoginResponse;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.dto.RegisterResponse;
 import com.urlshortener.backend.application.dto.TokenPair;
+import com.urlshortener.backend.application.dto.TokenResponse;
 import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.model.User;
@@ -72,9 +72,9 @@ public class AuthController {
                             schema = @Schema(implementation = ProblemSchema.class)))
     @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @PostMapping("/login")
-    public LoginResponse login(@Valid @RequestBody LoginRequest request) {
+    public TokenResponse login(@Valid @RequestBody LoginRequest request) {
         TokenPair tokens = authService.login(request);
 
-        return new LoginResponse(tokens.accessToken(), tokens.refreshToken());
+        return new TokenResponse(tokens.accessToken(), tokens.refreshToken());
     }
 }
