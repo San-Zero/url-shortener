@@ -4,6 +4,7 @@ import com.urlshortener.backend.domain.model.RefreshToken;
 import com.urlshortener.backend.domain.port.RefreshTokenRepository;
 import java.time.ZonedDateTime;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -34,6 +35,11 @@ public class JpaRefreshTokenRepositoryAdapter implements RefreshTokenRepository 
     @Override
     public int markUsed(String tokenHash, ZonedDateTime now) {
         return refreshTokenRepository.markUsed(tokenHash, now);
+    }
+
+    @Override
+    public int revokeFamily(UUID familyId, ZonedDateTime now) {
+        return refreshTokenRepository.revokeFamily(familyId, now);
     }
 
     @Override

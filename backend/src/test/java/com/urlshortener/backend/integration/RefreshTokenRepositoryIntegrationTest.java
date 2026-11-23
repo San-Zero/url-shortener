@@ -63,11 +63,44 @@ public class RefreshTokenRepositoryIntegrationTest extends IntegrationTestBase {
         assertThat(refreshTokenRepository.markUsed("hash-revoked", NOW)).isZero();
     }
 
+    @Test
+    void revokeFamily_shouldRevokeOnlyThatFamily_once() {
+        UUID family = UUID.randomUUID();
+        UUID otherFamily = UUID.randomUUID();
+        saveToken("hash-a", family, NOW.plusDays(7), null);
+        saveToken("hash-b", family, NOW.plusDays(7), null);
+        saveToken("hash-other", otherFamily, NOW.plusDays(7), null);
+
+        assertThat(refreshTokenRepository.revokeFamily(family, NOW)).isEqualTo(2);
+        assertThat(refreshTokenRepository.revokeFamily(family, NOW)).isZero();
+
+        assertThat(refreshTokenRepository
+                        .findByTokenHash("hash-a")
+                        .orElseThrow()
+                        .getRevokedAt()
+                        .toInstant())
+                .isEqualTo(NOW.toInstant());
+        assertThat(refreshTokenRepository
+                        .findByTokenHash("hash-b")
+                        .orElseThrow()
+                        .getRevokedAt())
+                .isNotNull();
+        assertThat(refreshTokenRepository
+                        .findByTokenHash("hash-other")
+                        .orElseThrow()
+                        .getRevokedAt())
+                .isNull();
+    }
+
     private void saveToken(String tokenHash, ZonedDateTime expiresAt, ZonedDateTime revokedAt) {
+        saveToken(tokenHash, UUID.randomUUID(), expiresAt, revokedAt);
+    }
+
+    private void saveToken(String tokenHash, UUID familyId, ZonedDateTime expiresAt, ZonedDateTime revokedAt) {
         refreshTokenRepository.save(RefreshToken.builder()
                 .tokenHash(tokenHash)
                 .userId(userId)
-                .familyId(UUID.randomUUID())
+                .familyId(familyId)
                 .expiresAt(expiresAt)
                 .revokedAt(revokedAt)
                 .createdAt(NOW.minusDays(1))
