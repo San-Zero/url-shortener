@@ -170,6 +170,29 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
         assertThat(familySize).isEqualTo(2); // 原本那張 + 唯一成功換到的那張
     }
 
+    @Test
+    void refresh_shouldRevokeTheWholeFamily_whenUsedTokenIsReplayed() throws Exception {
+        String oldRefresh = loginAndGetRefreshToken();
+        String body = refresh(oldRefresh)
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String newRefresh = JsonPath.read(body, "$.refreshToken");
+
+        expectInvalidRefreshToken(refresh(oldRefresh)); // 已換過的 token 再用一次
+        expectInvalidRefreshToken(refresh(newRefresh)); // 同一個 family 裡的新 token 也跟著失效
+
+        Integer stillActive = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM refresh_tokens"
+                        + " WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = ?)"
+                        + " AND revoked_at IS NULL",
+                Integer.class,
+                sha256Hex(oldRefresh));
+
+        assertThat(stillActive).isZero();
+    }
+
     private String loginAndGetRefreshToken() throws Exception {
         String body = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
