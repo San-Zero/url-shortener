@@ -200,6 +200,7 @@ public class AuthServiceTest {
                 .hasMessageContaining("Refresh token is invalid, expired, or revoked.");
 
         verify(mockRefreshTokenRepository, never()).save(any());
+        verify(mockRefreshTokenRepository, never()).revokeFamily(any(), any());
         verifyNoInteractions(mockUserService, mockAccessTokenIssuer);
     }
 
@@ -230,6 +231,54 @@ public class AuthServiceTest {
 
         verify(mockRefreshTokenRepository, never()).save(any());
         verifyNoInteractions(mockAccessTokenIssuer);
+    }
+
+    @Test
+    void refresh_shouldRevokeTheWholeFamily_whenUsedTokenIsPresentedAgain() throws Exception {
+        String raw = "replayed-token";
+        String hash = sha256Hex(raw);
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        UUID familyId = UUID.randomUUID();
+        RefreshToken used = RefreshToken.builder()
+                .id(10L)
+                .tokenHash(hash)
+                .userId(1L)
+                .familyId(familyId)
+                .expiresAt(now.plusDays(4))
+                .createdAt(now.minusDays(3))
+                .usedAt(now.minusHours(1))
+                .build();
+
+        when(mockRefreshTokenRepository.markUsed(hash, now)).thenReturn(0);
+        when(mockRefreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(used));
+
+        assertThatThrownBy(() -> authService.refresh(raw)).isInstanceOf(InvalidRefreshTokenException.class);
+
+        verify(mockRefreshTokenRepository).revokeFamily(familyId, now);
+        verify(mockRefreshTokenRepository, never()).save(any());
+        verifyNoInteractions(mockUserService, mockAccessTokenIssuer);
+    }
+
+    @Test
+    void refresh_shouldNotRevokeFamily_whenTokenIsUnusableButNeverUsed() throws Exception {
+        String raw = "expired-token";
+        String hash = sha256Hex(raw);
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        RefreshToken expired = RefreshToken.builder()
+                .id(10L)
+                .tokenHash(hash)
+                .userId(1L)
+                .familyId(UUID.randomUUID())
+                .expiresAt(now.minusDays(1))
+                .createdAt(now.minusDays(8))
+                .build(); // usedAt is null: never rotated, just expired
+
+        when(mockRefreshTokenRepository.markUsed(hash, now)).thenReturn(0);
+        when(mockRefreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(expired));
+
+        assertThatThrownBy(() -> authService.refresh(raw)).isInstanceOf(InvalidRefreshTokenException.class);
+
+        verify(mockRefreshTokenRepository, never()).revokeFamily(any(), any());
     }
 
     private static String sha256Hex(String raw) throws NoSuchAlgorithmException {
