@@ -79,6 +79,41 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
+    void logout_shouldEndTheWholeLogin_evenWhenAnOlderTokenIsPresented() throws Exception {
+        String oldRefresh = loginAndGetRefreshToken();
+        String body = refresh(oldRefresh)
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String currentRefresh = JsonPath.read(body, "$.refreshToken");
+
+        logout(currentRefresh).andExpect(status().isNoContent()); // an already-used token of the same login
+
+        expectInvalidRefreshToken(refresh(currentRefresh));
+    }
+
+    @Test
+    void logout_shouldNotAffectOtherLogins() throws Exception {
+        String phone = loginAndGetRefreshToken();
+        String laptop = loginAndGetRefreshToken();
+
+        logout(phone).andExpect(status().isNoContent());
+
+        expectInvalidRefreshToken(refresh(phone));
+        refresh(laptop).andExpect(status().isOk());
+    }
+
+    @Test
+    void logout_shouldReturn204_whenTokenIsUnknownOrAlreadyLoggedOut() throws Exception {
+        logout("never-issued-token").andExpect(status().isNoContent());
+
+        String refreshToken = loginAndGetRefreshToken();
+        logout(refreshToken).andExpect(status().isNoContent());
+        logout(refreshToken).andExpect(status().isNoContent());
+    }
+
+    @Test
     void refresh_shouldIssueWorkingAccessToken_andRotateWithinTheSameFamily() throws Exception {
         String oldRefresh = loginAndGetRefreshToken();
         String body = refresh(oldRefresh)
@@ -203,6 +238,12 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
                 .getContentAsString();
 
         return JsonPath.read(body, "$.refreshToken");
+    }
+
+    private ResultActions logout(String refreshToken) throws Exception {
+        return mockMvc.perform(post("/api/auth/logout")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"refreshToken\":\"" + refreshToken + "\"}"));
     }
 
     private ResultActions refresh(String refreshToken) throws Exception {
