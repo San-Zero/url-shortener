@@ -53,6 +53,15 @@ public class AuthService {
         return issueTokenPair(user, UUID.randomUUID(), now.plus(refreshTokenProperties.expiration()), now);
     }
 
+    @Transactional
+    public void logout(String rawRefreshToken) {
+        ZonedDateTime now = ZonedDateTime.now(clock);
+
+        refreshTokenRepository
+                .findByTokenHash(sha256Hex(rawRefreshToken))
+                .ifPresent(token -> refreshTokenRepository.revokeFamily(token.getFamilyId(), now));
+    }
+
     // noRollbackFor：回 401 時，下面 revokeFamily 的作廢也要 commit；照預設，例外會讓它跟著 rollback。
     // 限制：這個例外只能直接從本方法丟出（從別的 @Transactional bean 丟出仍會 rollback，還會變成 500），
     // 也不能在 issueTokenPair 之後丟（新 token 會存進 DB，呼叫者卻拿到 401）。

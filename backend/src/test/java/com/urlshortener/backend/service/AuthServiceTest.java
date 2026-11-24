@@ -281,6 +281,35 @@ public class AuthServiceTest {
         verify(mockRefreshTokenRepository, never()).revokeFamily(any(), any());
     }
 
+    @Test
+    void logout_shouldRevokeTheFamilyOfThePresentedToken() throws Exception {
+        String raw = "current-token";
+        String hash = sha256Hex(raw);
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        UUID familyId = UUID.randomUUID();
+        RefreshToken current = RefreshToken.builder()
+                .id(10L)
+                .tokenHash(hash)
+                .userId(1L)
+                .familyId(familyId)
+                .expiresAt(now.plusDays(4))
+                .createdAt(now.minusDays(3))
+                .build();
+
+        when(mockRefreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(current));
+
+        authService.logout(raw);
+
+        verify(mockRefreshTokenRepository).revokeFamily(familyId, now);
+        verifyNoInteractions(mockUserService, mockAccessTokenIssuer);
+    }
+
+    @Test
+    void logout_shouldDoNothing_whenTokenIsUnknown() {
+        authService.logout("unknown-token"); // no exception: an unknown token gets the same 204
+        verify(mockRefreshTokenRepository, never()).revokeFamily(any(), any());
+    }
+
     private static String sha256Hex(String raw) throws NoSuchAlgorithmException {
         return HexFormat.of()
                 .formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));
