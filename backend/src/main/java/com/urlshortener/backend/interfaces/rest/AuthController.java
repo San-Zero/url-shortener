@@ -1,6 +1,7 @@
 package com.urlshortener.backend.interfaces.rest;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
+import com.urlshortener.backend.application.dto.LogoutRequest;
 import com.urlshortener.backend.application.dto.RefreshRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.dto.RegisterResponse;
@@ -77,6 +78,20 @@ public class AuthController {
         TokenPair tokens = authService.login(request);
 
         return new TokenResponse(tokens.accessToken(), tokens.refreshToken());
+    }
+
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponse(
+            responseCode = "400",
+            description = "無效的請求，缺少必要欄位或格式錯誤",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ValidationProblemSchema.class)))
+    @SecurityRequirements // 公開：持有 refresh token 本身就是憑證；不存在或已失效的 token 也回 204
+    @PostMapping("/logout")
+    public void logout(@Valid @RequestBody LogoutRequest request) {
+        authService.logout(request.refreshToken());
     }
 
     @ResponseStatus(HttpStatus.OK)

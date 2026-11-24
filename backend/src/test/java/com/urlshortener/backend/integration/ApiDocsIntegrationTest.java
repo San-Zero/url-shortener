@@ -35,7 +35,13 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
     }
 
     @ParameterizedTest
-    @CsvSource({"/api/auth/register, post", "/api/auth/login, post", "/{shortCode}, get", "/api/auth/refresh, post"})
+    @CsvSource({
+        "/api/auth/register, post",
+        "/api/auth/login, post",
+        "/{shortCode}, get",
+        "/api/auth/refresh, post",
+        "/api/auth/logout, post"
+    })
     void publicEndpoint_shouldOptOutOfBearerAuth(String path, String method) throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(jsonPath("$.paths['%s'].%s.security", path, method).isArray())
@@ -43,10 +49,15 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
     }
 
     @ParameterizedTest
-    @CsvSource({"/api/auth/login, post", "/api/urls/{code}/stats, get", "/api/auth/refresh, post"})
-    void endpointWithApiResponse_shouldStillDocument200(String path, String method) throws Exception {
+    @CsvSource({
+        "/api/auth/login, post, 200",
+        "/api/urls/{code}/stats, get, 200",
+        "/api/auth/refresh, post, 200",
+        "/api/auth/logout, post, 204"
+    })
+    void endpointWithApiResponse_shouldStillDocument200(String path, String method, String status) throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
-                .andExpect(jsonPath("$.paths['%s'].%s.responses['200']", path, method)
+                .andExpect(jsonPath("$.paths['%s'].%s.responses['%s']", path, method, status)
                         .exists());
     }
 
