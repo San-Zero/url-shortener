@@ -71,6 +71,16 @@ rate-limit:
     refill-token: 1
     refill-period: 10m
 
+  refresh:
+    capacity: 20
+    refill-token: 5
+    refill-period: 1m
+
+  logout:
+    capacity: 10
+    refill-token: 1
+    refill-period: 1m
+
   generate-short-code:
     capacity: 10
     refill-token: 1

@@ -55,6 +55,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/register"),
                         toConfiguration(rateLimitProperties.register())),
                 new Policy(
+                        "refresh",
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh"),
+                        toConfiguration(rateLimitProperties.refresh())),
+                new Policy(
+                        "logout",
+                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/logout"),
+                        toConfiguration(rateLimitProperties.logout())),
+                new Policy(
                         "generate-short-code",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls"),
                         toConfiguration(rateLimitProperties.generateShortCode())),
