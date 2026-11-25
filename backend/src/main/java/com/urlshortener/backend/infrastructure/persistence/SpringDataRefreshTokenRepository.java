@@ -20,4 +20,8 @@ public interface SpringDataRefreshTokenRepository extends JpaRepository<RefreshT
     int revokeFamily(@Param("familyId") UUID familyId, @Param("now") ZonedDateTime now);
 
     Optional<RefreshTokenEntity> findByTokenHash(String tokenHash);
+
+    @Modifying(clearAutomatically = true)
+    @Query("DELETE FROM RefreshTokenEntity t WHERE t.expiresAt < :cutoff")
+    int deleteExpiredBefore(@Param("cutoff") ZonedDateTime cutoff);
 }

@@ -47,6 +47,11 @@ public class JpaRefreshTokenRepositoryAdapter implements RefreshTokenRepository 
         return refreshTokenRepository.findByTokenHash(tokenHash).map(this::toDomain);
     }
 
+    @Override
+    public int deleteExpiredBefore(ZonedDateTime cutoff) {
+        return refreshTokenRepository.deleteExpiredBefore(cutoff);
+    }
+
     private RefreshToken toDomain(RefreshTokenEntity entity) {
         return RefreshToken.builder()
                 .id(entity.getId())

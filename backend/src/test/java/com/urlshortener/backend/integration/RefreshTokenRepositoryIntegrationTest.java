@@ -92,6 +92,22 @@ public class RefreshTokenRepositoryIntegrationTest extends IntegrationTestBase {
                 .isNull();
     }
 
+    @Test
+    void deleteExpiredBefore_shouldDeleteOnlyRowsThatExpiredBeforeTheCutoff() {
+        ZonedDateTime cutoff = NOW.minusDays(7);
+        saveToken("hash-long-expired", cutoff.minusSeconds(1), null);
+        saveToken("hash-at-cutoff", cutoff, null);
+        saveToken("hash-used-still-valid", NOW.plusDays(3), null);
+        refreshTokenRepository.markUsed("hash-used-still-valid", NOW); // reuse detection reads this row
+
+        assertThat(refreshTokenRepository.deleteExpiredBefore(cutoff)).isEqualTo(1);
+
+        assertThat(refreshTokenRepository.findByTokenHash("hash-long-expired")).isEmpty();
+        assertThat(refreshTokenRepository.findByTokenHash("hash-at-cutoff")).isPresent();
+        assertThat(refreshTokenRepository.findByTokenHash("hash-used-still-valid"))
+                .isPresent();
+    }
+
     private void saveToken(String tokenHash, ZonedDateTime expiresAt, ZonedDateTime revokedAt) {
         saveToken(tokenHash, UUID.randomUUID(), expiresAt, revokedAt);
     }

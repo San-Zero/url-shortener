@@ -13,4 +13,6 @@ public interface RefreshTokenRepository {
     int revokeFamily(UUID familyId, ZonedDateTime now);
 
     Optional<RefreshToken> findByTokenHash(String tokenHash);
+
+    int deleteExpiredBefore(ZonedDateTime cutoff);
 }
