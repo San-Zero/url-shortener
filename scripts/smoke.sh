@@ -32,19 +32,34 @@ expect 201 "register" -X POST "$BASE/api/auth/register" \
 expect 200 "login" -X POST "$BASE/api/auth/login" \
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
+REFRESH=$(jq -r .refreshToken "$body")
+
+# 2. Trade the refresh token for a new pair; the steps below use the new access token
+expect 200 "refresh" -X POST "$BASE/api/auth/refresh" \
+  -H 'Content-Type: application/json' \
+  -d "{\"refreshToken\":\"$REFRESH\"}"
 TOKEN=$(jq -r .accessToken "$body")
+REFRESH=$(jq -r .refreshToken "$body")
 
 ALIAS="smoke-$RUN" # 整串不等於任何保留字；每次都不同，因為軟刪除不釋放 alias
 
-# 2. Create a link with an alias
+# 3. Create a link with an alias
 expect 201 "create" -X POST "$BASE/api/urls" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d "{\"originalUrl\":\"https://example.com/docs\",\"customAlias\":\"$ALIAS\"}"
 
-# 3. Follow it (302), then read its stats
+# 4. Follow it (302), then read its stats
 expect 302 "redirect" "$BASE/$ALIAS"
 expect 200 "stats" "$BASE/api/urls/$ALIAS/stats" -H "Authorization: Bearer $TOKEN"
 
-# 4. Deactivate it (204); the redirect now returns 410
+# 5. Deactivate it (204); the redirect now returns 410
 expect 204 "deactivate" -X DELETE "$BASE/api/urls/$ALIAS" -H "Authorization: Bearer $TOKEN"
 expect 410 "redirect after deactivate" "$BASE/$ALIAS"
+
+# 6. Log out (204); the same refresh token is then rejected (401)
+expect 204 "logout" -X POST "$BASE/api/auth/logout" \
+  -H 'Content-Type: application/json' \
+  -d "{\"refreshToken\":\"$REFRESH\"}"
+expect 401 "refresh after logout" -X POST "$BASE/api/auth/refresh" \
+  -H 'Content-Type: application/json' \
+  -d "{\"refreshToken\":\"$REFRESH\"}"
