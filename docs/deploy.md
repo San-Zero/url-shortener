@@ -381,9 +381,9 @@ The row stays and the code is never reused (soft delete, P4-04). Rehearsed on th
 
 ## Disable an account
 
-There is no admin API and no suspended state yet (B-25). To block an account — someone creating phishing links, for example — lock it first, then deactivate every link it owns, and do that again once its last access token has expired. **Never `DELETE` the user row:** `urls.user_id` is `ON DELETE SET NULL`, so the links would lose their owner — they would keep redirecting, and nothing would show who created them.
+There is no admin API and no suspended state yet (B-25). To block an account — someone creating phishing links, for example — lock it and revoke its refresh tokens first, then deactivate every link it owns, and do both again once its last access token has expired. **Never `DELETE` the user row:** `urls.user_id` is `ON DELETE SET NULL`, so the links would lose their owner — they would keep redirecting, and nothing would show who created them.
 
-**1. Lock the account.** Replace the password hash with a note. It does not look like BCrypt, so every login fails (the app logs `Encoded password does not look like BCrypt`), and the row records when and why. Note the time: step 3 counts from here.
+**1. Lock the account and revoke its refresh tokens.** Replace the password hash with a note. It does not look like BCrypt, so every login fails (the app logs `Encoded password does not look like BCrypt`), and the row records when and why. A refresh token gets new tokens without the password, so revoke them in the same transaction. Note the time: step 3 counts from here.
 
 ```bash
 # VM
@@ -393,13 +393,17 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 
 ```sql
 BEGIN;
-UPDATE users SET password_hash = '!disabled YYYY-MM-DD REASON'   -- keep the '!disabled' prefix: step 2 checks it
+UPDATE users SET password_hash = '!disabled YYYY-MM-DD REASON'   -- keep the '!disabled' prefix: steps 2 and 3 check it
   WHERE email = lower('EMAIL')
-  RETURNING id, email;     -- exactly one row → COMMIT; anything else → ROLLBACK
+  RETURNING id, email;     -- exactly one row → go on; anything else → ROLLBACK
+UPDATE refresh_tokens SET revoked_at = now()
+  WHERE user_id = (SELECT id FROM users
+                    WHERE email = lower('EMAIL') AND password_hash LIKE '!disabled%')
+    AND revoked_at IS NULL;    -- UPDATE n: its active tokens; 0 is fine (no login in the last 7 days)
 COMMIT;
 ```
 
-Tokens issued before the lock keep working for up to 15 minutes (`jwt.expiration`), and the account still exists, so it can create links until they expire.
+Its refresh tokens stop working at once. Access tokens issued before the lock keep working for up to 15 minutes (`jwt.expiration`): they are checked by signature and expiry only. The account still exists, so it can create links until they expire.
 
 **2. Deactivate all of its links and delete their cache keys.** As with a single link, a cached link keeps redirecting until its entry expires. The `UPDATE` touches only an account locked in step 1, so a misspelled email or a skipped step 1 changes nothing and prints `0`. Keep the placeholder inside the quotes: an unquoted placeholder that matches a column name (`WHERE user_id = USER_ID`) compares the column with itself and matches every row — in the rehearsal it deactivated every user's links. That is why this step finds the account by its quoted email, not by an id.
 
@@ -423,11 +427,11 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/
 
 It covers every link the account owns, already deactivated ones included, so running it again is harmless.
 
-**3. Fifteen minutes after step 1, run step 2 again.** It catches the links created with a token issued before the lock. After that the account can do nothing: it cannot log in, and every token it held has expired.
+**3. Fifteen minutes after step 1, run step 2 again, and the `refresh_tokens` `UPDATE` from step 1 on its own.** Step 2 catches the links created with an access token issued before the lock. The `UPDATE` catches a refresh that was in flight while step 1 ran: it can commit a new token after the `UPDATE` has read the table. It should print `UPDATE 0`. After that the account can do nothing: it cannot log in, its refresh tokens are revoked, and every access token it held has expired.
 
-When B-01 adds refresh tokens, this procedure must also revoke the account's refresh tokens (B-01 adds that step); when B-25 adds a suspended state, it replaces step 1.
+When B-25 adds a suspended state, it replaces step 1.
 
-Rehearsed on a throwaway PostgreSQL + Redis: step 2 deactivated the locked account's links (one with an alias) and deleted their keys, left another user's link and keys alone, and printed `0` for an unlocked account and for the unchanged placeholder; the second run caught a link added after the first. Rehearsed on the local stack (2026-11-18): after step 1, login returned `401` and the app logged the BCrypt warning; the first run of step 2 found 3 keys (two links and an alias), deleted 3, and all three codes returned `410`; a link created afterwards with the token from before the lock returned `302` until the second run (4 keys, 1 deleted), then `410`.
+Rehearsed on a throwaway PostgreSQL + Redis: step 2 deactivated the locked account's links (one with an alias) and deleted their keys, left another user's link and keys alone, and printed `0` for an unlocked account and for the unchanged placeholder; the second run caught a link added after the first. Rehearsed on the local stack (2026-11-18): after step 1, login returned `401` and the app logged the BCrypt warning; the first run of step 2 found 3 keys (two links and an alias), deleted 3, and all three codes returned `410`; a link created afterwards with the token from before the lock returned `302` until the second run (4 keys, 1 deleted), then `410`. The refresh-token part was rehearsed on a throwaway Compose stack (2026-11-26): for an account logged in twice, step 1 printed `UPDATE 2`; both of its refresh tokens then got `401`, another user's still got `200`, and logging in returned `401`; the unchanged placeholder and the step 3 rerun both printed `UPDATE 0`.
 
 ## Logs
 

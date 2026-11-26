@@ -13,11 +13,11 @@ A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise back
 - **Short links**: signed-in users turn a long `http`/`https` URL into a Base62 short code.
 - **Custom aliases**: optionally choose your own alias; the generated short code still works.
 - **Redirect**: anyone can open `/{code}` — short code or alias — and gets a `302` to the original URL.
-- **Accounts**: register and log in with email and password; API calls carry a 15-minute JWT access token.
+- **Accounts**: register and log in with email and password; API calls carry a 15-minute JWT access token, and a refresh token renews it for up to 7 days without the password. Logging out ends that login.
 - **Click analytics**: owners see all-time clicks and daily clicks for the last 7 days (UTC).
 - **Expiration**: a link can carry an `expiresAt`; after that its redirect returns `410 Gone`.
 - **Deactivation**: owners can deactivate a link; its redirect then returns `410 Gone`, while its click history and its code are kept.
-- **Rate limiting**: per-IP limits on creating links, logging in and registering (`429` with `Retry-After`).
+- **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`).
 
 ## Architecture
 
@@ -57,6 +57,7 @@ The dependency direction is a test, not a convention: `ArchitectureTest` (ArchUn
 | Soft delete (`is_active = false`) | Click history survives, and a retired code is never handed to someone else | Every read path must check `is_active`; rows are never removed |
 | Clicks recorded `@Async`, best-effort | The redirect never waits for an INSERT | Clicks can be dropped when the queue is full or lost on restart |
 | Nginx in front; the app trusts `X-Forwarded-For` only from private-network peers | One entry point; per-client rate limits still work behind the proxy, and a forged header from anyone else is ignored | Behind Cloudflare, nginx keeps Cloudflare's IP ranges in a hand-maintained list ([details](#client-ip-behind-the-proxy)) |
+| Refresh tokens are random, stored as SHA-256 hashes in PostgreSQL, rotated on every use | Logins can be revoked without another datastore; a used token coming back reveals a theft and ends that login ([details](#refresh-tokens)) | Expired rows need a cleanup job; a client that refreshes twice at once is logged out |
 | Errors are RFC 9457 `application/problem+json` with a stable `type` | Clients branch on `type`, not on message text | Renaming a `type` is a breaking change |
 | Images built in CI on an ARM runner, deployed by commit tag plus digest (`sha-…@sha256:…`) | The VM runs exactly the image CI built from a tested commit — a tag pushed again cannot change it; a rollback is two lines in `.env` | Every deploy restarts the only instance (a short outage) |
 
@@ -106,12 +107,15 @@ scripts/smoke.sh                        # http://127.0.0.1 by default; another b
 | Step | Request | Expected |
 |---|---|---|
 | 1 | `POST /api/auth/register` | `201` |
-| 2 | `POST /api/auth/login` (returns `accessToken`) | `200` |
-| 3 | `POST /api/urls` with a `customAlias` | `201` |
-| 4 | `GET /{alias}` | `302` |
-| 5 | `GET /api/urls/{alias}/stats` | `200` |
-| 6 | `DELETE /api/urls/{alias}` | `204` |
-| 7 | `GET /{alias}` again | `410` |
+| 2 | `POST /api/auth/login` (returns `accessToken` and `refreshToken`) | `200` |
+| 3 | `POST /api/auth/refresh` (returns a new pair; the steps below use the new access token) | `200` |
+| 4 | `POST /api/urls` with a `customAlias` | `201` |
+| 5 | `GET /{alias}` | `302` |
+| 6 | `GET /api/urls/{alias}/stats` | `200` |
+| 7 | `DELETE /api/urls/{alias}` | `204` |
+| 8 | `GET /{alias}` again | `410` |
+| 9 | `POST /api/auth/logout` with the new refresh token | `204` |
+| 10 | `POST /api/auth/refresh` with that token again | `401` |
 
 Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it). Don't point it at the live site: registration is closed there, so step 1 returns `403`. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
 
@@ -168,7 +172,9 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | Method | Path | Auth | Success | Purpose |
 |---|---|---|---|---|
 | `POST` | `/api/auth/register` | — | `201` | Create an account (rate-limited); `403` while registration is closed, as it temporarily is on the live site |
-| `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token (rate-limited) |
+| `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token and a refresh token (rate-limited) |
+| `POST` | `/api/auth/refresh` | — | `200` | Trade a refresh token for a new pair; the old one stops working, and presenting it again ends that login (rate-limited) |
+| `POST` | `/api/auth/logout` | — | `204` | End the login a refresh token belongs to; also `204` for unknown or already revoked tokens (rate-limited) |
 | `POST` | `/api/urls` | Bearer | `201` | Create a short link; optional `customAlias` and `expiresAt` (rate-limited) |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated |
 | `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
@@ -184,7 +190,7 @@ Every error is an RFC 9457 problem detail (`application/problem+json`). Errors w
 | Status | `type` |
 |---|---|
 | `400` | `/problems/validation-error` (adds `errors: [{"field", "detail"}]`), `/problems/unreadable-body`, `/problems/invalid-alias` |
-| `401` | `/problems/invalid-credentials` |
+| `401` | `/problems/invalid-credentials`, `/problems/invalid-refresh-token` (unknown, expired, revoked or reused — one type on purpose) |
 | `403` | `/problems/access-denied`, `/problems/registration-closed` |
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`, `/problems/duplicate-email` |
@@ -245,6 +251,17 @@ user ──► Cloudflare ──► nginx ────────────�
 - **The app** sets `server.forward-headers-strategy: native`: Tomcat's `RemoteIpValve` replaces `getRemoteAddr()` with the `X-Forwarded-For` value only when the direct peer is a private address. The app's port is not published, so only Nginx can be that peer. `ForwardedHeadersIntegrationTest` pins this on a real Tomcat (MockMvc never runs Tomcat valves).
 - **Request IDs** flow outward: the app generates one per request and returns it in `X-Request-ID`; Nginx writes it, together with Cloudflare's `CF-Ray`, into its access log. A line there leads to the app's logs without trusting any incoming header.
 
+### Refresh tokens
+
+Logging in returns a 15-minute access token and a refresh token. `POST /api/auth/refresh` trades the refresh token for a new pair, so a client stays logged in without sending the password again.
+
+- **Format and storage**: a refresh token is 32 random bytes (Base64url). PostgreSQL stores only its SHA-256 hash, so a leaked database or backup holds no token that `/refresh` accepts. A fast hash is enough because 256 random bits cannot be guessed; BCrypt's per-hash salt would also make the row impossible to look up by hash.
+- **Rotation**: a refresh marks the old token used with one conditional `UPDATE … WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now()` and checks the row count, so of two concurrent requests with the same token exactly one succeeds. The new token keeps the login's `family_id` and its original expiry: a login lasts at most 7 days.
+- **Reuse detection**: a used token coming back means two parties hold it, and the server cannot tell which one is legitimate, so it revokes every token of that login ([RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). There is no grace period: a client that refreshes twice at once, or loses a response, is logged out.
+- **One error for every failure**: unknown, expired, revoked and reused tokens all get `401 /problems/invalid-refresh-token`, so a response never confirms that a token was once real.
+- **Logout** revokes the login the token belongs to and returns `204` even for an unknown or already revoked token ([RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)). Access tokens are not stored, so one keeps working for up to 15 minutes after logout.
+- **Cleanup**: a daily job deletes rows that expired more than 7 days ago. A used but unexpired row is what reuse detection reads, so expiry is the only condition.
+
 ### Learning notes
 
 Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditional Chinese) covering the options considered, the decision and how it is tested.
@@ -255,6 +272,7 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 - **Single instance**: rate-limit buckets live in memory, so limits are per instance.
 - **Operations**: one VM, manual deploys, no database backups and no monitoring yet ([`docs/deploy.md`](docs/deploy.md#known-gaps)).
 - **Redis is required** for redirects: if it is down, redirects fail instead of falling back to the database.
-- **No refresh tokens**: `refreshToken` in the login response is always empty; log in again after 15 minutes.
+- **Access tokens cannot be revoked**: they are checked by signature and expiry only, so one keeps working for up to 15 minutes after logout or after an account is locked.
+- **Refresh tokens travel in the JSON body**: fine for API clients; a browser front end would normally keep them in an `HttpOnly` cookie, which brings CSRF protection back into scope (it is off today).
 - **No CORS configuration**: browser apps on another origin cannot call the API yet.
-- Not yet built: purging expired links, listing your own links, non-enumerable short codes.
+- Not yet built: purging expired links, listing your own links, logging out every device, non-enumerable short codes.
