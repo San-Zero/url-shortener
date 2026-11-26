@@ -13,11 +13,11 @@
 - **短網址**：登入的使用者可以把 `http`/`https` 長網址轉成 Base62 的 short code。
 - **自訂 alias**：可以自己取一個 alias；系統產生的 short code 仍然可以用。
 - **轉址**：任何人打開 `/{code}`（short code 或 alias 皆可）都會收到 `302`，轉到原始網址。
-- **帳號**：用 email 和密碼註冊、登入；呼叫 API 時帶上 15 分鐘有效的 JWT access token。
+- **帳號**：用 email 和密碼註冊、登入；呼叫 API 時帶上 15 分鐘有效的 JWT access token，並可用 refresh token 換新，最多 7 天不必重新輸入密碼。登出會結束該次登入。
 - **點擊統計**：擁有者可以看到總點擊數，以及近 7 天每天的點擊數（以 UTC 切天）。
 - **到期**：連結可以設定 `expiresAt`；過期後轉址回 `410 Gone`。
 - **停用**：擁有者可以停用連結；之後轉址回 `410 Gone`，但點擊紀錄和 code 都會保留。
-- **限流**：依 IP 限制建立連結、登入、註冊的頻率（超過回 `429` 並附 `Retry-After`）。
+- **限流**：依 IP 限制建立連結、登入、註冊、換新 token 和登出的頻率（超過回 `429` 並附 `Retry-After`）。
 
 ## 架構
 
@@ -57,6 +57,7 @@ infrastructure   JPA adapters ───────► PostgreSQL 16 (schema by 
 | 軟刪除（`is_active = false`） | 點擊紀錄保得住，退役的 code 也不會交給別人 | 每條讀取路徑都必須檢查 `is_active`；資料列永遠不刪 |
 | 點擊用 `@Async` 盡力記錄 | 轉址不必等 INSERT | 佇列滿了會丟棄點擊，重啟時佇列中的點擊會遺失 |
 | 前面放 Nginx；app 只相信私有網段直接連進來時帶的 `X-Forwarded-For` | 只有一個入口；在 proxy 後面仍能依 client 限流，其他人偽造的 header 會被忽略 | 經過 Cloudflare 時，Nginx 要手動維護 Cloudflare 的 IP 範圍清單（[細節](#proxy-後面的-client-ip)） |
+| Refresh token 是亂數，PostgreSQL 只存 SHA-256 hash，每次使用都輪替 | 不必多一個資料庫就能作廢登入；用過的 token 又出現代表被偷，該次登入整個作廢（[細節](#refresh-token)） | 過期的列要靠排程清；同時換新兩次的 client 會被登出 |
 | 錯誤採 RFC 9457 `application/problem+json`，並有穩定的 `type` | client 依 `type` 分辨錯誤，不必解析訊息文字 | 改 `type` 的名字就是 breaking change |
 | image 由 CI 在 ARM 機器上 build，依 commit 的 tag 加上 digest（`sha-…@sha256:…`）部署 | VM 上跑的一定是 CI 從測過的 commit build 出來的那個 image，tag 被重新推送也換不掉；退版只要改 `.env` 的兩行 | 每次部署都會重啟唯一的 instance（短暫中斷） |
 
@@ -106,12 +107,15 @@ scripts/smoke.sh                        # 預設打 http://127.0.0.1；第一個
 | 步驟 | 請求 | 預期 |
 |---|---|---|
 | 1 | `POST /api/auth/register` | `201` |
-| 2 | `POST /api/auth/login`（回傳 `accessToken`） | `200` |
-| 3 | `POST /api/urls`，帶 `customAlias` | `201` |
-| 4 | `GET /{alias}` | `302` |
-| 5 | `GET /api/urls/{alias}/stats` | `200` |
-| 6 | `DELETE /api/urls/{alias}` | `204` |
-| 7 | 再一次 `GET /{alias}` | `410` |
+| 2 | `POST /api/auth/login`（回傳 `accessToken` 和 `refreshToken`） | `200` |
+| 3 | `POST /api/auth/refresh`（回傳新的一組；後面的步驟改用新的 access token） | `200` |
+| 4 | `POST /api/urls`，帶 `customAlias` | `201` |
+| 5 | `GET /{alias}` | `302` |
+| 6 | `GET /api/urls/{alias}/stats` | `200` |
+| 7 | `DELETE /api/urls/{alias}` | `204` |
+| 8 | 再一次 `GET /{alias}` | `410` |
+| 9 | `POST /api/auth/logout`，帶新的 refresh token | `204` |
+| 10 | 再拿同一個 token 打 `POST /api/auth/refresh` | `401` |
 
 每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用）。不要拿它打線上版：那裡關閉了註冊，第 1 步會回 `403`。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
 
@@ -168,7 +172,9 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | Method | Path | 認證 | 成功 | 用途 |
 |---|---|---|---|---|
 | `POST` | `/api/auth/register` | — | `201` | 建立帳號（有限流）；註冊關閉時回 `403`，線上版目前暫時是這樣 |
-| `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token（有限流） |
+| `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token 和一個 refresh token（有限流） |
+| `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token 換一組新的；舊的從此失效，再拿出來用會結束該次登入（有限流） |
+| `POST` | `/api/auth/logout` | — | `204` | 結束 refresh token 所屬的那次登入；不存在或已作廢的 token 也回 `204`（有限流） |
 | `POST` | `/api/urls` | Bearer | `201` | 建立短網址；可選 `customAlias` 與 `expiresAt`（有限流） |
 | `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410` |
 | `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
@@ -184,7 +190,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | 狀態碼 | `type` |
 |---|---|
 | `400` | `/problems/validation-error`（另含 `errors: [{"field", "detail"}]`）、`/problems/unreadable-body`、`/problems/invalid-alias` |
-| `401` | `/problems/invalid-credentials` |
+| `401` | `/problems/invalid-credentials`、`/problems/invalid-refresh-token`（不存在、過期、已作廢、重複使用——刻意只用一種） |
 | `403` | `/problems/access-denied`、`/problems/registration-closed` |
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`、`/problems/duplicate-email` |
@@ -245,6 +251,17 @@ user ──► Cloudflare ──► nginx ────────────�
 - **app** 設定 `server.forward-headers-strategy: native`：只有在直接連進來的是私有位址時，Tomcat 的 `RemoteIpValve` 才會用 `X-Forwarded-For` 的值取代 `getRemoteAddr()`。app 的 port 不對外，所以這個「直接連進來的」只可能是 Nginx。`ForwardedHeadersIntegrationTest` 在真的 Tomcat 上釘住這件事（MockMvc 不會執行 Tomcat 的 valve）。
 - **Request ID 往外傳**：app 替每個請求產生一個 id，放在回應的 `X-Request-ID`；Nginx 把它和 Cloudflare 的 `CF-Ray` 一起寫進 access log。從那一行就能找到 app 的 log，而且不必信任任何傳進來的 header。
 
+### Refresh token
+
+登入會回傳 15 分鐘有效的 access token 和一個 refresh token。`POST /api/auth/refresh` 用 refresh token 換一組新的，client 不必再送密碼就能維持登入。
+
+- **形式與存放**：refresh token 是 32 bytes 的亂數（Base64url）。PostgreSQL 只存它的 SHA-256 hash，資料庫或備份外流時，裡面沒有任何 `/refresh` 會接受的 token。用快速的 hash 就夠，因為 256 bit 的亂數猜不到；BCrypt 每次加的鹽都不同，反而沒辦法用 hash 查到那一列。
+- **輪替**：換新時用一句帶條件的 `UPDATE … WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now()` 把舊 token 標成已使用，再看影響幾列，所以兩個請求同時拿同一張 token 來換，只有一個會成功。新 token 沿用這次登入的 `family_id` 和原本的到期時間：一次登入最多 7 天。
+- **重複使用偵測**：用過的 token 又出現，代表有兩方持有它，而伺服器分不出哪一方是正主，所以這次登入的所有 token 一起作廢（[RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)）。沒有寬限時間：同時換新兩次、或回應在路上遺失的 client 會被登出。
+- **所有失敗都是同一個錯誤**：不存在、過期、已作廢、重複使用，一律回 `401 /problems/invalid-refresh-token`，回應不會透露某張 token 曾經是真的。
+- **登出**作廢這張 token 所屬的那次登入；不存在或已作廢的 token 也回 `204`（[RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)）。access token 沒有存在資料庫裡，所以登出後最多還能用 15 分鐘。
+- **清理**：每天一次的排程刪除過期超過 7 天的列。用過但還沒過期的列是重複使用偵測要讀的，所以只看到期時間。
+
 ### 學習筆記
 
 每個任務在 [`docs/learning/`](docs/learning/) 都有一份詳細筆記，記錄考慮過的選項、最後的決定，以及怎麼測試。
@@ -255,6 +272,7 @@ user ──► Cloudflare ──► nginx ────────────�
 - **只支援單一 instance**：限流的 bucket 存在記憶體裡，所以限制是以 instance 為單位。
 - **維運**：只有一台 VM、手動部署，目前沒有資料庫備份，也沒有監控（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
 - **轉址必須有 Redis**：Redis 掛掉時，轉址會失敗，不會退回查資料庫。
-- **沒有 refresh token**：登入回應裡的 `refreshToken` 永遠是空字串；15 分鐘後要重新登入。
+- **access token 無法作廢**：驗證只看簽章和到期時間，所以登出或帳號被鎖之後，最多還能用 15 分鐘。
+- **refresh token 放在 JSON body 傳遞**：對 API client 沒問題；瀏覽器前端通常會改放在 `HttpOnly` cookie，那時就要處理 CSRF（目前是關閉的）。
 - **沒有 CORS 設定**：其他來源（origin）上的瀏覽器應用程式目前無法呼叫這個 API。
-- 尚未實作：清除過期連結、列出自己的連結、不可列舉的 short code。
+- 尚未實作：清除過期連結、列出自己的連結、登出所有裝置、不可列舉的 short code。

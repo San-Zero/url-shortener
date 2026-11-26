@@ -30,6 +30,22 @@ public class AuthRequestTest {
     }
 
     @Test
+    void refreshRequest_toString_shouldNotExposeCredentials() {
+        String refreshToken = "hunter2-secret";
+        String text = new RefreshRequest(refreshToken).toString();
+
+        assertThat(text).doesNotContain(refreshToken);
+    }
+
+    @Test
+    void logoutRequest_toString_shouldNotExposeCredentials() {
+        String refreshToken = "hunter2-secret";
+        String text = new LogoutRequest(refreshToken).toString();
+
+        assertThat(text).doesNotContain(refreshToken);
+    }
+
+    @Test
     void loginRequest_shouldNormalizePasswordWithNfkc() {
         assertThat(MIXED).isNotEqualTo(NFKC); // 前提：看起來很像，但是不同的字串
 

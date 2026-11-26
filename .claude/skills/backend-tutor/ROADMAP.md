@@ -86,7 +86,7 @@
 
 | B-task | 任務 | 可教主題 | 先備 |
 |--------|------|----------|------|
-| B-01 | Refresh token 流程 | access／refresh 兩種 token 的分工、不透明 token 與可作廢、存 hash 不存原文（備份也是外流途徑）、輪替與重複使用偵測、單次使用的併發保證（條件式 `UPDATE`）、交易 rollback 會取消作廢、登出的語意、公開端點的限流。教案：`references/lesson-plans/B-01.md` | P2-04, P3.5-04, P4-04 |
+| B-01 | Refresh token 流程 | access／refresh 兩種 token 的分工、不透明 token 與可作廢、存 hash 不存原文（備份也是外流途徑）、名冊的表與分層、輪替與單次使用的併發保證（條件式 `UPDATE`、persistence context 與批次 `UPDATE`）、重複使用偵測與寬容窗口、交易 rollback 會取消作廢（`noRollbackFor`、代理與 rollback-only）、strict stubs、登出的語意（範圍、一律 204）與 request DTO 命名、公開端點的限流、過期資料清理與 `@Scheduled`、停用帳號 runbook。筆記：`docs/learning/B-01-refresh-token-rotation.md` | P2-04, P3.5-04, P4-04 |
 | B-04 | 我的短網址列表＋分頁 | offset 與 keyset 分頁、port 不能用 Spring 的 `Pageable`、回應契約不長在框架類別上、方法參數驗證與錯誤契約、固定排序與唯一排序鍵、`count(*)` 的成本、複合 index 與 `EXPLAIN`、N+1 查詢。教案：`references/lesson-plans/B-04.md` | P3.5-05, P4-03 |
 | B-07 | OAuth 2.0 社群登入（Login with Google/GitHub） | OAuth 2.0 四種角色與 authorization code flow（+PKCE）、OAuth vs OIDC（access token vs id_token）、redirect URI 與 `state`/CSRF 防護、Spring Security `spring-boot-starter-oauth2-client` 接線、provider 身分 ↔ 本地 `User` 的帳號連結（link-or-create）、callback 後簽發自家 JWT 的混合策略 | P2-03, P2-04 |
 | B-08 | Redis 降級為軟依賴 | 依賴失效的兩種形狀（快速失敗 vs 黑洞）、timeout 是黑洞的唯一防線、`DataAccessException` 階層與 catch 範圍、「外部依賴失效降級／程式錯誤 fail fast」分界（呼應 §F8）、降級的代價（DB 壓力、log 洪水 → counter＋取樣）、Testcontainers pause 模擬卡死、circuit breaker 概念 | P2-06, P3-05 |

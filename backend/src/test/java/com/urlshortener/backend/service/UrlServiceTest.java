@@ -13,6 +13,8 @@ import static org.mockito.Mockito.when;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.application.service.UserService;
+import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
@@ -22,7 +24,6 @@ import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
-import com.urlshortener.backend.domain.port.UserRepository;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,10 +42,10 @@ public class UrlServiceTest {
     // 共用骨架：只放「建立物件」，不要把 when(...) 搬進來
     // —— 共用 stub 會讓不同測試共享你看不見的前提
     @Mock
-    UrlRepository mockRepo;
+    UrlRepository mockUrlRepo;
 
     @Mock
-    UserRepository mockUserRepository;
+    UserService mockUserService;
 
     @Mock
     UrlCache mockUrlCache;
@@ -54,7 +55,7 @@ public class UrlServiceTest {
     @BeforeEach
     void setUp() {
         // 每個測試前都重新建立 → 測試之間不共享狀態
-        service = new UrlService(mockRepo, mockUserRepository, mockUrlCache);
+        service = new UrlService(mockUrlRepo, mockUserService, mockUrlCache);
     }
 
     /**
@@ -65,15 +66,15 @@ public class UrlServiceTest {
     void generateShortUrl_shouldBuildUrlWithEncodedCodeAndOwner() {
         // ── Arrange ──────────────────────────────
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
-        User fakeUser = User.builder().id(99L).email("test@test.com").build();
+        User user = User.builder().id(99L).email("test@test.com").build();
 
         // stub：讓 id 生成可預測 → encode(1) = "b"
-        when(mockRepo.nextId()).thenReturn(1L);
+        when(mockUrlRepo.nextId()).thenReturn(1L);
         // stub：讓 email → userId 的查詢有結果
-        when(mockUserRepository.findByEmail("test@test.com")).thenReturn(Optional.of(fakeUser));
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
         // stub：save() 必須回傳非 null，否則 service 取 result.getShortCode() 會 NPE
         //       這是「道具」，不是斷言對象
-        when(mockRepo.save(any(Url.class)))
+        when(mockUrlRepo.save(any(Url.class)))
                 .thenReturn(Url.builder().id(1L).shortCode("b").build());
 
         // ── Act ──────────────────────────────────
@@ -83,7 +84,7 @@ public class UrlServiceTest {
         // captor 攔截「service 親手建出來、往外送的那個物件」
         // → 這是被測程式的產出，不是我們餵進去的值
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
-        verify(mockRepo).save(captor.capture()); // verify(mock) 等同 times(1)，不用兩者都寫
+        verify(mockUrlRepo).save(captor.capture()); // verify(mock) 等同 times(1)，不用兩者都寫
 
         Url built = captor.getValue();
         assertThat(built.getShortCode()).isEqualTo("b"); // Base62 編碼結果
@@ -100,6 +101,8 @@ public class UrlServiceTest {
         // ── Arrange ──────────────────────────────
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
 
+        User user = User.builder().id(99L).email("test@test.com").build();
+
         // ⚠️ 故意用「絕不可能由 service 算出來」的值
         //    如果 service 改成回傳本地的 url 而不是 save() 的結果，這個測試就會紅
         Url saved = Url.builder()
@@ -109,11 +112,9 @@ public class UrlServiceTest {
                 .customAlias("CUSTOM_ALIAS_FROM_DB")
                 .build();
 
-        when(mockRepo.nextId()).thenReturn(1L);
-        when(mockUserRepository.findByEmail("test@test.com"))
-                .thenReturn(Optional.of(
-                        User.builder().id(99L).email("test@test.com").build()));
-        when(mockRepo.save(any(Url.class))).thenReturn(saved);
+        when(mockUrlRepo.nextId()).thenReturn(1L);
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
+        when(mockUrlRepo.save(any(Url.class))).thenReturn(saved);
 
         // ── Act ──────────────────────────────────
         CreateUrlResponse response = service.generateShortUrl(request, "test@test.com");
@@ -133,6 +134,9 @@ public class UrlServiceTest {
     void generateShortUrl_shouldThrowInvalidAliasException_whenAliasReserved(String reserved) {
         // Arrange + Act + Assert 三合一：assertThatThrownBy 的 lambda 就是 Act
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", reserved, null);
+        User user = User.builder().id(99L).email("test@test.com").build();
+
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
 
         assertThatThrownBy(() -> service.generateShortUrl(request, "test@test.com"))
                 .isInstanceOf(InvalidAliasException.class);
@@ -142,12 +146,15 @@ public class UrlServiceTest {
     @Test
     void generateShortUrl_shouldThrowDuplicateAliasWithCause_whenUniqueViolationOnSave() {
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", "my-alias", null);
+        User user = User.builder().id(99L).email("test@test.com").build();
+
         DataIntegrityViolationException dbError = new DataIntegrityViolationException(
                 "duplicate key value violates unique constraint \"urls_custom_alias_key\"");
 
-        when(mockRepo.nextId()).thenReturn(1L);
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
+        when(mockUrlRepo.nextId()).thenReturn(1L);
         // pre-check 通過（exists* 沒 stub，預設回 false），INSERT 時才被別人搶走
-        when(mockRepo.save(any(Url.class))).thenThrow(dbError);
+        when(mockUrlRepo.save(any(Url.class))).thenThrow(dbError);
 
         assertThatThrownBy(() -> service.generateShortUrl(request, "test@test.com"))
                 .isInstanceOf(DuplicateAliasException.class)
@@ -163,22 +170,25 @@ public class UrlServiceTest {
     void generateShortUrl_shouldTakeNextId_whenEncodedCodeIsReserved() {
         // ── Arrange ──────────────────────────────
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
+        User user = User.builder().id(99L).email("test@test.com").build();
+
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
 
         // thenReturn(a, b) = 第一次回 a、第二次回 b（之後一直回 b）
         // encode(63223153) = "error"（保留字）→ 觸發 while
         // encode(63223154) = "erros"（安全）
-        when(mockRepo.nextId()).thenReturn(63223153L, 63223154L);
-        when(mockRepo.save(any(Url.class))).thenReturn(new Url()); // 道具，不是斷言對象
+        when(mockUrlRepo.nextId()).thenReturn(63223153L, 63223154L);
+        when(mockUrlRepo.save(any(Url.class))).thenReturn(new Url()); // 道具，不是斷言對象
 
         // ── Act ──────────────────────────────────
         service.generateShortUrl(request, "test@test.com");
 
         // ── Assert ───────────────────────────────
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
-        verify(mockRepo).save(captor.capture());
+        verify(mockUrlRepo).save(captor.capture());
         assertThat(captor.getValue().getShortCode()).isEqualTo("erros"); // 用的是第二個 id
 
-        verify(mockRepo, times(2)).nextId(); // ⚠️ 靈魂：證明它真的重新取了一次
+        verify(mockUrlRepo, times(2)).nextId(); // ⚠️ 靈魂：證明它真的重新取了一次
     }
 
     /**
@@ -189,22 +199,35 @@ public class UrlServiceTest {
     void generateShortUrl_shouldTakeNextId_whenEncodedCodeIsExistingAlias() {
         // ── Arrange ──────────────────────────────
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
+        User user = User.builder().id(99L).email("test@test.com").build();
+
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
 
         // encode(386) = "go"（已是別人的 alias）→ 觸發 while
         // encode(387) = "gp"（沒 stub → 預設 false → 可用）
-        when(mockRepo.nextId()).thenReturn(386L, 387L);
-        when(mockRepo.existsByCustomAlias("go")).thenReturn(true);
-        when(mockRepo.save(any(Url.class))).thenReturn(new Url());
+        when(mockUrlRepo.nextId()).thenReturn(386L, 387L);
+        when(mockUrlRepo.existsByCustomAlias("go")).thenReturn(true);
+        when(mockUrlRepo.save(any(Url.class))).thenReturn(new Url());
 
         // ── Act ──────────────────────────────────
         service.generateShortUrl(request, "test@test.com");
 
         // ── Assert ───────────────────────────────
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
-        verify(mockRepo).save(captor.capture());
+        verify(mockUrlRepo).save(captor.capture());
         assertThat(captor.getValue().getShortCode()).isEqualTo("gp");
 
-        verify(mockRepo, times(2)).nextId();
+        verify(mockUrlRepo, times(2)).nextId();
+    }
+
+    @Test
+    void generateShortUrl_shouldThrowAndTouchNothing_whenAuthenticatedUserIsGone() {
+        when(mockUserService.getAuthenticatedUser("ghost@example.com"))
+                .thenThrow(new AuthenticatedUserNotFoundException("Authenticated user no longer exists."));
+        assertThatThrownBy(() -> service.generateShortUrl(
+                        new CreateUrlRequest("https://example.com", null, null), "ghost@example.com"))
+                .isInstanceOf(AuthenticatedUserNotFoundException.class);
+        verifyNoInteractions(mockUrlRepo); // 沒取序號、沒寫入（序號一旦取走就退不回去）
     }
 
     /**
@@ -230,9 +253,9 @@ public class UrlServiceTest {
         assertThat(result.get().originalUrl()).isEqualTo(cachedTarget.originalUrl());
 
         // ⚠️ 靈魂：命中路徑只能碰 Redis。
-        //    比逐一寫 verify(mockRepo, never()).findByXxx(any()) 更強 —— repository 將來新增的方法也涵蓋。
+        //    比逐一寫 verify(mockUrlRepo, never()).findByXxx(any()) 更強 —— repository 將來新增的方法也涵蓋。
         //    預期「0 次呼叫」時不需要 ArgumentCaptor：沒有呼叫，就沒有參數可以攔截
-        verifyNoInteractions(mockRepo);
+        verifyNoInteractions(mockUrlRepo);
     }
 
     /**
@@ -274,8 +297,8 @@ public class UrlServiceTest {
         //    stub 了 service 從沒問過的參數（例如 "b"），那行 stub 永遠不會生效 ——
         //    測試照樣綠，只是因為預設值剛好也是 empty。跟上面那個 cache key bug 是同一個誤解：
         //    查詢用的永遠是「使用者傳進來的值」，不是「DB 裡存的值」。
-        when(mockRepo.findByShortCode("my-blog")).thenReturn(Optional.empty()); // short code 查不到
-        when(mockRepo.findByCustomAlias("my-blog")).thenReturn(Optional.of(stored)); // alias 查得到
+        when(mockUrlRepo.findByShortCode("my-blog")).thenReturn(Optional.empty()); // short code 查不到
+        when(mockUrlRepo.findByCustomAlias("my-blog")).thenReturn(Optional.of(stored)); // alias 查得到
 
         // ── Act ──────────────────────────────────
         service.resolveForRedirect("my-blog");
@@ -302,7 +325,7 @@ public class UrlServiceTest {
                 .isActive(false)
                 .build();
 
-        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactive));
+        when(mockUrlRepo.findByShortCode("b")).thenReturn(Optional.of(inactive));
 
         // ── Act + Assert ─────────────────────────
         assertThatThrownBy(() -> service.resolveForRedirect("b")).isInstanceOf(UrlDeactivatedException.class);
@@ -320,7 +343,7 @@ public class UrlServiceTest {
                 .expiresAt(ZonedDateTime.now().minusDays(1))
                 .build();
 
-        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactiveAndExpired));
+        when(mockUrlRepo.findByShortCode("b")).thenReturn(Optional.of(inactiveAndExpired));
 
         // ── Act + Assert ─────────────────────────
         assertThatThrownBy(() -> service.resolveForRedirect("b")).isInstanceOf(UrlDeactivatedException.class);
@@ -338,7 +361,7 @@ public class UrlServiceTest {
                 .expiresAt(ZonedDateTime.now().minusDays(1)) // 過期
                 .build();
 
-        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(expired));
+        when(mockUrlRepo.findByShortCode("b")).thenReturn(Optional.of(expired));
 
         // ── Act ──────────────────────────────────
         Optional<Url> result = service.findByCodeIncludingExpired("b");
@@ -359,8 +382,8 @@ public class UrlServiceTest {
                 .originalUrl("https://example.com")
                 .build();
 
-        when(mockRepo.findByShortCode("my-blog")).thenReturn(Optional.empty());
-        when(mockRepo.findByCustomAlias("my-blog")).thenReturn(Optional.of(stored));
+        when(mockUrlRepo.findByShortCode("my-blog")).thenReturn(Optional.empty());
+        when(mockUrlRepo.findByCustomAlias("my-blog")).thenReturn(Optional.of(stored));
 
         // ── Act ──────────────────────────────────
         Optional<Url> result = service.findByCodeIncludingExpired("my-blog");
@@ -368,6 +391,15 @@ public class UrlServiceTest {
         // ── Assert ───────────────────────────────
         assertThat(result).containsSame(stored);
         verifyNoInteractions(mockUrlCache); // cache 不應該被碰到
+    }
+
+    @Test
+    void deactivate_shouldThrowBeforeLookingUpCode_whenAuthenticatedUserIsGone() {
+        when(mockUserService.getAuthenticatedUser("ghost@example.com"))
+                .thenThrow(new AuthenticatedUserNotFoundException("Authenticated user no longer exists."));
+        assertThatThrownBy(() -> service.deactivate("b", "ghost@example.com"))
+                .isInstanceOf(AuthenticatedUserNotFoundException.class);
+        verifyNoInteractions(mockUrlRepo, mockUrlCache); // 先查帳號：沒查 code、沒動 cache
     }
 
     @Test
@@ -381,15 +413,15 @@ public class UrlServiceTest {
                 .originalUrl("https://example.com")
                 .build();
 
-        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(active));
-        when(mockUserRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+        when(mockUrlRepo.findByShortCode("b")).thenReturn(Optional.of(active));
+        when(mockUserService.getAuthenticatedUser("owner@example.com")).thenReturn(owner);
 
         // ── Act ──────────────────────────────────
         service.deactivate("b", "owner@example.com");
 
         // ── Assert ───────────────────────────────
         ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
-        verify(mockRepo).save(captor.capture());
+        verify(mockUrlRepo).save(captor.capture());
         assertThat(captor.getValue().isActive()).isFalse();
         verify(mockUrlCache).evict(active);
     }
@@ -406,14 +438,14 @@ public class UrlServiceTest {
                 .isActive(false)
                 .build();
 
-        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(inactive));
-        when(mockUserRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+        when(mockUrlRepo.findByShortCode("b")).thenReturn(Optional.of(inactive));
+        when(mockUserService.getAuthenticatedUser("owner@example.com")).thenReturn(owner);
 
         // ── Act ──────────────────────────────────
         service.deactivate("b", "owner@example.com");
 
         // ── Assert ───────────────────────────────
-        verify(mockRepo, never()).save(any());
+        verify(mockUrlRepo, never()).save(any());
         verify(mockUrlCache).evict(inactive);
     }
 
@@ -428,13 +460,13 @@ public class UrlServiceTest {
                 .originalUrl("https://example.com")
                 .build();
 
-        when(mockRepo.findByShortCode("b")).thenReturn(Optional.of(active));
-        when(mockUserRepository.findByEmail("other@example.com")).thenReturn(Optional.of(other));
+        when(mockUrlRepo.findByShortCode("b")).thenReturn(Optional.of(active));
+        when(mockUserService.getAuthenticatedUser("other@example.com")).thenReturn(other);
 
         // ── Act + Assert ──────────────────────────────────
         assertThatThrownBy(() -> service.deactivate("b", "other@example.com"))
                 .isInstanceOf(UrlAccessDeniedException.class);
-        verify(mockRepo, never()).save(any());
+        verify(mockUrlRepo, never()).save(any());
         verifyNoInteractions(mockUrlCache);
     }
 }

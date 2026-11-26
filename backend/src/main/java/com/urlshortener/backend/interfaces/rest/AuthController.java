@@ -1,12 +1,15 @@
 package com.urlshortener.backend.interfaces.rest;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
-import com.urlshortener.backend.application.dto.LoginResponse;
+import com.urlshortener.backend.application.dto.LogoutRequest;
+import com.urlshortener.backend.application.dto.RefreshRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.dto.RegisterResponse;
+import com.urlshortener.backend.application.dto.TokenPair;
+import com.urlshortener.backend.application.dto.TokenResponse;
+import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.model.User;
-import com.urlshortener.backend.infrastructure.security.JwtTokenProvider;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -24,11 +27,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/auth")
 public class AuthController {
     private final UserService userService;
-    private final JwtTokenProvider jwtTokenProvider;
+    private final AuthService authService;
 
-    public AuthController(UserService userService, JwtTokenProvider jwtTokenProvider) {
+    public AuthController(UserService userService, AuthService authService) {
         this.userService = userService;
-        this.jwtTokenProvider = jwtTokenProvider;
+        this.authService = authService;
     }
 
     @ResponseStatus(HttpStatus.CREATED)
@@ -71,11 +74,46 @@ public class AuthController {
                             schema = @Schema(implementation = ProblemSchema.class)))
     @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @PostMapping("/login")
-    public LoginResponse login(@Valid @RequestBody LoginRequest request) {
-        User user = userService.login(request);
-        String token = jwtTokenProvider.generateToken(user.getEmail(), user.getId());
+    public TokenResponse login(@Valid @RequestBody LoginRequest request) {
+        TokenPair tokens = authService.login(request);
 
-        // TODO: refresh token先保留，這是進階主題
-        return new LoginResponse(token, "");
+        return new TokenResponse(tokens.accessToken(), tokens.refreshToken());
+    }
+
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponse(
+            responseCode = "400",
+            description = "無效的請求，缺少必要欄位或格式錯誤",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ValidationProblemSchema.class)))
+    @SecurityRequirements // 公開：持有 refresh token 本身就是憑證；不存在或已失效的 token 也回 204
+    @PostMapping("/logout")
+    public void logout(@Valid @RequestBody LogoutRequest request) {
+        authService.logout(request.refreshToken());
+    }
+
+    @ResponseStatus(HttpStatus.OK)
+    @ApiResponse(
+            responseCode = "400",
+            description = "無效的請求，缺少必要欄位或格式錯誤",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ValidationProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "401",
+            description = "refresh token 無效、過期或已作廢",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
+    @SecurityRequirements // 公開：來換新的人，access token 通常已經過期
+    @PostMapping("/refresh")
+    public TokenResponse refresh(@Valid @RequestBody RefreshRequest request) {
+        TokenPair tokens = authService.refresh(request.refreshToken());
+
+        return new TokenResponse(tokens.accessToken(), tokens.refreshToken());
     }
 }

@@ -10,10 +10,8 @@ import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
-import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
-import com.urlshortener.backend.domain.port.UserRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
 import java.time.ZonedDateTime;
 import java.util.Optional;
@@ -26,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class UrlService {
 
     private final UrlRepository urlRepository;
-    private final UserRepository userRepository;
+    private final UserService userService;
     private final UrlCache urlCache;
     private static final Set<String> RESERVED = Set.of(
             "error",
@@ -46,15 +44,15 @@ public class UrlService {
             "assets",
             "docs");
 
-    public UrlService(UrlRepository urlRepository, UserRepository userRepository, UrlCache urlCache) {
+    public UrlService(UrlRepository urlRepository, UserService userService, UrlCache urlCache) {
         this.urlRepository = urlRepository;
-        this.userRepository = userRepository;
+        this.userService = userService;
         this.urlCache = urlCache;
     }
 
     @Transactional
     public CreateUrlResponse generateShortUrl(CreateUrlRequest request, String email) {
-        Long userId = userRepository.findByEmail(email).map(User::getId).orElse(null);
+        Long userId = userService.getAuthenticatedUser(email).getId();
 
         String alias =
                 (request.getCustomAlias() == null || request.getCustomAlias().isBlank())
@@ -139,13 +137,11 @@ public class UrlService {
     // 不可加 @Transactional：evict 必須在 commit 之後。commit 之前 evict 的話，同時進來的 redirect
     // 會讀到還沒 commit 的舊值（is_active = true）再寫回 cache。save 自己帶交易，return 時已經 commit
     public void deactivate(String code, String requesterEmail) {
+        Long requesterId = userService.getAuthenticatedUser(requesterEmail).getId();
+
         Url url = findByCodeIncludingExpired(code)
                 .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + code));
 
-        Long requesterId =
-                userRepository.findByEmail(requesterEmail).map(User::getId).orElse(null);
-
-        // 找不到請求者 → null → false → 403
         if (!url.isOwnedBy(requesterId)) {
             throw new UrlAccessDeniedException("You do not have permission to deactivate this URL.");
         }

@@ -3,7 +3,9 @@ package com.urlshortener.backend.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
+import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.application.service.UserService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.http.client.ClientHttpRequestFactorySettings.Redirects;
@@ -27,12 +29,17 @@ public class RequestIdHeaderIntegrationTest extends IntegrationTestBase {
     @Autowired
     UrlService urlService;
 
+    @Autowired
+    UserService userService;
+
     /** 最主要的公開路徑：redirect 的 302 也要帶 header。 */
     @Test
     void redirect_shouldCarryRequestIdHeader() {
+        String email = "redirect-should-carry@example.com";
+        userService.register(new RegisterRequest(email, "password123"));
 
         String shortCode = urlService
-                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), "nobody@example.com")
+                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), email)
                 .getShortCode();
 
         ResponseEntity<Void> response =

@@ -1,14 +1,20 @@
 package com.urlshortener.backend.interfaces.rest;
 
+import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
+import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
+import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.net.URI;
 import java.util.Comparator;
 import java.util.List;
@@ -31,6 +37,12 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private record FieldViolation(String field, String detail) {}
+
+    private final ProblemDetailResponseWriter problemWriter;
+
+    public GlobalExceptionHandler(ProblemDetailResponseWriter problemWriter) {
+        this.problemWriter = problemWriter;
+    }
 
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
@@ -73,6 +85,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(InvalidCredentialsException.class)
     public ProblemDetail handleInvalidCredentials(InvalidCredentialsException ex) {
         return problem(HttpStatus.UNAUTHORIZED, "invalid-credentials", "Invalid Credentials", ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidRefreshTokenException.class)
+    public ProblemDetail handleInvalidRefreshToken(InvalidRefreshTokenException ex) {
+        return problem(HttpStatus.UNAUTHORIZED, "invalid-refresh-token", "Invalid Refresh Token", ex.getMessage());
+    }
+
+    // 帳號不在的 token = 被撤銷的憑證：回和 token 過期一模一樣的 401（about:blank、同一句 detail、WWW-Authenticate）。
+    // 格式只由 problemWriter 決定（filter 的 401 也用它），不要比照旁邊的 handler 改成回 ProblemDetail 或加 type。
+    @ExceptionHandler(AuthenticatedUserNotFoundException.class)
+    public void handleAuthenticatedUserNotFound(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        problemWriter.unauthorized(request, response);
     }
 
     @ExceptionHandler(UrlExpiredException.class)

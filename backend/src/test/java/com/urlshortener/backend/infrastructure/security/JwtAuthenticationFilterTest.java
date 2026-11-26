@@ -6,17 +6,16 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.servlet.ServletException;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Date;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * 驗 JwtAuthenticationFilter 把 token 裡的 userId 放進 MDC（P3-04 Step 3）。
@@ -27,17 +26,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 public class JwtAuthenticationFilterTest {
 
     private static final String SECRET = "test-secret-key-that-is-at-least-32-bytes!";
-    private static final long EXPIRATION = 900_000L; // 15 minutes
+    private static final Duration EXPIRATION = Duration.ofMinutes(15);
 
-    private final JwtTokenProvider jwtTokenProvider = new JwtTokenProvider();
+    private final JwtTokenProvider jwtTokenProvider = new JwtTokenProvider(SECRET, new JwtProperties(EXPIRATION));
     private final JwtAuthenticationFilter jwtAuthenticationFilter = new JwtAuthenticationFilter(jwtTokenProvider);
-
-    @BeforeEach
-    public void setUp() {
-        ReflectionTestUtils.setField(jwtTokenProvider, "secret", SECRET);
-        ReflectionTestUtils.setField(jwtTokenProvider, "expiration", EXPIRATION);
-        jwtTokenProvider.init();
-    }
 
     @AfterEach
     void clear() {
@@ -107,7 +99,7 @@ public class JwtAuthenticationFilterTest {
         return Jwts.builder()
                 .subject(email)
                 .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + EXPIRATION))
+                .expiration(new Date(System.currentTimeMillis() + EXPIRATION.toMillis()))
                 .signWith(Keys.hmacShaKeyFor(SECRET.getBytes()))
                 .compact();
     }

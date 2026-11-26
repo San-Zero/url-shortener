@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
+import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.application.service.UserService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +38,9 @@ public class StructuredLoggingIntegrationTest extends IntegrationTestBase {
     UrlService urlService;
 
     @Autowired
+    UserService userService;
+
+    @Autowired
     StringRedisTemplate redis;
 
     /**
@@ -45,8 +50,10 @@ public class StructuredLoggingIntegrationTest extends IntegrationTestBase {
     @Test
     void unreadableCacheWarning_shouldBeJson_withRequestIdAndCacheKeyAsTopLevelFields(CapturedOutput output)
             throws Exception {
+        String email = "unreadable-cache-warning@example.com";
+        userService.register(new RegisterRequest(email, "password123"));
         String shortCode = urlService
-                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), "nobody@example.com")
+                .generateShortUrl(new CreateUrlRequest("https://example.com", null, null), email)
                 .getShortCode();
         String cacheKey = "url:v2:" + shortCode; // 刻意寫死：順便釘住 cache key 的格式
         redis.opsForValue().set(cacheKey, "not-json"); // 故意放壞掉的值，觸發 WARN

@@ -24,6 +24,8 @@ public class RateLimitFilterTest {
     private static final int LOGIN_CAPACITY = 5;
     private static final int REDIRECT_CAPACITY = 60;
     private static final int CLICK_RECORDING_CAPACITY = 1000;
+    private static final int REFRESH_CAPACITY = 20;
+    private static final int LOGOUT_CAPACITY = 10;
 
     private static final String TEST_IP = "1.1.1.1";
 
@@ -42,6 +44,8 @@ public class RateLimitFilterTest {
             new RateLimitProperties(
                     new RateLimitProperties.Login(LOGIN_CAPACITY, 1, Duration.ofMinutes(1)),
                     new RateLimitProperties.Register(30, 1, Duration.ofMinutes(10)),
+                    new RateLimitProperties.Refresh(REFRESH_CAPACITY, 5, Duration.ofMinutes(1)),
+                    new RateLimitProperties.Logout(LOGOUT_CAPACITY, 1, Duration.ofMinutes(1)),
                     new RateLimitProperties.GenerateShortCode(10, 1, Duration.ofSeconds(6)),
                     new RateLimitProperties.Redirect(REDIRECT_CAPACITY, 1, Duration.ofSeconds(1)),
                     new RateLimitProperties.ClickRecording(CLICK_RECORDING_CAPACITY, 20, Duration.ofSeconds(1))),
@@ -54,6 +58,8 @@ public class RateLimitFilterTest {
         assertThat(filter.shouldNotFilter(req("POST", "/api/auth/register"))).isFalse();
         assertThat(filter.shouldNotFilter(req("POST", "/api/urls"))).isFalse();
         assertThat(filter.shouldNotFilter(req("GET", "/abc123"))).isFalse();
+        assertThat(filter.shouldNotFilter(req("POST", "/api/auth/refresh"))).isFalse();
+        assertThat(filter.shouldNotFilter(req("POST", "/api/auth/logout"))).isFalse();
 
         // 不該被限流 —— 這幾條就是坑 2 的迴歸測試
         assertThat(filter.shouldNotFilter(req("GET", "/api/urls"))).isTrue(); // 不同 method
@@ -76,6 +82,19 @@ public class RateLimitFilterTest {
         assertThat(loginResponse.getHeader("Retry-After")).isNotNull();
         assertThat(Long.parseLong(loginResponse.getHeader("Retry-After"))).isPositive();
         assertThat(loginResponse.getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+    }
+
+    @Test
+    void refresh_shouldReturn429_whenCapacityExhausted() throws ServletException, IOException {
+        for (int i = 0; i < REFRESH_CAPACITY; i++) {
+            MockFilterChain refreshChain = send("/api/auth/refresh", TEST_IP, new MockHttpServletResponse());
+            assertThat(refreshChain.getRequest()).isNotNull();
+        }
+
+        MockHttpServletResponse refreshResponse = new MockHttpServletResponse();
+        MockFilterChain refreshChain = send("/api/auth/refresh", TEST_IP, refreshResponse);
+        assertThat(refreshResponse.getStatus()).isEqualTo(429);
+        assertThat(refreshChain.getRequest()).isNull(); // 代表沒有往下傳給 controller
     }
 
     @Test

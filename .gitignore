@@ -41,3 +41,6 @@ out/
 
 ### Cygwin/MSYS crash dumps ###
 *.stackdump
+
+### Local MCP server config (per machine) ###
+.mcp.json

@@ -2,11 +2,13 @@ package com.urlshortener.backend.interfaces.rest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.Mockito.mock;
 
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
+import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
 import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -21,7 +23,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 
 public class GlobalExceptionHandlerTest {
 
-    private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
+    private final GlobalExceptionHandler handler = new GlobalExceptionHandler(mock(ProblemDetailResponseWriter.class));
 
     @Test
     void handleMethodArgumentNotValid_shouldSortMessagesPerField_whenErrorsArriveUnsorted() {

@@ -15,8 +15,6 @@
 
 ### 有任務追蹤
 
-- 🟠 **帳號列不見後，有效的 token 仍能建立無主連結**（§F1@11-15 → **P4.6-01**）：`UrlService.generateShortUrl:57` `orElse(null)` → 201、`user_id NULL`、任何人用 API 都停用不了（本機實測）；`deactivate`／stats 同一個查詢卻是 403。
-  `ON DELETE SET NULL` → **刪帳號不會下架對方的連結**。至少 3 個整合測試（`ForwardedHeaders`／`RequestIdHeader`／`StructuredLogging`）用不存在的 `nobody@example.com` 建資料，修好會紅
 - 🟠 **正式環境還原沒演練過；大綱沒處理 Redis 與還原點之後的下架**（§F2@11-15 → **P4.6-03**）：Redis 有 volume＋預設 RDB（`save 3600 1 300 100 60 10000`）→ cache 撐得過重啟與 DB 還原，最長 12h 與 DB 不一致；
   還原點之後的停用會復活。本機 mini 演練（posix repo、amd64）：還原到全新 volume（`pgdata` 不存在也行）→ timeline 2 → `check`／backup 通過；序列還原後往前跳（WAL 每次預記 32 個值），但遺失區間超過 32 次 `nextval` 就不夠 → `setval` 仍必要
 - 🟡 **`expiresAt` 沒有上限**（§F3@11-15 → **P4.6-02**）：`+300000-01-01T00:00:00Z` → PostgreSQL `timestamp out of range`（SQLState 22008）→ 500；帶 alias → 被 B-10 的猜測翻成 409 `duplicate-alias`。
@@ -24,7 +22,6 @@
 - 🧭 **nginx 沒有覆蓋 `X-Forwarded-Host`／`X-Forwarded-Port`**（§F4@11-15 → **B-24**，B-07 之前）：`native` 讓 `RemoteIpValve` 也讀這兩個（Boot 3.5.16 預設值），client 帶的值會變成 `getServerName()`。
   今天沒有程式讀它 → 無法實測、沒有錯誤結果。`$host` 也是 client 的 `Host`（沒有 `server_name`）→ 絕對網址的網域要從設定來
 - 🧭 **cache 不保護 miss 路徑**（§F5@11-15 → 併入 **B-05**）：不存在的 code 每次 2 條 `SELECT`；已停用／過期的連結每次查 DB 後 410、不快取 → 熱門連結被停用的那一刻流量全數轉到 PostgreSQL。沒量過，先量再決定負面快取
-- 🟡 **`jwt.expiration` 是無單位、無驗證的毫秒 `@Value Long`**（§F6@11-09 → **P4.5-06**）：`JWT_EXPIRATION=15` 啟動成功、登入後全部 401。搬進 `@ConfigurationProperties` 時 **`JWT_SECRET` 別跟著搬**（placeholder 字面值地雷 → 失去 P3.5-02 的 fail fast）
 - 🧭 **origin 接受任何 Cloudflare 帳號的流量**（review 11-09 其他觀察 → **B-22**，依 Cloudflare 文件、未實測）：SG 的 Cloudflare IP 範圍是所有客戶共用的 → zone 上的 edge 規則可被繞過；AOP 要用**自己 zone 的憑證**
 - 🟡 **3.5 線之後的 Tomcat／Security 修補沒有人會送來**（P4.5-04）：Tomcat 版本寫在 Boot 的 BOM，3.5 不再出 patch、Boot major 被 Dependabot 忽略 → 在 B-21 之前，Dependabot 帶不來任何 BOM 管的修補。出大漏洞時只能 `extra["tomcat.version"]` 自己蓋（沒人測過的組合）或提前做 B-21。
 - 🟡 **`POST /api/auth/**` 整段公開**（`SecurityConfig.java:60`；P2.5-01 修掉 `GET /api/urls/**` 之後留下的同型問題 → **B-01**）：
@@ -45,6 +42,11 @@
 
 ### 沒有任務追蹤（框架行為、環境、已接受的風險、測試地雷）
 
+- 🟡 **IntelliJ 改名（Shift+F6）也會改文件裡的文字**（B-01 Step 4c，2026-11-22）：`LoginResponse` → `TokenResponse` 時，「Search in comments and strings／Search for text occurrences」把 code review、學習筆記、roadmap 裡記錄**當時狀態**的名字一起改掉。改名前在對話框取消這兩個勾選，或改完先 `git status --short` 看有沒有 `docs/` 被動到。
+- 🟡 **`@Modifying` 批次 UPDATE 不會更新手上的 entity**（B-01 Step 4a，2026-11-21，導師副本實測＋學習者測試重現）：同一交易先 `save`（或載入）再 `markUsed`，之後 `findByTokenHash`（會送 SELECT）或 `findById`（工作區有就**不送 SQL**）拿回的都是**同一個舊物件**（`usedAt = null`），DB 其實已更新。Spring Data 的 `clearAutomatically`／`flushAutomatically` 預設都是 `false`：`clear()` 讓工作區所有 entity 變 detached、未 flush 的修改直接丟掉，所以框架不替你清。`markUsed` 已加 `clearAutomatically = true`，由 `RefreshTokenRepositoryIntegrationTest` 的 `markUsed_shouldSucceedOnlyOnce` 釘住；Step 5 的作廢整個 family 也是批次 UPDATE，同樣要加。學習者的看法：「預設不清」本身就是陷阱。
+- 🟡 **`noRollbackFor` 擋不住從另一個 `@Transactional` bean 丟出的例外**（B-01 Step 5，2026-11-22，導師副本實測）：例外先穿過內層 bean 的代理時，內層照自己的規則（`RuntimeException` → rollback）把共用的交易標成 rollback-only；外層照 `noRollbackFor` 要求 commit → `UnexpectedRollbackException: Transaction silently rolled back because it has been marked as rollback-only` → 500，該留下的寫入也沒了。`AuthService.refresh` 的 `InvalidRefreshTokenException` 因此只能在方法本體直接丟（程式碼註解寫了），由 `RefreshTokenIntegrationTest.refresh_shouldRevokeTheWholeFamily_whenUsedTokenIsReplayed` 查 DB 釘住。單元測試（`new AuthService`）看不到任何 `@Transactional` 設定：拿掉 `noRollbackFor` 只有這支整合測試紅。
+- 🟡 **`@Scheduled` 少了 `@EnableScheduling` 時完全沒有反應**（B-01 Step 6c，2026-11-26，導師副本＋學習者實測）：沒有錯誤、沒有警告，app 照常啟動，排程就是不會跑——清理靜靜地不發生，表一直長。單元測試直接呼叫方法，看不到。由 `SchedulingIntegrationTest` 釘住（`ObjectProvider<ScheduledTaskHolder>` 列出已註冊的 task，`toString()` 是「類別全名.方法名」；用 `List<ScheduledTaskHolder>` 注入的話，排程沒開時是看不懂的 `UnsatisfiedDependencyException`）。`@EnableScheduling` 在 `infrastructure/config/SchedulingConfig`。另：排程在整合測試的 Spring context 裡也是開著的——別用 `fixedDelay`／`fixedRate`（啟動就跑，會在測試中途刪資料），cron 的時間要讓測試碰不到。
+- 🔴 **runbook SQL 的佔位字沒加引號、又和欄位同名 → 每一列都符合**（P4.6-01 Step 5，導師在臨時資料庫實測）：`WHERE user_id = USER_ID` 沒被替換時，PostgreSQL 把 `USER_ID` 當成欄位 `user_id`（不分大小寫）→ `user_id = user_id` → **停用了所有人的連結**，沒有任何錯誤。寫給人照抄的 SQL：佔位字一律放在引號裡（`'EMAIL'` 沒換 → 比對不到 → 0 列），或用一定會語法錯誤的形式（`<ID>`）；能用「會自我檢查」的條件（例如 `password_hash LIKE '!disabled%'`）把影響範圍鎖在前一步確認過的對象。
 - 🟡 **nginx 只在啟動時解析 `app`**（review 11-15 其他觀察，隔離實測）：單純重建 app 會拿回同一個 IP（所以部署一直沒事）；中間若有別的容器（`vault-copy`、`nginx -t` 的臨時容器）先拿走那個 IP → app 換 IP → **502**，要 `--force-recreate nginx`
 - 🟡 **`psql -c "A; B"` 是同一個交易**（review 11-15 mini 演練踩到；psql 文件：一個 `-c` 裡的多個語句以單一交易執行）：`insert …; select pg_switch_wal();` 寫在同一個 `-c` 時，那筆 insert 沒出現在還原結果裡
   （推論：commit 寫在切換之後的 WAL 檔，而那個檔沒封存；未另外驗證）——做 WAL／封存實驗時每個語句各用一個 `-c`
@@ -72,6 +74,7 @@
   ⑥ Hibernate `ddl-auto: validate` **不驗 nullability**，抓不到那類 drift。
   **歷史事件：** 學習者 dev DB 曾有一筆從未進 git 的幽靈 `V2__allow_nullable_short_code.sql`（2026-04-05 套用，
   讓 `short_code` 變 nullable），因 ② 無聲存在 5 個月；2026-09-30 以 `DROP SCHEMA public CASCADE` 重建 dev DB 清除
+- 🟡 **IntelliJ 自動 import 到 shaded／間接依賴的同名類別**（環境；P3-01、P3.6、P4.5、B-01 共五次）：Awaitility→`org.testcontainers.shaded…`、jackson→`org.testcontainers.shaded…`、`StringUtils`→`commons.lang3`（springdoc 間接帶進來）、`DigestUtils.sha256Hex`→`com.github.dockerjava.zerodep.shaded…`、`InvalidCredentialsException`→`…zerodep.shaded.org.apache.hc.client5…`。多半測試照綠、很難發現；最後一次是 checked exception → Mockito `Checked exception is invalid for this method!`，紅燈原因整個錯掉。五次有四次在測試碼，**`ArchitectureTest` 設了 `DoNotIncludeTests`，在那裡加規則擋不到**。**學習者 2026-11-21 選 A：IntelliJ Settings → Editor → General → Auto Import → Exclude from auto-import and completion 加 `com.github.dockerjava.zerodep.shaded`、`org.testcontainers.shaded`**（只在這台 IDE，CI 不管）；B（另建涵蓋測試碼的 ArchUnit 規則）沒做。~~→ 新增測試／用到 JDK 工具類的步驟，檢查點仍加 `grep -rn "shaded" backend/src`~~ **2026-11-22 學習者決定停掉這個檢查點**（理由：「我自己知道現在的專案不需要這個套件」）；導師確認排除清單確實存在：`IntelliJIdea2026.3/options/editor.xml` 的兩個 `EXCLUDED_PACKAGE`（IDE 層級設定，換機器或全新安裝不會帶過去）。殘餘風險低：Testcontainers 只在 test classpath，日後升級拿掉 shaded 類別會是編譯錯誤（大聲失敗）。不要再在檢查點加 grep。
 - ⚠️ **（P2.5-05 課中發現）「`short_code` 與 `custom_alias` 共用命名空間」沒有任何 DB constraint 在守。**
   兩個 unique constraint 各管各的欄位。當時只看到「建 alias 時先查後寫」的 race、評為低機率——
   **2026-10-16 phase review 發現另一側完全沒檢查（確定會發生），已升級為 §F1@10-16 → P3.5-01**（見本節第一條）。
@@ -101,18 +104,25 @@
   ⑦ Spring 測試交易也認得 `jakarta.transaction.Transactional`（spring-test 6.2.16 `TransactionalTestExecutionListener:161` →
   spring-tx `AnnotationTransactionAttributeSource:86-90`），所以 import 錯了**不會報錯**，只是跟專案慣例不一致。
   ⑧ Mockito mock interface 時 `default` 方法也被 mock 掉（不執行實作）——把規則放進 port 的 `default` 方法會讓既有 stub 失效
+- **Spring Boot 的 `Duration` 簡寫只接受「一個數字＋一個單位」**（P4.5-06 Step 3 發現；`DurationStyle.SIMPLE`，Boot 3.5.16）：`299s`、`15m` 可以，**`4m59s`、`1h1s`、`1h30m` 不行** →
+  `IllegalArgumentException: '4m59s' is not a valid duration`，啟動照樣失敗（最外層點名屬性），但 **`rootCause()` 只有值、沒有屬性名**。
+  組合值用 ISO-8601（`PT4M59S`）。測試地雷：驗證規則的失敗案例用了組合寫法 → 空殼階段就紅（轉換錯誤，不是缺規則）＝**紅在錯的原因**；
+  斷言 `rootCause()` 含屬性名才把它抓出來。紅燈檢查點要核對失敗訊息，不只數量。
 - **`IntegrationTestBase` 的 `@Testcontainers` 是 no-op**（2026-10-01 P2.5-07 課中發現，未登記為任務）：
   它只管理 `@Container` 欄位，而這裡沒有任何 `@Container`（容器由 static block 手動 `start()`）。
   真正起作用的是容器欄位＋`@ServiceConnection`。拿掉行為不變；留著會誤導讀者（學習者就以為它是必要元件）
 
 ## 已修（碰到同一區域時用 find-notes 查；不要整節讀）
 
+- ~~🟠 **帳號列不見後，有效的 token 仍能建立無主連結**~~ → **P4.6-01 已修（2026-11-18，commit `60bf75a`＋測試 `133f271`＋runbook `c7e6b0e`，筆記 `P4.6-01-valid-token-missing-account.md`；正式站未部署）**，決策見架構決策區「token 有效、帳號不在」。守門：`MissingAccountIntegrationTest`（三端點同一個 401）、`UrlOwnershipIntegrationTest`（非擁有者 403＋`type`＋DB 仍啟用）、三個 service 測試的 `verifyNoInteractions`（先查帳號）。不要做：把 `getAuthenticatedUser` 改回 `orElse(null)`；在 handler 自組 401（格式只由 `problemWriter` 決定）；runbook 改成先 `DELETE` 帳號。原文：（§F1@11-15 → **P4.6-01**）：`UrlService.generateShortUrl:57` `orElse(null)` → 201、`user_id NULL`、任何人用 API 都停用不了（本機實測）；`deactivate`／stats 同一個查詢卻是 403。
+  `ON DELETE SET NULL` → **刪帳號不會下架對方的連結**。至少 3 個整合測試（`ForwardedHeaders`／`RequestIdHeader`／`StructuredLogging`）用不存在的 `nobody@example.com` 建資料，修好會紅
 - ~~🟠 **IPv6 下 per-IP 限流失效**~~ → **P4.5-01 已修（2026-11-10，commit `e04bc98`，筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；正式站已部署 2026-11-12 `sha-10f322b`）**。原文：（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟
 - ~~🟠 **redirect 每請求寫一列、UA 原樣入庫且不限流**~~ → **P4.5-02 已修（2026-11-10，commit `221b765`；正式站已部署 2026-11-12 `sha-10f322b`）**，決策見架構決策區「點擊資料與 redirect 防濫用」。原文：（§F2@11-09 → **P4.5-02**）：本機實測 8000 bytes 照存（隨機字元 TOAST 壓不動；8300 → nginx 400）；`queue-capacity` 註解的「25 MB」假設 ~500 bytes/task → 8 KB UA 時 ≈ 400 MB。**有上限的 queue 只限筆數不限大小**。`user_agent`／`ip_address` 沒有任何功能在讀
 - ~~🟠 **`originalUrl` 無長度上限**~~ → **P4.5-03 已修（2026-11-12，commit `f50a431`，筆記 `P4.5-03-original-url-length-limit.md`；正式站已部署 2026-11-12 `sha-10f322b`）**，決策見架構決策區「`originalUrl` 長度上限」。原文：（§F3@11-09 → **P4.5-03**）：本機實測 ≈4.5 KB → 201 但經 nginx **502**（`proxy_buffer_size` 預設一個 page＝4 KB）、≈9 KB → Tomcat `HeadersTooLargeException` 500；**失敗的 redirect 仍記點擊**（點擊在回應寫出前記錄）。
 - ~~🟠 **README main flow 用保留字 `docs` 當 alias → 第 2 步 400**~~ → **P4.5-05 已修（2026-11-15，commits `c421ae7`（腳本）、`7943b2d`（`smoke` job）＋README／`deploy.md`／CLAUDE.md；筆記 `P4.5-05-executable-docs-smoke-script.md`）**，決策見架構決策區「文件指令的執行機制」。守門：`scripts/smoke.sh` 由 CI 的 required `smoke` job 每個 PR 跑；README 只留步驟表＋指向腳本（**不要把可執行的 curl 加回 README**）。原文：（§F5@11-09 → **P4.5-05**）：B-18（`curl -sI` 沒跑過）之後**第二次**「文件指令沒被執行」→ 修機制（可執行的 smoke 腳本），不只修內容
   spring-web 6.2.16 `HttpHeaders:1370-1371` `setLocation` 用 `toASCIIString()` → 中文 1 字＝9 個 header 字元 → 要量編碼後長度（長度單位家族第三次：P3.5-04、P3.6-01）
 - ~~🟠 **Spring Boot 3.5.11：3.5 OSS 2026-06-30 結束、最後 OSS patch 3.5.16**~~ → **P4.5-04 repo 端已修（2026-11-12：3.5.16、Dependabot 四段＋7 天冷卻期、actions 釘 SHA、VM 釘 tag＋digest；正式站已部署 2026-11-12 `sha-10f322b`、第一批 Dependabot PR #16／#17 已合併）**，決策見架構決策區「依賴更新與供應鏈釘選」。原文：（§F4@11-09 → **P4.5-04**、**B-21**）：Dependabot 只看 `docker/postgres`；actions 用可變 tag 且 `image` job 有 `packages: write`；GHCR 的 `sha-` tag 也可被覆寫（釘 digest 才算釘死）
+- ~~🟡 **`jwt.expiration` 是無單位、無驗證的毫秒 `@Value Long`**~~ → **P4.5-06 已修（2026-11-17，commit `659894e`，筆記 `P4.5-06-jwt-expiration-duration.md`）**，決策見架構決策區「JWT 設定分兩處讀」。守門：`JwtPropertiesTest`（`0`／`-5m`／`15`／`299s`、`3601s`／`15h` 啟動失敗）；secret 的 fail fast 只有 `env -u JWT_SECRET` 手動實測，**沒有自動測試**。原文：（§F6@11-09 → **P4.5-06**）：`JWT_EXPIRATION=15` 啟動成功、登入後全部 401。搬進 `@ConfigurationProperties` 時 **`JWT_SECRET` 別跟著搬**（placeholder 字面值地雷 → 失去 P3.5-02 的 fail fast）
 - ~~🟠 **註冊密碼 > 72 UTF-8 bytes → 500**（§F1@10-27 → **P3.6-01**）~~ → **P3.6-01 已修（2026-10-27，commit `27c4ca6`，筆記 `P3.6-01-password-length-units.md`）**。
   原問題：`@Size(max = 72)` 數 UTF-16 `char`，BCrypt（spring-security-crypto 6.5.8 `BCrypt:590,615-616`）數 UTF-8 bytes → `encode` 丟 `IllegalArgumentException` → catch-all 500。
   **定案：** `password` ＝ `@NotBlank`＋`@BcryptPassword`（72 UTF-8 bytes、`<=`、`getBytes(UTF_8)` 與 BCrypt 同換算；72 寫死在有名字的 constraint）＋`@Size(min = 8)`（政策，字元）。
@@ -174,7 +184,7 @@
   record 下驗證不重複、違規路徑仍是 `password`。**不要**：把正規化搬去 service／getter、改 NFKC 以外的形式（既有 hash 全部對不上）、拿掉 null 檢查——
   compact constructor 的 NPE → Jackson `ValueInstantiationException`（`JsonMappingException` 子類）→ spring-web 6.2.16 `AbstractJackson2HttpMessageConverter:407-408`
   → `HttpMessageNotReadableException` → **400 `MALFORMED_JSON`、沒有 `fields`**（不是 500）。register 與 login **必須同時改**：只改 register → 同一種寫法也 401。
-  record 預設 `toString` 印出所有 component → 兩個 record 都覆寫成 `[email=***, password=***]`（B-09 的 `LoginResponse.accessToken` 同理）。
+  record 預設 `toString` 印出所有 component → 兩個 record 都覆寫成 `[email=***, password=***]`（B-09 的 `TokenResponse.accessToken` 同理）。
   helper 不放 `infrastructure/security`（application → infrastructure 反向依賴；且與 BCrypt 無關）；domain 層要處理明文密碼時再搬 domain。
   部署前就註冊的帳號：只有 `NFKC(密碼) ≠ 密碼` 的會 401，server 查不出是誰（沒有真實使用者 → 不加「先試正規化、再試原始、成功就 rehash」）。
   守門測試：`AuthRequestTest`（`MIXED = "café１２３４"` 四種形式只有 NFKC 得到 `"café1234"`；兩個 DTO 各一；`toString` 不含密碼／email）、
@@ -287,7 +297,7 @@
 
 ## 拆檔前留在這裡的決策與查證紀錄（新的決策寫 `decisions.md`）
 
-- **決策（2026-08-24，學習者拍板）：`LoginResponse.refreshToken` 的假空字串先不動。**
+- ~~**決策（2026-08-24，學習者拍板）：`LoginResponse.refreshToken` 的假空字串先不動。**~~ **已由 B-01 解決（2026-11-26）**：登入回應的 `refreshToken` 是真的 token（類別已改名 `TokenResponse`）。
   導師建議拿掉（API 契約誠實；新增欄位對 JSON API 向後相容，B-01 再加回來成本很低），學習者選擇保留。
   → review §F4 驗收標準「`LoginResponse` 不再回假欄位」**未達成**，這是已知且刻意的，別當成漏做
 - **§F8 決策（2026-10-01，P3-01 課中，學習者拍板）：** cache key 改 `url:v2:{code}`（舊 `url:{code}` 純字串交給 12h TTL 清掉，

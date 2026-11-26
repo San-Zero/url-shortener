@@ -11,12 +11,14 @@ import com.urlshortener.backend.application.dto.UrlStatsResponse.Daily;
 import com.urlshortener.backend.application.service.AnalyticsService;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
+import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -33,6 +35,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * <p>不在這層測：擁有權、UTC 切天、補零 → AnalyticsServiceTest；401 → SecurityRoutingIntegrationTest
  * （這裡 addFilters = false 把 security filter 關掉了）。
  */
+@Import(ProblemDetailResponseWriter.class)
 @WebMvcTest(AnalyticsController.class) // 只載入這個 controller ＋ advice ＋ Jackson，不掃 @Service
 @AutoConfigureMockMvc(addFilters = false)
 public class AnalyticsControllerTest {

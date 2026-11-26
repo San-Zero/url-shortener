@@ -8,7 +8,6 @@ import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.ClickEventRepository;
-import com.urlshortener.backend.domain.port.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -34,17 +33,14 @@ public class AnalyticsService {
     private final ClickEventRepository clickEventRepository;
     private final Clock clock;
     private final UrlService urlService;
-    private final UserRepository userRepository;
+    private final UserService userService;
 
     public AnalyticsService(
-            ClickEventRepository clickEventRepository,
-            Clock clock,
-            UrlService urlService,
-            UserRepository userRepository) {
+            ClickEventRepository clickEventRepository, Clock clock, UrlService urlService, UserService userService) {
         this.clickEventRepository = clickEventRepository;
         this.clock = clock;
         this.urlService = urlService;
-        this.userRepository = userRepository;
+        this.userService = userService;
     }
 
     // 交易的用意：讓下面兩條查詢（總數、每日）看到「同一張快照」，回應裡的數字才不會自相矛盾。
@@ -57,14 +53,11 @@ public class AnalyticsService {
     // 取捨：延遲（剛點的那一下還沒出現）是 best-effort 統計可以接受的；自相矛盾不行 —— 使用者會因此不再信任整個統計功能。
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public UrlStatsResponse getUrlStats(String code, String requesterEmail) {
+        User requester = userService.getAuthenticatedUser(requesterEmail);
+
         Url url = urlService
                 .findByCodeIncludingExpired(code)
                 .orElseThrow(() -> new UrlNotFoundException("Short code not found: " + code));
-
-        User requester = userRepository
-                .findByEmail(requesterEmail)
-                .orElseThrow(
-                        () -> new UrlAccessDeniedException("You do not have permission to view stats for this URL"));
 
         if (!url.isOwnedBy(requester.getId())) {
             throw new UrlAccessDeniedException("You do not have permission to view stats for this URL");

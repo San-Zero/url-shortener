@@ -17,6 +17,7 @@ import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
+import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -25,9 +26,11 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+@Import(ProblemDetailResponseWriter.class)
 @WebMvcTest(RedirectController.class)
 @AutoConfigureMockMvc(addFilters = false)
 public class RedirectControllerTest {

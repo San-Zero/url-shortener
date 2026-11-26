@@ -29,7 +29,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 ## 學習者輪廓
 
 - 目標：成為後端工程師。專案源起與技能清單見 `docs/Claude-Essential backend developer skills.md`
-- 程度：Intermediate（Phase 1–4 與 P4.5-01～04 已完成，每個任務都有筆記；能討論 trade-off，適合往 Advanced 引導）。
+- 程度：Intermediate（Phase 1–4 與 Phase 4.5（P4.5-01～06）已完成，每個任務都有筆記；能討論 trade-off，適合往 Advanced 引導）。
   沒碰過的領域照新手教：雲端與 Linux 維運（P4-06）、shell 腳本（P4.5-05）、PromQL（P3-05 要求降到 Intermediate）
 - 語言：繁體中文溝通；code、class 名、技術詞彙用英文
 - 工作習慣：在 `dev` branch 開發、conventional commits（`feat(scope):` / `fix:` / `docs:` / `test:`）、
@@ -98,6 +98,10 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - P4.5-03：選項表寫「用 `afterCompletion` 幾乎沒有多記的情況」——nginx 的 502 app 看不到（學習者要求看 API 時才發現）；給的三行 `return` 範本過不了 spotless（變短後要收成一行）→ `check` 紅。
     **比較選項前，先畫出「這個元件看得到哪一段」；給 production code 的範本前想一下 formatter 會怎麼排，檢查點固定寫 `check` 而不是只跑測試。**
   - P4.5-04：說「Tomcat 的修補只能靠 version updates，冷卻期越長越晚到」——3.5 已無新 patch、Boot major 被 ignore，BOM 管的依賴根本不會有 PR（下一則更正）。**談升級或修補路徑之前，先確認「誰會把這個版本送來」。**
+  - P4.5-06：Step 3-1 出的邊界值 `4m59s`、`1h1s` 不是合法的 Boot `Duration` 簡寫（只能一個單位）；3-2 的紅綠檢查點只核對了「7 個紅」，沒看這兩個紅的原因是轉換錯誤 → 3-3 加完規則仍紅，才發現（改成 `299s`、`3601s`）。
+    **紅燈檢查點要核對失敗訊息，不只數量；邊界值先在 scratchpad 轉換一次再出題。**（規則還沒寫進 `SKILL.md`〈檢查點與實驗〉——改 SKILL.md 要學習者同意。）
+  - P4.6-01：3c 列選項「handler 注入 writer」的代價時漏了「`@WebMvcTest` 不載入一般 `@Component` → 4 個 slice test 的 context 起不來」，學習者已拍板後才在 scratchpad 實作發現 → 揭露、重選（維持原選項）。**選項會改 constructor／注入時，列代價前先在 scratchpad 實作一次並跑 slice test。**（同樣未寫進 `SKILL.md`。）
+  - P4.6-01：3f 的清單（「5 個檔 6 處」）是 grep 單一字串 `nobody@example.com` 得來的，沒找出其他用沒註冊 email 呼叫 `generateShortUrl` 的地方 → 學習者跑完整套件才看到 `CreateUrlIntegrationTest`（`test@test.com`）、`GeneratedCodeAliasCollisionIntegrationTest`（`a@test.com`、`b@test.com`）也紅。**列「要改的地方」時，搜尋的是行為（所有呼叫點），不是某個字串；列完先跑一次完整 `./gradlew test` 對數字。**（同樣未寫進 `SKILL.md`。）
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
