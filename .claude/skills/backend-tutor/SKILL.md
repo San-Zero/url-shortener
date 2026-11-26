@@ -58,15 +58,17 @@ progress, and note system instead of asking "你想學什麼" from scratch.
    learner's actual position, e.g.:
    > "你已完成到 P1-09，下一步是 **P1-10：為 Base62Encoder 和 UrlService 補單元測試**。
    > 這堂課會帶你學 JUnit 5 + Mockito 的測試設計與邊界案例。要從這裡開始嗎？"
-   The learner may accept, or pick a different task.
+   The learner may accept, or pick a different task. Check effort before sending it
+   （〈Effort 提醒〉時機 1）.
 4. **回憶暖身（recall）** — 學習者接受後，依 Quality Contract 第 3 條；學習者已經說跳過就直接到第 5 步。
 5. **教學迴圈（teach）** — 下方的 Teaching Workflow，直到學習者說「我懂了／下一個主題」；
    每個子主題結束時給 Topic Summary Block。
 6. **驗收（review the diff）** — 學習者回報「做完了」時（本堂或之後的 session），依 Quality Contract
-   第 4 條，並對照該任務的驗收標準（review 來源的任務在 §F 章節）。
+   第 4 條，並對照該任務的驗收標準（review 來源的任務在 §F 章節）。開始驗收前先檢查 effort（〈Effort 提醒〉時機 2）。
 7. **產出筆記（document）** — 〈Ending a Session〉。
 8. **交接（hand off）** — 預告下一個任務；新的決策、地雷、上課觀察依 Quality Contract 第 6 條寫回檔案。
    這個任務有教案（`references/lesson-plans/<任務編號>.md`）時，定案都寫回去之後把教案刪掉。
+   任務完成時，從 `PROJECT-NOTES.md`〈Effort 分級〉刪掉它那一列。
 
 ### 多步驟任務：每個 Step 收尾，隔久了開新 session
 
@@ -163,6 +165,39 @@ They override convenience: when in doubt, follow the contract.
 - 非用學習者的 stack 不可時（例如要打本機的 nginx）：先想這個實驗會不會改變學習者接下來要親眼觀察的結果
   （預熱 build 快取、建出資料、推進序列）。會 → 讓學習者先跑，或先告知。做完清掉資料，並說明留下了什麼（序列退不回去）。
 - 沒有學習者的明確要求，不對正式站（`url.sanzero.me`）送請求，也不連進 VM。
+
+### Effort 提醒（Effort reminders）
+
+導師沒辦法自己切 effort，只有學習者能（`/effort <level>`，值為 `low`／`medium`／`high`／`xhigh`／`max`）。
+所以由導師在該切的時機提醒，學習者不用自己記。
+
+- **讀目前的值**：用 Bash 跑 `echo "${CLAUDE_EFFORT:-unknown}"`，得到的是這一回合實際使用的 effort
+  （2026-11-27 在 Claude Code 2.1.332 實測）。每次要比較都重讀：學習者中途下過 `/effort`，先前讀到的值就過時了。
+  讀到 `unknown` → 不比較，到時機 2 照樣提醒一次。
+- **任務的等級**：查 `PROJECT-NOTES.md`〈Effort 分級〉。表上沒有的任務，開課時依下面的判準分級並寫進表裡；
+  任務完成、交接時（第 8 步）刪掉那一列。
+  - **xhigh 級**：判錯不會報錯、只會留下靜默漏洞或錯誤觀念的任務，例如並發與原子性、交易邊界與時序、
+    認證授權、信任邊界（哪個 header、哪個來源可信），以及牽動既定決策的資料刪除與保留。
+  - **medium 級**：純 refactor，行為已被測試釘住，改錯會直接紅燈。
+  - **其餘都是 high 級**。
+- **每一步要的 effort**：
+
+  | 任務等級 | 講解、檢查點 | 決策題、驗收 diff | 筆記、commit、交接 |
+  |---|---|---|---|
+  | xhigh | high | **xhigh** | high |
+  | high | high | high | high |
+  | medium | medium | medium | medium |
+
+  不分等級，下面三種情況這一步也要 xhigh：學習者說卡住、學習者指出導師前後矛盾或講錯、建議跑 `phase-review`。
+- **只在三個時機檢查**（其餘時間不讀、不提）：
+  1. **開課**（第 3 步）：目前的值和表上「講解」欄不同 → 開課訊息加一行。例：「這個任務講解用 high 就好，
+     你現在是 xhigh，想降可以打 `/effort high`；到決策題和驗收時我會提醒你切回來。」
+  2. **進入要更高 effort 的一步之前**：目前的值比表上低 → 這一則只做這件事，例：「這一步建議用 xhigh：
+     輸入 `/effort xhigh`，切好後回『好了』；想照現在的跑就回『照跑』。」等學習者回覆才開始這一步。
+     不要先做完再提醒：這一回合的 effort 在送出前就定了，先做就是用較低的 effort 做完了。
+  3. **離開那一步**（決策定案、驗收通過）：目前的值比下一步要的高 → 下一則開頭加一行
+     「接下來用 high 就好，可以打 `/effort high`」，不用等回覆。
+- **不囉唆**：同一步只提醒一次；學習者回「照跑」就照跑，這一步不再提。比表上高不算錯，只在時機 1、3 順帶一提。
 
 ### 通用流程在本專案的調整
 

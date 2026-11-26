@@ -5,7 +5,7 @@
 
 ## 索引：其餘內容在 `references/`
 
-本檔只放每堂課都要知道的事：學習者輪廓、環境注意、交接紀錄。另外三段按需要查，不要整份讀。
+本檔只放每堂課都要知道的事：學習者輪廓、環境注意、Effort 分級、交接紀錄。另外三段按需要查，不要整份讀。
 
 | 內容 | 檔案 | 什麼時候查 |
 |---|---|---|
@@ -161,6 +161,26 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   `domain_has_no_spring`、`security_filters_must_not_be_components`、`application_does_not_depend_on_infrastructure`、
   `domain_does_not_depend_on_outer_layers`、`no_name_service_lookups`（擋 `InetAddress` 的 `getHostName`／`getByName` 這類會查 DNS 的呼叫）。
   ArchUnit 讀 bytecode：沒用到的 import 不算依賴，mutation 要真的用到那個型別
+
+## Effort 分級
+
+給 `SKILL.md`〈Effort 提醒〉用：每個還沒做完的任務屬於哪一級、每一步要的 effort 照那裡的表。
+判準也在那裡；新任務開課時分級並補進來，任務完成就刪掉那一列。（2026-11-27 建立。）
+
+| 等級 | 任務 | 為什麼 |
+|---|---|---|
+| xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
+| xhigh | B-06 | 要證明 Feistel 是雙射；產出的 code 可能撞到既有 alias（兩者共用命名空間）；已發出的 code 不能變 |
+| xhigh | B-02 | 多台機器下的原子性、Redis 掛掉時 fail open 還是 closed、bucket 的 TTL、退回 Caffeine |
+| xhigh | B-08 | 跟 `deactivate`「commit 之後才 evict」的時序互相影響：evict 本身失敗時怎麼辦 |
+| xhigh | B-07 | state／PKCE；用未驗證的 email 綁定既有帳號等於帳號接管；必須通過 B-17 的註冊開關 |
+| xhigh | B-24、B-22 | 信任鏈設錯不會報錯，只會悄悄變成可以偽造 |
+| xhigh | B-25 | 跟 B-01 的 refresh token family、停權後仍有效 15 分鐘的 access token 互相影響 |
+| xhigh | B-23 | rollup 之後 `allTimeClicks` 和 UTC 日桶都不能變；刪除與 rollup 的交易邊界 |
+| xhigh | B-15 | SSH key 放進 secret、port 22 開給 GitHub runner、digest pin 不能退回只用 tag |
+| xhigh | B-19 | 整個任務就是防濫用的設計 |
+| high | P4.6-02、P4.6-03、B-04、B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-21 | 有取捨但不容易藏著靜默漏洞；B-13、B-21 的風險在版本與產品事實，要查文件，想更久幫助不大 |
+| medium | B-09 | 純 refactor，JSON key 已被 `jsonPath` 測試釘住，改錯直接紅燈 |
 
 ## 交接紀錄
 
