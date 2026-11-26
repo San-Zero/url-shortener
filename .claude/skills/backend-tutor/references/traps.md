@@ -42,6 +42,10 @@
 
 ### 沒有任務追蹤（框架行為、環境、已接受的風險、測試地雷）
 
+- 🟡 **IntelliJ 改名（Shift+F6）也會改文件裡的文字**（B-01 Step 4c，2026-11-22）：`LoginResponse` → `TokenResponse` 時，「Search in comments and strings／Search for text occurrences」把 code review、學習筆記、roadmap 裡記錄**當時狀態**的名字一起改掉。改名前在對話框取消這兩個勾選，或改完先 `git status --short` 看有沒有 `docs/` 被動到。
+- 🟡 **`@Modifying` 批次 UPDATE 不會更新手上的 entity**（B-01 Step 4a，2026-11-21，導師副本實測＋學習者測試重現）：同一交易先 `save`（或載入）再 `markUsed`，之後 `findByTokenHash`（會送 SELECT）或 `findById`（工作區有就**不送 SQL**）拿回的都是**同一個舊物件**（`usedAt = null`），DB 其實已更新。Spring Data 的 `clearAutomatically`／`flushAutomatically` 預設都是 `false`：`clear()` 讓工作區所有 entity 變 detached、未 flush 的修改直接丟掉，所以框架不替你清。`markUsed` 已加 `clearAutomatically = true`，由 `RefreshTokenRepositoryIntegrationTest` 的 `markUsed_shouldSucceedOnlyOnce` 釘住；Step 5 的作廢整個 family 也是批次 UPDATE，同樣要加。學習者的看法：「預設不清」本身就是陷阱。
+- 🟡 **`noRollbackFor` 擋不住從另一個 `@Transactional` bean 丟出的例外**（B-01 Step 5，2026-11-22，導師副本實測）：例外先穿過內層 bean 的代理時，內層照自己的規則（`RuntimeException` → rollback）把共用的交易標成 rollback-only；外層照 `noRollbackFor` 要求 commit → `UnexpectedRollbackException: Transaction silently rolled back because it has been marked as rollback-only` → 500，該留下的寫入也沒了。`AuthService.refresh` 的 `InvalidRefreshTokenException` 因此只能在方法本體直接丟（程式碼註解寫了），由 `RefreshTokenIntegrationTest.refresh_shouldRevokeTheWholeFamily_whenUsedTokenIsReplayed` 查 DB 釘住。單元測試（`new AuthService`）看不到任何 `@Transactional` 設定：拿掉 `noRollbackFor` 只有這支整合測試紅。
+- 🟡 **`@Scheduled` 少了 `@EnableScheduling` 時完全沒有反應**（B-01 Step 6c，2026-11-26，導師副本＋學習者實測）：沒有錯誤、沒有警告，app 照常啟動，排程就是不會跑——清理靜靜地不發生，表一直長。單元測試直接呼叫方法，看不到。由 `SchedulingIntegrationTest` 釘住（`ObjectProvider<ScheduledTaskHolder>` 列出已註冊的 task，`toString()` 是「類別全名.方法名」；用 `List<ScheduledTaskHolder>` 注入的話，排程沒開時是看不懂的 `UnsatisfiedDependencyException`）。`@EnableScheduling` 在 `infrastructure/config/SchedulingConfig`。另：排程在整合測試的 Spring context 裡也是開著的——別用 `fixedDelay`／`fixedRate`（啟動就跑，會在測試中途刪資料），cron 的時間要讓測試碰不到。
 - 🔴 **runbook SQL 的佔位字沒加引號、又和欄位同名 → 每一列都符合**（P4.6-01 Step 5，導師在臨時資料庫實測）：`WHERE user_id = USER_ID` 沒被替換時，PostgreSQL 把 `USER_ID` 當成欄位 `user_id`（不分大小寫）→ `user_id = user_id` → **停用了所有人的連結**，沒有任何錯誤。寫給人照抄的 SQL：佔位字一律放在引號裡（`'EMAIL'` 沒換 → 比對不到 → 0 列），或用一定會語法錯誤的形式（`<ID>`）；能用「會自我檢查」的條件（例如 `password_hash LIKE '!disabled%'`）把影響範圍鎖在前一步確認過的對象。
 - 🟡 **nginx 只在啟動時解析 `app`**（review 11-15 其他觀察，隔離實測）：單純重建 app 會拿回同一個 IP（所以部署一直沒事）；中間若有別的容器（`vault-copy`、`nginx -t` 的臨時容器）先拿走那個 IP → app 換 IP → **502**，要 `--force-recreate nginx`
 - 🟡 **`psql -c "A; B"` 是同一個交易**（review 11-15 mini 演練踩到；psql 文件：一個 `-c` 裡的多個語句以單一交易執行）：`insert …; select pg_switch_wal();` 寫在同一個 `-c` 時，那筆 insert 沒出現在還原結果裡
@@ -70,6 +74,7 @@
   ⑥ Hibernate `ddl-auto: validate` **不驗 nullability**，抓不到那類 drift。
   **歷史事件：** 學習者 dev DB 曾有一筆從未進 git 的幽靈 `V2__allow_nullable_short_code.sql`（2026-04-05 套用，
   讓 `short_code` 變 nullable），因 ② 無聲存在 5 個月；2026-09-30 以 `DROP SCHEMA public CASCADE` 重建 dev DB 清除
+- 🟡 **IntelliJ 自動 import 到 shaded／間接依賴的同名類別**（環境；P3-01、P3.6、P4.5、B-01 共五次）：Awaitility→`org.testcontainers.shaded…`、jackson→`org.testcontainers.shaded…`、`StringUtils`→`commons.lang3`（springdoc 間接帶進來）、`DigestUtils.sha256Hex`→`com.github.dockerjava.zerodep.shaded…`、`InvalidCredentialsException`→`…zerodep.shaded.org.apache.hc.client5…`。多半測試照綠、很難發現；最後一次是 checked exception → Mockito `Checked exception is invalid for this method!`，紅燈原因整個錯掉。五次有四次在測試碼，**`ArchitectureTest` 設了 `DoNotIncludeTests`，在那裡加規則擋不到**。**學習者 2026-11-21 選 A：IntelliJ Settings → Editor → General → Auto Import → Exclude from auto-import and completion 加 `com.github.dockerjava.zerodep.shaded`、`org.testcontainers.shaded`**（只在這台 IDE，CI 不管）；B（另建涵蓋測試碼的 ArchUnit 規則）沒做。~~→ 新增測試／用到 JDK 工具類的步驟，檢查點仍加 `grep -rn "shaded" backend/src`~~ **2026-11-22 學習者決定停掉這個檢查點**（理由：「我自己知道現在的專案不需要這個套件」）；導師確認排除清單確實存在：`IntelliJIdea2026.3/options/editor.xml` 的兩個 `EXCLUDED_PACKAGE`（IDE 層級設定，換機器或全新安裝不會帶過去）。殘餘風險低：Testcontainers 只在 test classpath，日後升級拿掉 shaded 類別會是編譯錯誤（大聲失敗）。不要再在檢查點加 grep。
 - ⚠️ **（P2.5-05 課中發現）「`short_code` 與 `custom_alias` 共用命名空間」沒有任何 DB constraint 在守。**
   兩個 unique constraint 各管各的欄位。當時只看到「建 alias 時先查後寫」的 race、評為低機率——
   **2026-10-16 phase review 發現另一側完全沒檢查（確定會發生），已升級為 §F1@10-16 → P3.5-01**（見本節第一條）。
@@ -179,7 +184,7 @@
   record 下驗證不重複、違規路徑仍是 `password`。**不要**：把正規化搬去 service／getter、改 NFKC 以外的形式（既有 hash 全部對不上）、拿掉 null 檢查——
   compact constructor 的 NPE → Jackson `ValueInstantiationException`（`JsonMappingException` 子類）→ spring-web 6.2.16 `AbstractJackson2HttpMessageConverter:407-408`
   → `HttpMessageNotReadableException` → **400 `MALFORMED_JSON`、沒有 `fields`**（不是 500）。register 與 login **必須同時改**：只改 register → 同一種寫法也 401。
-  record 預設 `toString` 印出所有 component → 兩個 record 都覆寫成 `[email=***, password=***]`（B-09 的 `LoginResponse.accessToken` 同理）。
+  record 預設 `toString` 印出所有 component → 兩個 record 都覆寫成 `[email=***, password=***]`（B-09 的 `TokenResponse.accessToken` 同理）。
   helper 不放 `infrastructure/security`（application → infrastructure 反向依賴；且與 BCrypt 無關）；domain 層要處理明文密碼時再搬 domain。
   部署前就註冊的帳號：只有 `NFKC(密碼) ≠ 密碼` 的會 401，server 查不出是誰（沒有真實使用者 → 不加「先試正規化、再試原始、成功就 rehash」）。
   守門測試：`AuthRequestTest`（`MIXED = "café１２３４"` 四種形式只有 NFKC 得到 `"café1234"`；兩個 DTO 各一；`toString` 不含密碼／email）、
@@ -292,7 +297,7 @@
 
 ## 拆檔前留在這裡的決策與查證紀錄（新的決策寫 `decisions.md`）
 
-- **決策（2026-08-24，學習者拍板）：`LoginResponse.refreshToken` 的假空字串先不動。**
+- ~~**決策（2026-08-24，學習者拍板）：`LoginResponse.refreshToken` 的假空字串先不動。**~~ **已由 B-01 解決（2026-11-26）**：登入回應的 `refreshToken` 是真的 token（類別已改名 `TokenResponse`）。
   導師建議拿掉（API 契約誠實；新增欄位對 JSON API 向後相容，B-01 再加回來成本很低），學習者選擇保留。
   → review §F4 驗收標準「`LoginResponse` 不再回假欄位」**未達成**，這是已知且刻意的，別當成漏做
 - **§F8 決策（2026-10-01，P3-01 課中，學習者拍板）：** cache key 改 `url:v2:{code}`（舊 `url:{code}` 純字串交給 12h TTL 清掉，
