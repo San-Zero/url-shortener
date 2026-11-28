@@ -17,8 +17,10 @@
 
 - 🟠 **正式環境還原沒演練過；大綱沒處理 Redis 與還原點之後的下架**（§F2@11-15 → **P4.6-03**）：Redis 有 volume＋預設 RDB（`save 3600 1 300 100 60 10000`）→ cache 撐得過重啟與 DB 還原，最長 12h 與 DB 不一致；
   還原點之後的停用會復活。本機 mini 演練（posix repo、amd64）：還原到全新 volume（`pgdata` 不存在也行）→ timeline 2 → `check`／backup 通過；序列還原後往前跳（WAL 每次預記 32 個值），但遺失區間超過 32 次 `nextval` 就不夠 → `setval` 仍必要
-- 🟡 **`expiresAt` 沒有上限**（§F3@11-15 → **P4.6-02**）：`+300000-01-01T00:00:00Z` → PostgreSQL `timestamp out of range`（SQLState 22008）→ 500；帶 alias → 被 B-10 的猜測翻成 409 `duplicate-alias`。
+- ~~🟡 **`expiresAt` 沒有上限**（§F3@11-15 → **P4.6-02**）~~ → **P4.6-02 已修（2026-11-29，`@MaxYearsFromNow(1)`，筆記 `P4.6-02-expires-at-upper-bound.md`）**。原問題：`+300000-01-01T00:00:00Z` → PostgreSQL `timestamp out of range`（SQLState 22008）→ 500；帶 alias → 被 B-10 的猜測翻成 409 `duplicate-alias`。
   「上限沒對齊下游」家族第四次，第一次是**值域**不是長度（`ZonedDateTime` 年份到 9 位數、`timestamptz` 到 294276 年）
+- 🟡 **自訂 constraint 的 annotation 少了 `@Retention(RUNTIME)` → 驗證靜默失效**（P4.6-02 課中發生）：預設 `CLASS` 是合法 Java，編譯、啟動都不報錯；執行時反射讀不到 → Hibernate Validator 以為欄位上沒有這條 constraint。只有「先紅的測試」抓得到。複製既有 annotation（`@MaxUrlLength`）時 `@Target`／`@Retention` 兩行要一起帶。
+- 🟡 **Bean Validation 預設 `ClockProvider` 的時區是 JVM 預設時區，不是 `ClockConfig` 的 UTC**（P4.6-02，scratchpad 印出 `Asia/Taipei`）：比先後（`@Future`）不受影響；在 validator 裡做日曆運算（`plusYears`）必須明確 `atZone(ZoneOffset.UTC)`，否則筆電和容器結果不同（2/28 17:00Z 起算差 24 小時）。
 - 🧭 **nginx 沒有覆蓋 `X-Forwarded-Host`／`X-Forwarded-Port`**（§F4@11-15 → **B-24**，B-07 之前）：`native` 讓 `RemoteIpValve` 也讀這兩個（Boot 3.5.16 預設值），client 帶的值會變成 `getServerName()`。
   今天沒有程式讀它 → 無法實測、沒有錯誤結果。`$host` 也是 client 的 `Host`（沒有 `server_name`）→ 絕對網址的網域要從設定來
 - 🧭 **cache 不保護 miss 路徑**（§F5@11-15 → 併入 **B-05**）：不存在的 code 每次 2 條 `SELECT`；已停用／過期的連結每次查 DB 後 410、不快取 → 熱門連結被停用的那一刻流量全數轉到 PostgreSQL。沒量過，先量再決定負面快取

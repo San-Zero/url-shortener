@@ -365,6 +365,14 @@
   **失敗的轉址也記點擊**：學習者選 C——`RedirectController` 把 `URI.create(originalUrl)` 移到 `clickService.record` 前（資料庫裡不合法的 URI 先 500、不記點擊）；不做 `HandlerInterceptor.afterCompletion`（只擋得住 Tomcat 自己的失敗，nginx 的 502 app 看不到）。其餘情況（nginx 504、斷線、目的地掛掉）接受。
   **既有資料不處理**：正式站 2026-11-11 查 `max(length)`／`max(octet_length)` ＝ 1 條、19／19。本機 compose 前後對照：`cjk-500` 201→502 變成 400；最長合法網址 302、整個回應 header 2,401 bytes。
   **升級觸發：** 有真實使用者的網址被 2,048 擋下 → 改成 8,000，必須同時調 nginx `proxy_buffer_size` 與 Tomcat 回應 header 上限，並把三個數字的關係寫進測試或 smoke script。
+- **`expiresAt` 上限（P4.6-02，2026-11-27 – 11-29 課中定案，學習者拍板；筆記 `P4.6-02-expires-at-upper-bound.md`）：**
+  上限 **從現在起 1 年、包含上限**（`expiresAt ≤ now + 1 年`），理由「跟業界」（Bitly 5 分鐘～1 年）＋學習者的理由句「保護下游值域，不是連結壽命」——導師補：**為什麼要有上限＝下游值域；上限是多少＝產品**。
+  **不填＝永不過期，維持不變**（學習者先想選「不填預設 1 年」→ 導師問「那怎麼建永久連結」→「沒有辦法」→ 改選；預設 1 年等於取消永久連結，效果同「改必填」但不報錯）。被比較：`9999-12-31` 絕對上限、照 PostgreSQL 294276 年（JS `Date` 只到 275760 年，回應帶回 `expiresAt` 前端會壞）、`neverExpires` 欄位。
+  **日曆年、在 UTC 算**：`clock.instant().atZone(ZoneOffset.UTC).plusYears(years)`，不是 365 天（日曆年天數永遠 ≥ 365，2/29 → 隔年 2/28）；**不能用時鐘自己的時區**——Bean Validation 預設 `ClockProvider` 是 `Clock.systemDefaultZone()`（JVM 預設時區，這台 `Asia/Taipei`），和 `ClockConfig` 的 UTC bean 無關；`Instant` 不能 `plus(YEARS)`。
+  放在 **`@MaxYearsFromNow(int value)`**＋`MaxYearsFromNowValidator`（`application/dto/validation/`，形狀同 `@MaxUrlLength`），「現在」來自 `context.getClockProvider()`（和 `@Future` 同一個時鐘）。被否決：`UrlService`＋注入 `Clock`（要自己做 `errors[]`、驗證散兩處、上下限各看一個時鐘）。代價：直接呼叫 service 的路徑擋不到。
+  超過 → 400 `/problems/validation-error`，`detail` ＝ `expiresAt must be at most 1 year(s) from now`。測試：`CreateUrlRequestValidationTest` 3 個（`validatorAt(Clock)` 用 `Validation.byDefaultProvider().configure().clockProvider(...)`；剛好 1 年／多 1 秒／台北時鐘＋`2029-02-28T12:00Z`，每個只對應一個原因，改壞實驗證實）＋`ExpiresAtUpperBoundIntegrationTest` 2 個（`+300000`，沒帶／帶 alias：修前 500／409）。
+  **409 那一半（`UrlService` 只看 `alias != null` 就翻成 `DuplicateAliasException`）仍是 B-10**，這次只拿掉一種觸發它的輸入。
+  **機制**：筆記 §6「輸入欄位 × 下游上限」對照表——新增請求欄位時照填一列（驗證／下游／長度與單位／值域）；驗證可以比下游嚴格（`@Size` 數 UTF-16 code unit ≥ `VARCHAR` 數的字元），不能比下游寬鬆。phase-review checklist 已有「欄位值域」一項。
 - **依賴更新與供應鏈釘選（P4.5-04，2026-11-12 課中定案，學習者拍板；commits `5f5ef23`（Boot 3.5.16）、`b1c4dea`（dependabot.yml）、`e3fd230`（actions 釘 SHA＋cooldown），筆記 `P4.5-04-spring-boot-patch-and-dependabot.md`）：**
   **patch 交給 Dependabot，major 是專案**：Boot 3.5.16（3.5 OSS 最後一版；Boot 4.1 ＝ B-21）。`dependabot.yml` 四段（`docker` `/docker/postgres`、`gradle` `/backend`、`docker` `/backend`、`github-actions` `/`）都 `target-branch: dev`、`chore(deps)`；
   gradle 一組 minor＋patch，忽略 `org.springframework.boot`、`org.springdoc*` 的 major；docker 忽略 `postgres`、`eclipse-temurin` 的 major（Dependabot 不認得 LTS）；actions 全部一組。
