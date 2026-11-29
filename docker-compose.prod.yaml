@@ -26,7 +26,8 @@ services:
       PGBACKREST_PG1_USER: ${DB_USER:?請在 .env 設定 DB_USER}
       PGBACKREST_REPO1_TYPE: s3
       PGBACKREST_REPO1_PATH: /repo
-      PGBACKREST_REPO1_S3_BUCKET: url-shortener-backup
+      # 正式站不設 BACKUP_BUCKET；只有還原演練機設成臨時 bucket，才不會寫進正式 repo（vault-copy 的 source 也讀它）
+      PGBACKREST_REPO1_S3_BUCKET: ${BACKUP_BUCKET:-url-shortener-backup}
       PGBACKREST_REPO1_S3_REGION: auto
       PGBACKREST_REPO1_S3_URI_STYLE: path
       PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
@@ -73,3 +74,8 @@ services:
       RCLONE_CONFIG_VAULT_ACCESS_KEY_ID: ${VAULT_R2_ACCESS_KEY_ID:?請在 .env 設定 VAULT_R2_ACCESS_KEY_ID}
       RCLONE_CONFIG_VAULT_SECRET_ACCESS_KEY: ${VAULT_R2_SECRET_ACCESS_KEY:?請在 .env 設定 VAULT_R2_SECRET_ACCESS_KEY}
       RCLONE_CONFIG_VAULT_NO_CHECK_BUCKET: "true"
+      # alias remote "source"／"target"：bucket 名稱只在這個檔案決定，daily-backup.sh 不寫死
+      RCLONE_CONFIG_SOURCE_TYPE: alias
+      RCLONE_CONFIG_SOURCE_REMOTE: repo:${BACKUP_BUCKET:-url-shortener-backup}/repo
+      RCLONE_CONFIG_TARGET_TYPE: alias
+      RCLONE_CONFIG_TARGET_REMOTE: vault:${VAULT_BUCKET:-url-shortener-vault}
