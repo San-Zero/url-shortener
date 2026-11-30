@@ -15,7 +15,7 @@ done
 snap=$(date -u +%Y%m%dT%H%M%SZ)
 
 docker compose exec -T -u postgres postgres pgbackrest backup --type=full
-docker compose run --rm -T vault-copy copy repo:url-shortener-backup/repo "vault:url-shortener-vault/$snap"
+docker compose run --rm -T vault-copy copy source: "target:$snap"   # bucket names: alias remotes in docker-compose.prod.yaml
 
 echo "vault snapshot: $snap"
 

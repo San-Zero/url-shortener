@@ -1,6 +1,7 @@
 package com.urlshortener.backend.application.dto;
 
 import com.urlshortener.backend.application.dto.validation.MaxUrlLength;
+import com.urlshortener.backend.application.dto.validation.MaxYearsFromNow;
 import com.urlshortener.backend.application.dto.validation.SafeUrl;
 import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
@@ -29,6 +30,7 @@ public class CreateUrlRequest {
     private String customAlias;
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+    @MaxYearsFromNow(1)
     @Future(message = "expiresAt must be a future date and time")
     private ZonedDateTime expiresAt;
 }

@@ -15,7 +15,7 @@ A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise back
 - **Redirect**: anyone can open `/{code}` — short code or alias — and gets a `302` to the original URL.
 - **Accounts**: register and log in with email and password; API calls carry a 15-minute JWT access token, and a refresh token renews it for up to 7 days without the password. Logging out ends that login.
 - **Click analytics**: owners see all-time clicks and daily clicks for the last 7 days (UTC).
-- **Expiration**: a link can carry an `expiresAt`; after that its redirect returns `410 Gone`.
+- **Expiration**: a link can carry an `expiresAt` (at most one year ahead; omit it for a link that never expires); after that its redirect returns `410 Gone`.
 - **Deactivation**: owners can deactivate a link; its redirect then returns `410 Gone`, while its click history and its code are kept.
 - **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`).
 
@@ -175,7 +175,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token and a refresh token (rate-limited) |
 | `POST` | `/api/auth/refresh` | — | `200` | Trade a refresh token for a new pair; the old one stops working, and presenting it again ends that login (rate-limited) |
 | `POST` | `/api/auth/logout` | — | `204` | End the login a refresh token belongs to; also `204` for unknown or already revoked tokens (rate-limited) |
-| `POST` | `/api/urls` | Bearer | `201` | Create a short link; optional `customAlias` and `expiresAt` (rate-limited) |
+| `POST` | `/api/urls` | Bearer | `201` | Create a short link; optional `customAlias` and `expiresAt` (at most one year ahead; rate-limited) |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated |
 | `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
 | `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again |

@@ -5,7 +5,7 @@
 
 ## 索引：其餘內容在 `references/`
 
-本檔只放每堂課都要知道的事：學習者輪廓、環境注意、交接紀錄。另外三段按需要查，不要整份讀。
+本檔只放每堂課都要知道的事：學習者輪廓、環境注意、Effort 分級、交接紀錄。另外三段按需要查，不要整份讀。
 
 | 內容 | 檔案 | 什麼時候查 |
 |---|---|---|
@@ -65,6 +65,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     `RuntimeException(cause)` 的 message ＝ `cause.toString()`；層快取「一層重跑、後面全重跑」也適用於 `RUN`。
     P4.5-03：percent-encoding 一個中文字＝9 個字元（先答 3，停在 UTF-8 bytes）；`contains` 不管多出來的元素（預測「會紅」）。
   - **「為什麼修機制」記不住**（P4.5-05）：Step 1 用選擇題答對，做完整個任務後的驗收填空答「我忘記了」，拆成選擇題後選「修機制比較快」「code review 多看一眼」（兩個都是 Step 1 已經推翻過的）→ 導師直接給答案＋對照表。quiz-me 的候選題：共同根因／為什麼第二次修機制／這次的機制是什麼。
+  - **單位換算的方向**（P4.6-02）：「`@Size` 數 UTF-16、`VARCHAR` 數字元，哪邊嚴格」答錯（選「PostgreSQL 比較嚴格」）→ 130 個 emoji 的填空表一次就對。規則句：「驗證可以比下游嚴格，不能比下游寬鬆」。同堂：預設 `ClockProvider` 時區答 UTC（錯）；`@Retention` 為何不報錯答「我不知道」。
   - 問「差別」會答成「原因」（P3.6-02）→ 用「A 證明了什麼／B 證明了什麼」的對照框架問；通則題會先只描述眼前這一側 → 給填空句一般化。
   - 卡住時會提「縮小允許的輸入」繞開問題（P3.6-01：不會寫 message → 只收 ASCII）→ 用驗收標準＋使用者代價拉回，讓它變成有意識的政策選擇。
     政策題曾用技術理由回答 → 先問「它保護誰」（P3.6-02 起已改善，會從「誰付代價」回答）。
@@ -102,6 +103,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     **紅燈檢查點要核對失敗訊息，不只數量；邊界值先在 scratchpad 轉換一次再出題。**（規則還沒寫進 `SKILL.md`〈檢查點與實驗〉——改 SKILL.md 要學習者同意。）
   - P4.6-01：3c 列選項「handler 注入 writer」的代價時漏了「`@WebMvcTest` 不載入一般 `@Component` → 4 個 slice test 的 context 起不來」，學習者已拍板後才在 scratchpad 實作發現 → 揭露、重選（維持原選項）。**選項會改 constructor／注入時，列代價前先在 scratchpad 實作一次並跑 slice test。**（同樣未寫進 `SKILL.md`。）
   - P4.6-01：3f 的清單（「5 個檔 6 處」）是 grep 單一字串 `nobody@example.com` 得來的，沒找出其他用沒註冊 email 呼叫 `generateShortUrl` 的地方 → 學習者跑完整套件才看到 `CreateUrlIntegrationTest`（`test@test.com`）、`GeneratedCodeAliasCollisionIntegrationTest`（`a@test.com`、`b@test.com`）也紅。**列「要改的地方」時，搜尋的是行為（所有呼叫點），不是某個字串；列完先跑一次完整 `./gradlew test` 對數字。**（同樣未寫進 `SKILL.md`。）
+  - P4.6-02：預告「21 個測試」是照抄 scratchpad 裡 Gradle 印的總數（實際 16）；範本只寫「複製 `MaxUrlLength` 改三處」，沒把 `@Target`／`@Retention` 寫進程式碼 → 學習者漏掉、驗證靜默失效；改壞實驗的預測沒發現 UTC 測試的值剛好落在上限上（兩個紅）。**預期數字從原始碼逐案數，不從工具輸出抄；範本要給完整檔案或明列每一行；設計「只測一個原因」的測試時，檢查它的值有沒有同時落在其他邊界上。**（同樣未寫進 `SKILL.md`。）
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
@@ -161,6 +163,26 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   `domain_has_no_spring`、`security_filters_must_not_be_components`、`application_does_not_depend_on_infrastructure`、
   `domain_does_not_depend_on_outer_layers`、`no_name_service_lookups`（擋 `InetAddress` 的 `getHostName`／`getByName` 這類會查 DNS 的呼叫）。
   ArchUnit 讀 bytecode：沒用到的 import 不算依賴，mutation 要真的用到那個型別
+
+## Effort 分級
+
+給 `SKILL.md`〈Effort 提醒〉用：每個還沒做完的任務屬於哪一級、每一步要的 effort 照那裡的表。
+判準也在那裡；新任務開課時分級並補進來，任務完成就刪掉那一列。（2026-11-27 建立。）
+
+| 等級 | 任務 | 為什麼 |
+|---|---|---|
+| xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
+| xhigh | B-06 | 要證明 Feistel 是雙射；產出的 code 可能撞到既有 alias（兩者共用命名空間）；已發出的 code 不能變 |
+| xhigh | B-02 | 多台機器下的原子性、Redis 掛掉時 fail open 還是 closed、bucket 的 TTL、退回 Caffeine |
+| xhigh | B-08 | 跟 `deactivate`「commit 之後才 evict」的時序互相影響：evict 本身失敗時怎麼辦 |
+| xhigh | B-07 | state／PKCE；用未驗證的 email 綁定既有帳號等於帳號接管；必須通過 B-17 的註冊開關 |
+| xhigh | B-24、B-22 | 信任鏈設錯不會報錯，只會悄悄變成可以偽造 |
+| xhigh | B-25 | 跟 B-01 的 refresh token family、停權後仍有效 15 分鐘的 access token 互相影響 |
+| xhigh | B-23 | rollup 之後 `allTimeClicks` 和 UTC 日桶都不能變；刪除與 rollup 的交易邊界 |
+| xhigh | B-15 | SSH key 放進 secret、port 22 開給 GitHub runner、digest pin 不能退回只用 tag |
+| xhigh | B-19 | 整個任務就是防濫用的設計 |
+| high | P4.6-03、B-04、B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-21 | 有取捨但不容易藏著靜默漏洞；B-13、B-21 的風險在版本與產品事實，要查文件，想更久幫助不大 |
+| medium | B-09 | 純 refactor，JSON key 已被 `jsonPath` 測試釘住，改錯直接紅燈 |
 
 ## 交接紀錄
 

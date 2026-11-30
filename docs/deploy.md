@@ -15,8 +15,8 @@ flowchart LR
     subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP 15.134.22.31"]
         sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP only"}}
         nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto"]
-        app["Spring Boot app<br/>image pinned by IMAGE_TAG + IMAGE_DIGEST"]
-        pg[("PostgreSQL 16 + pgBackRest<br/>image pinned by POSTGRES_IMAGE_TAG + _DIGEST")]
+        app["Spring Boot app<br/>image pinned in docker-compose.versions.yaml"]
+        pg[("PostgreSQL 16 + pgBackRest<br/>image pinned in docker-compose.versions.yaml")]
         redis[("Redis 7")]
         timers["systemd timers<br/>backup 20:00 UTC · health every 30 min"]
         sg --> nginx -- "HTTP :8080" --> app
@@ -48,7 +48,7 @@ flowchart LR
 | Security group | Inbound 443 only from prefix list `cloudflare-ipv4` (`pl-051a9337dff8b52a4`, 15 of max 20 entries); 22 only from the admin's IP | AWS console → EC2 → Security Groups |
 | nginx | Terminates TLS (Origin CA certificate for `url.sanzero.me`, valid to 2041); trusts `CF-Connecting-IP` only from Cloudflare ranges; overwrites `X-Forwarded-For` and `X-Forwarded-Proto` | `docker/nginx/default.conf`, `docker/nginx/cloudflare-realip.conf`, `docker/nginx/tls.conf` |
 | app | Trusts `X-Forwarded-*` only from private-network peers (`server.forward-headers-strategy: native`); publishes no port | `application.yaml` (baked into the image) |
-| Compose | Production override: GHCR images by tag, no build, no published PostgreSQL/Redis ports, 443 published, log rotation, WAL archiving | `docker-compose.yaml` + `docker-compose.prod.yaml` |
+| Compose | Production override: no build, no published PostgreSQL/Redis ports, 443 published, log rotation, WAL archiving. The two GHCR images (tag + digest) live in a file of their own, so a deploy changes one line | `docker-compose.yaml` + `docker-compose.prod.yaml` + `docker-compose.versions.yaml` |
 | Backups | pgBackRest in the PostgreSQL image: WAL archived at least hourly, a full backup daily, 7 kept, encrypted before upload to R2 `url-shortener-backup`; each backup is then copied to the locked R2 `url-shortener-vault` | `docker/postgres/Dockerfile`, `docker-compose.prod.yaml`, `ops/backup/`, Cloudflare dashboard → R2 |
 | Monitoring | UptimeRobot checks `/readyz` from outside; the VM reports to Healthchecks.io, which alerts when a report fails or never arrives | UptimeRobot and Healthchecks.io dashboards, `ops/backup/` |
 
@@ -63,8 +63,9 @@ flowchart LR
 ~/url-shortener/
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
+├── docker-compose.versions.yaml   # what production runs: both images, tag@digest
 ├── .env                     # VM only, -rw-------; never copied from a laptop
-├── deploy-history.log       # VM only; one line per deploy: time, tags and digests (read by a rollback)
+├── deploy-history.log       # no longer written (December 2026): the git history of docker-compose.versions.yaml replaced it
 ├── docker/
 │   └── nginx/
 │       ├── default.conf
@@ -79,23 +80,23 @@ flowchart LR
         └── url-shortener-health.service / .timer
 ```
 
+**Every file here comes from `main`, and `main` is what production runs.** A deploy is a pull request that changes `docker-compose.versions.yaml` ([Deploy a new version](#deploy-a-new-version)), and a restore copies these files from `main` ([Restore production](#restore-production)). Never copy them from `dev` or a feature branch.
+
 Outside that directory: copies of the four unit files in `/etc/systemd/system/`, and `/etc/url-shortener/healthchecks.env` (root, `-rw-------`: the Healthchecks.io ping URLs `HC_DAILY_BACKUP_URL` and `HC_VM_HEALTH_URL`).
 
 `.env` on the VM:
 
 | Variable | Meaning |
 |---|---|
-| `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml` | Plain `docker compose …` reads both files |
-| `IMAGE_TAG=sha-…` | The deployed commit, for humans: compose pulls by `IMAGE_DIGEST` and ignores the tag. Compose refuses to start without it |
-| `IMAGE_DIGEST=sha256:…` | The image itself. Copied together with the tag from the `image` run's Summary (*Deploy values*). A GHCR tag can be pushed again (a re-run of the job, a stolen account); a digest cannot |
-| `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Generated on the VM (`openssl rand -base64 24`) |
+| `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml` | Plain `docker compose …` reads all three files, the systemd scripts included. Without the third one compose stops: `service "postgres" has neither an image nor a build context specified` |
+| `DB_NAME`, `DB_USER` | `urlshortener`. They name the database and the role inside the data directory, so a restored database needs the same ones |
+| `DB_PASSWORD` | Generated on the VM (`openssl rand -base64 24`) |
 | `JWT_SECRET` | Generated on the VM (`openssl rand -base64 32`); different from every other environment, so tokens never cross environments |
-| `POSTGRES_IMAGE_TAG=sha-…` | The PostgreSQL image (`url-shortener-postgres`). It is rebuilt only when `docker/postgres/` changes, so it moves independently of `IMAGE_TAG` |
-| `POSTGRES_IMAGE_DIGEST=sha256:…` | The PostgreSQL image itself, from the `Postgres image` run's Summary. Same rule as `IMAGE_DIGEST` |
 | `R2_ENDPOINT` | `<account id>.r2.cloudflarestorage.com`, **without** `https://`: pgBackRest wants a host name; compose adds `https://` for rclone |
 | `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` | R2 token, Object Read & Write on `url-shortener-backup` only, no expiry. Used by pgBackRest and by rclone to read the repo |
 | `BACKUP_CIPHER_PASS` | Encrypts every backup. Also kept in the password manager: without it no backup can be read |
 | `VAULT_R2_ACCESS_KEY_ID`, `VAULT_R2_SECRET_ACCESS_KEY` | R2 token, Object Read & Write on `url-shortener-vault` only, no expiry |
+| `BACKUP_BUCKET`, `VAULT_BUCKET` | Not set in production: the defaults are `url-shortener-backup` and `url-shortener-vault`. Only a restore rehearsal sets them, to its temporary buckets |
 
 Compose reads the whole file before it runs any command, so a `${VAR:?}` missing from `.env` stops even `docker compose ps`: add new variables to `.env` **before** copying a compose file that uses them.
 
@@ -103,19 +104,44 @@ Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION
 
 ## Deploy a new version
 
+A deploy is a pull request that changes one line of `docker-compose.versions.yaml`. Once it is merged, `main` says what production runs, and a restore can rebuild production from `main` alone. Before December 2026 the version lived only in the VM's `.env`: the 2026-11-30 rehearsal took the newest image instead, two weeks ahead of production.
+
 1. Merge the change into `main`. CI runs `test` and `smoke` (`scripts/smoke.sh` against a fresh Compose stack); only when both pass does `image` build on an ARM runner and push `ghcr.io/san-zero/url-shortener:sha-<first 7 chars of the merge commit>` and `latest`.
-2. Check that the `image` job is green. The run's **Summary** shows *Deploy values*: `IMAGE_TAG=…` and `IMAGE_DIGEST=…`. Copy both lines from there — never look the digest up from the tag later: a tag pushed again would give you a different image.
-3. On the VM:
+2. Check that the `image` job is green. The run's **Summary** shows *Deploy values*: the `image:` line for `docker-compose.versions.yaml`. Copy it from there — never look the digest up from the tag later: a GHCR tag can be pushed again (a re-run of the job, a stolen account), a digest cannot. Never `latest`.
+3. The deploy pull request. `dev` must hold nothing but this one commit, or `main` would get code that is not in the image:
 
 ```bash
-cd ~/url-shortener
-sed -i -e 's/^IMAGE_TAG=.*/IMAGE_TAG=sha-NEWSHA/' \
-       -e 's/^IMAGE_DIGEST=.*/IMAGE_DIGEST=sha256:NEWDIGEST/' .env   # both from the Summary; never latest
-docker compose pull app
-docker compose up -d --wait                            # recreates the app only (~20-30 s of downtime)
+# laptop
+git fetch
+git switch dev && git pull
+git log --oneline origin/main..dev      # must print nothing: everything on dev is already in main
+# in docker-compose.versions.yaml, replace the app: image line with the line from the Summary
+git add docker-compose.versions.yaml
+git commit -m "chore(deploy): app sha-NEWSHA"
+git push
 ```
 
-4. Verify from outside — a real redirect, not just health (a wrong Redis host still reports healthy):
+Open a pull request from `dev` to `main` and merge it when `test` and `smoke` pass. The merge builds one more image, which is not used.
+
+4. Copy the file from `main`, then start the new image:
+
+```bash
+# laptop
+git switch main && git pull
+scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
+```
+
+```bash
+# VM
+cd ~/url-shortener
+docker compose config --images | grep ghcr       # the two lines of docker-compose.versions.yaml
+docker compose pull app
+docker compose up -d --wait                       # recreates the app only (~20-30 s of downtime)
+```
+
+If the merge also changed files under `docker/nginx/` or `ops/backup/`, or another compose file, copy them too: [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files).
+
+5. Verify from outside — a real redirect, not just health (a wrong Redis host still reports healthy):
 
 ```bash
 curl -sS https://url.sanzero.me/readyz                                    # {"status":"UP"}
@@ -128,25 +154,66 @@ Use GET, not `curl -I`: the security rules permit only GET on short codes, so a 
 
 These checks cover only what CI cannot see: Cloudflare, the origin certificate, the production override and the VM. The full main flow already ran against this commit in CI (`image` waits for `smoke`), and it must not run here: registration is closed in production, so `scripts/smoke.sh` would stop at step 1 with `403` — and even with registration open, every run would leave an account and a link in the production database.
 
-5. Record what is running now — a rollback reads it back:
+6. If a check fails, [roll back](#roll-back).
 
-```bash
-{ date -u +%FT%TZ; grep -E '^(POSTGRES_)?IMAGE_(TAG|DIGEST)=' .env; } | paste -sd' ' >> deploy-history.log
-```
-
-There is a short outage on every deploy: one app instance, recreated in place.
+There is a short outage on every deploy: one app instance, recreated in place. The git history of `docker-compose.versions.yaml` is the deploy log.
 
 ## Roll back
 
-In `deploy-history.log`, find the newest line whose `IMAGE_TAG` is not the release you are rolling back (a failed deploy that never reached step 5 left no line). Copy its `IMAGE_TAG` and `IMAGE_DIGEST` back into `.env`, run the `pull` and `up` lines of step 3, then step 4. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
+Production first, then `main`:
+
+1. On the laptop, `git log -p -- docker-compose.versions.yaml` shows every deploy; take the `app:` line from the change before the one you are rolling back.
+2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` and `up` lines of step 4 and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
+3. The same day, make `main` agree: commit the same line on `dev` (`chore(deploy): roll back app to sha-OLDSHA`) and merge it as in step 3 of the deploy. Until then `main` is wrong about production, and a restore would bring back the release you just removed.
+
+## Switch to docker-compose.versions.yaml (once)
+
+Until December 2026 the images came from four `*_IMAGE_*` variables in the VM's `.env`. Switch in this order and delete this section afterwards. The health check runs `docker compose` every 30 minutes, so every state in between must still start.
+
+1. Merge the pull request that adds `docker-compose.versions.yaml`, holding the images production runs now (the last line of `deploy-history.log`). From `main`, copy only that file:
+
+```bash
+# laptop, on main
+scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
+```
+
+2. Add it to `COMPOSE_FILE`. The old `docker-compose.prod.yaml` still sets the images from `.env`; the new file comes after it and sets the same ones:
+
+```bash
+# VM
+cd ~/url-shortener
+sed -i 's/^COMPOSE_FILE=.*/COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml/' .env
+docker compose config --images | grep ghcr     # the two lines of docker-compose.versions.yaml
+```
+
+3. Copy the new `docker-compose.prod.yaml` (`image: !reset null`), then check that nothing changes:
+
+```bash
+# laptop, on main
+scp -i ~/.ssh/url-shortener-aws docker-compose.prod.yaml ubuntu@15.134.22.31:~/url-shortener/
+```
+
+```bash
+# VM
+docker compose config --images | grep ghcr     # unchanged
+docker compose up -d --wait                    # every container "Running": same images, nothing recreated
+```
+
+4. Remove the four variables, which nothing reads any more:
+
+```bash
+# VM
+sed -i -E '/^(POSTGRES_)?IMAGE_(TAG|DIGEST)=/d' .env
+docker compose config --quiet && echo ok
+```
 
 ## Change nginx, compose or ops files
 
-These files are not in the image. After changing them in the repo:
+These files are not in the image. Like everything on the VM they come from `main`: merge the change first, then copy from a checkout of `main` (`git switch main && git pull`):
 
 ```bash
-# laptop, repo root
-scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml ubuntu@15.134.22.31:~/url-shortener/
+# laptop, repo root, on main
+scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
 scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
 scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@15.134.22.31:~/url-shortener/ops/backup/
 ```
@@ -197,7 +264,7 @@ cd ~/url-shortener
 docker compose exec -u postgres postgres pgbackrest info          # status: ok, up to 7 full backups
 systemctl list-timers 'url-shortener-*'
 journalctl -u url-shortener-backup.service --since today --no-pager -o cat
-docker compose run --rm -T vault-copy lsd vault:url-shortener-vault
+docker compose run --rm -T vault-copy lsd target:                 # vault copies, one directory per backup
 ```
 
 `pgbackrest info` and `pgbackrest verify` exit `0` even when the output says `status: error`: read the output.
@@ -215,12 +282,12 @@ Do not run `daily-backup.sh` directly: the ping URL only exists in the service's
 | Situation | Method |
 |---|---|
 | A logical mistake: a wrong `DELETE` or `UPDATE`, a bad migration | Restore into a **side container** at a point just before the mistake, then copy the lost rows back into production. Everything written since keeps existing |
-| Production data is gone: lost volume, lost VM | Restore production itself to the latest point (outline below, **not rehearsed yet**) |
+| Production data is gone: lost volume, lost VM | Restore production itself to the latest point ([Restore production](#restore-production), rehearsed on 2026-11-30) |
 
 Rules for every restore:
 
 - **Use only what the password manager holds:** the restore token (Object Read only, both buckets, no expiry, never on the VM) and the passphrase. That is all you have when the VM is gone.
-- **Use production's image** (`POSTGRES_IMAGE_TAG` + `POSTGRES_IMAGE_DIGEST`: the last line of `deploy-history.log`, or the Summary of the `Postgres image` run that built it when the VM is gone). A physical backup is not portable across CPU architectures or glibc versions (collation): the laptop is amd64.
+- **Use production's image**: the `postgres:` line of `docker-compose.versions.yaml` on `main`. A physical backup is not portable across CPU architectures or glibc versions (collation): the laptop is amd64. Never take it from the newest run's Summary: the newest build is not necessarily what production ran. Another build of the same Dockerfile is acceptable only when the base is identical: compare `docker image inspect -f '{{range .RootFS.Layers}}{{println .}}{{end}}'` of both images; only the last layer (our `RUN apt-get install pgbackrest …`) may differ. The output ends with an empty line.
 - **A side container must not archive** — no `archive_mode` or `archive_command`. After promotion it is a new timeline of the same database; its WAL in the repository would make later restores follow it (`recovery_target_timeline = latest`). The read-only token is the second guard.
 - **After restoring production, advance the short-code sequence before reopening.** Codes issued after the restore point are already out in the world; without this they are issued again and old links silently redirect to new targets. Restoring to "latest" needs it too: up to an hour of WAL may not have been archived. Custom aliases created in that window cannot be protected.
 
@@ -234,7 +301,7 @@ Rehearsed on 2026-11-08 (B-16): a named restore point, then three clicks, then a
 
 ```bash
 # VM. Values from the password manager; /dev/shm is RAM, gone after a reboot
-nano /dev/shm/restore.env && chmod 600 /dev/shm/restore.env
+install -m 600 /dev/null /dev/shm/restore.env && nano /dev/shm/restore.env   # create it with the right mode first: nano leaves no file if you quit without saving
 ```
 
 ```
@@ -253,7 +320,7 @@ PGBACKREST_REPO1_CIPHER_PASS=<passphrase>
 ```
 
 ```bash
-IMG=ghcr.io/san-zero/url-shortener-postgres:sha-…@sha256:…   # production's tag@digest; docker pulls by the digest
+IMG=$(grep -o 'ghcr.io/san-zero/url-shortener-postgres:[^[:space:]]*' docker-compose.versions.yaml); echo "$IMG"   # production's tag@digest; docker pulls by the digest
 docker run --rm -u postgres --env-file /dev/shm/restore.env "$IMG" pgbackrest info   # proves the token and the passphrase
 docker volume create pg-restore
 docker run --rm -u postgres \
@@ -277,30 +344,236 @@ docker exec -it -u postgres pg-restore psql -U urlshortener -d urlshortener   # 
 - **From the vault** (the repository was deleted): `PGBACKREST_REPO1_S3_BUCKET=url-shortener-vault` and `PGBACKREST_REPO1_PATH=/<UTC timestamp>`; the restore token reads both buckets. A copy holds the WAL up to the moment it was made.
 - **Clean up:** `docker rm -f pg-restore && docker volume rm pg-restore && rm /dev/shm/restore.env`.
 
-### Restore production (outline, not rehearsed)
+### Restore production
 
-1. A new VM as in [The VM](#the-vm): Docker, `docker login ghcr.io`, the compose and `ops/` files, a new `.env`. `DB_PASSWORD` was only in the lost `.env`, so generate a new one; a new `JWT_SECRET` logs everyone out.
-2. Before PostgreSQL first starts, restore into the compose volume `url-shortener_postgres_data` with `PGBACKREST_PG1_PATH=/var/lib/postgresql/data/pgdata` (compose's `PGDATA`), no `--type` (latest).
-3. `docker compose up -d --wait postgres`, then set the restored role's password to the new `DB_PASSWORD` (`ALTER ROLE … PASSWORD …` over the local socket).
-4. Advance `urls_id_seq`, then `docker compose up -d --wait`.
-5. `pgbackrest check`, a manual backup, install and enable the timers.
+For a lost VM or a lost PostgreSQL volume. **Rehearsal** marks what a rehearsal does differently: production keeps running while a throwaway VM restores its backup. Write down the UTC time (`date -u +%T`) at the start of each step; the total is the RTO. Rehearsed on 2026-11-30 on a fresh VM: **62 minutes**, about 20 of them spent on problems this section now prevents.
+
+**A rehearsal must not write to anything production uses.** Production and the rehearsal VM share no network, only outside services. Rehearsal WAL or backups in the repository would make later restores follow the rehearsal's timeline and let `expire` delete production's backups; a rehearsal ping on a production Healthchecks.io URL would report "success" for production. So the rehearsal VM gets no production write token and no production ping URL, only the read-only restore token. It gets no Elastic IP and no DNS record either.
+
+You need:
+
+- From the password manager: the restore token, `BACKUP_CIPHER_PASS`, the GHCR pull token, the takedown log.
+- Logins: AWS, Cloudflare (R2, Origin CA), Healthchecks.io.
+- On the laptop: the SSH key, and the repo on `main` (`git switch main && git pull`). `main` is what production ran: both images in `docker-compose.versions.yaml`, and every file the VM needs. Never take an image from the newest CI run's Summary: in the rehearsal it was two weeks ahead of production.
+
+Two R2 tokens end up on this VM. Keep them apart: the wrong one in `restore.env` fails with `403 AccessDenied` and does not say which token it was.
+
+| File | Token | What it reaches |
+|---|---|---|
+| `/dev/shm/restore.env` (step 4) | The read-only restore token | Production's repository, read only |
+| `.env` (step 3) | Real restore: the new backup and vault tokens. Rehearsal: the temporary token | This VM's own repository and vault |
+
+**1. A new VM.** Same as [The VM](#the-vm): `t4g.small`, Ubuntu 24.04 LTS arm64, 20 GiB gp3, IMDSv2 required, **credit specification Standard** (a `t4g` launches as Unlimited, which bills for extra CPU). A real restore reuses the security group; a **rehearsal** gets its own: port 22 from the admin IP only, nothing else. Then Docker, on the VM:
+
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  | sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin jq
+sudo usermod -aG docker ubuntu    # log out and back in
+mkdir -p ~/url-shortener/docker/nginx ~/url-shortener/ops/backup ~/url-shortener/scripts
+```
+
+From the laptop, repo root, on `main` (`<vm>` is the new instance's public IP):
+
+```bash
+scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml docker-compose.versions.yaml ubuntu@<vm>:~/url-shortener/
+scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@<vm>:~/url-shortener/docker/nginx/
+scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<vm>:~/url-shortener/ops/backup/
+scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scripts/    # rehearsal only
+```
+
+**2. New credentials.**
+
+| | Real restore | Rehearsal |
+|---|---|---|
+| R2 tokens | A new backup token and a new vault token, scoped as in the `.env` table. Delete the old two: they were on the lost VM | Two temporary buckets without lock or lifecycle rule (for example `url-shortener-rehearsal-backup` and `-vault`) and one token (R2 → Manage API tokens), Object Read & Write on those two buckets only |
+| Healthchecks.io | The existing checks: copy both ping URLs from the dashboard | Two temporary checks |
+| Origin certificate | A new Origin CA certificate (SSL/TLS → Origin Server); revoke the old one | Self-signed; nothing connects through Cloudflare |
+| GHCR pull token | The one in the password manager. Once the site is back, replace it: the old VM held it too ([Expiry dates](#expiry-dates) has the steps) | The one in the password manager: it can only read images |
+
+```bash
+# VM
+docker login ghcr.io -u <GitHub user>    # the pull token as password
+install -d -m 700 ~/url-shortener/docker/nginx/certs
+cd ~/url-shortener/docker/nginx/certs
+nano origin.pem && nano origin.key && chmod 600 origin.*      # real restore: paste from Cloudflare
+openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj /CN=url.sanzero.me \
+  -keyout origin.key -out origin.pem && chmod 600 origin.*    # rehearsal
+```
+
+**3. A new `.env`** with every variable in the [`.env` table](#the-vm). Create it with the right mode before writing anything into it:
+
+```bash
+# VM
+cd ~/url-shortener
+install -m 600 /dev/null .env && nano .env
+```
+
+Points that differ from a normal setup:
+
+- `DB_NAME` and `DB_USER` are `urlshortener`, the restored database's; `DB_PASSWORD` is new (step 5 sets it).
+- `JWT_SECRET` is new. That ends every access token; refresh tokens are checked against the database, not the secret, so step 6 revokes them.
+- **Rehearsal:** also `BACKUP_BUCKET` and `VAULT_BUCKET` set to the temporary buckets, the temporary token in both `BACKUP_R2_*` and `VAULT_R2_*`, and an override that opens registration for `scripts/smoke.sh`. It exists only on this VM: never copy it to production. Write it with `printf`: a pasted heredoc can lose its leading spaces, and YAML then reads `app:` as a sibling of `services:`.
+
+```bash
+# VM, rehearsal only
+printf '%s\n' \
+  '# Rehearsal VM only: opens registration for scripts/smoke.sh. Never copy to production.' \
+  'services: {app: {environment: {APP_REGISTRATION_ENABLED: "true"}}}' \
+  > docker-compose.rehearsal.yaml
+# in .env:
+# COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml:docker-compose.rehearsal.yaml
+```
+
+Check before going on:
+
+```bash
+# VM
+cut -d= -f1 .env | sort                        # names only: compare with the .env table
+docker compose config --quiet && echo ok
+docker compose config --images | grep ghcr     # the two lines of docker-compose.versions.yaml
+docker compose config | grep APP_REGISTRATION  # rehearsal: "true"
+```
+
+**4. Restore into the compose volume, then recover with archiving held.** Write `/dev/shm/restore.env` as in [Restore into a side container](#restore-into-a-side-container), with the **read-only restore token** (not the one in `.env`) and one change: `PGBACKREST_PG1_PATH=/var/lib/postgresql/data/pgdata` (compose's `PGDATA`).
+
+```bash
+# VM. /dev/shm is RAM, gone after a reboot
+install -m 600 /dev/null /dev/shm/restore.env && nano /dev/shm/restore.env
+```
+
+```bash
+# VM
+cd ~/url-shortener
+IMG=$(grep -o 'ghcr.io/san-zero/url-shortener-postgres:[^[:space:]]*' docker-compose.versions.yaml); echo "$IMG"
+docker run --rm -u postgres --env-file /dev/shm/restore.env "$IMG" pgbackrest info   # status: ok, and the newest backup and WAL = the restore point
+docker compose create postgres          # creates the volume url-shortener_postgres_data, labelled as compose's
+docker run --rm -u postgres \
+  --env-file /dev/shm/restore.env \
+  -v url-shortener_postgres_data:/var/lib/postgresql/data \
+  "$IMG" \
+  pgbackrest restore                    # no --type: everything archived (latest)
+docker run -d --name pg-recover \
+  --env-file /dev/shm/restore.env \
+  -e PGDATA=/var/lib/postgresql/data/pgdata \
+  -v url-shortener_postgres_data:/var/lib/postgresql/data \
+  "$IMG" \
+  postgres -c archive_mode=on -c archive_command=false
+docker logs pg-recover 2>&1 | grep -E 'redo done|selected new timeline|ready to accept connections|FATAL'   # repeat until "ready to accept connections"
+docker stop pg-recover && docker rm pg-recover
+```
+
+Read the `info` output, not its exit code (it is `0` even for `status: error`). A wrong passphrase shows there as `unable to load info file … backup.info`, while `restore` would only say `no backup set found to restore`, which looks like the backups are gone. `restore` may print `WARN: unknown group 'root' in backup manifest mapped to current group` and still exit `0` (seen in the rehearsal; the database worked). A restore that fails partway leaves files behind, and the next attempt stops with `[040] … contains files`: run `docker compose rm -f postgres && docker volume rm url-shortener_postgres_data`, then start again from `docker compose create postgres`.
+
+`redo done at …` says where in the WAL recovery stopped. The log adds `last completed transaction was at log time …` only when a transaction was replayed after the backup; without it, step 5's queries show the newest data that survived.
+
+Why a separate container: recovery fetches WAL with `restore_command = 'pgbackrest archive-get %f "%p"'`, which carries no repository options, so it reads whichever repository the running container is configured for. In compose that is the VM's own repository. On a rehearsal VM, that is the empty temporary bucket, and PostgreSQL stops with `could not locate required checkpoint record`. `pg-recover` reads production's repository with the read-only token instead. Its `archive_command=false` keeps the new timeline's `.history` file and any new WAL waiting (`.ready`) until step 5 archives them with the VM's own settings. With `archive_mode=off` the `.history` file would never be archived, and nothing would complain: `pgbackrest check` and the next backup both pass. A later restore from a backup taken before this one would then stay on the old timeline without a word, losing everything since, and reuse the new timeline's number. Both cases tested on a throwaway PostgreSQL with a local repository (2026-11-29); in the rehearsal, `pg_wal/archive_status` held `00000002.history.ready` at this point.
+
+**5. Start PostgreSQL with its own settings.**
+
+```bash
+# VM
+docker compose up -d --wait postgres
+docker compose exec -u postgres postgres pgbackrest stanza-create; echo "exit=$?"     # rehearsal only: the temporary bucket is empty
+docker compose exec -u postgres postgres pgbackrest check; echo "exit=$?"             # an ERROR line means archiving is broken: stop here
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+```sql
+SELECT max(created_at) FROM urls;            -- the newest data that survived: the restore point is after it
+SELECT max(clicked_at) FROM click_events;
+```
+
+Then type `\password` on its own (not inside a pasted block) and enter the new `DB_PASSWORD`. `\password` sends only its hash, so the password is in no history.
+
+**6. Repair the data before any traffic.** In the same psql session:
+
+```sql
+SELECT setval('urls_id_seq', (SELECT last_value FROM urls_id_seq) + 10000);
+UPDATE refresh_tokens SET revoked_at = now() WHERE revoked_at IS NULL;   -- everyone logs in again
+```
+
+- The sequence: codes issued after the restore point are already out in the world.
+- The refresh tokens: those revoked after the restore point (logout, reuse detection, a locked account) are valid again. Revoking all of them costs one login per user; leaving them lets a stolen token work for up to 7 days.
+- Then **replay the whole takedown log** from the password manager, oldest first, done or not. [Take down a link](#take-down-a-link) and [Disable an account](#disable-an-account) can be repeated safely, so there is no need to work out which entries came after the restore point. Run only their SQL: skip `redis-cli DEL` and the `curl` (step 7 empties Redis) and *Disable an account* step 3 (the new `JWT_SECRET` has already ended every access token). Paste `BEGIN` and the `UPDATE … RETURNING` first, and `COMMIT` only after reading the rows.
+
+**7. Empty Redis.** A fresh VM's Redis is empty already; after a lost volume on a surviving VM it still holds links as they were before the restore, for up to 12 hours. The command is the same either way:
+
+```bash
+# VM
+docker compose up -d --wait redis
+docker compose exec redis redis-cli FLUSHDB      # OK
+```
+
+**8. Start the rest.**
+
+```bash
+# VM
+docker compose up -d --wait
+docker compose ps --format '{{.Name}}  {{.Image}}  {{.Status}}'
+```
+
+nginx shows no `(healthy)`: it has no health check, and it starts last, once the app is healthy.
+
+**9. Check.**
+
+- **Rehearsal:** on the VM, `bash scripts/smoke.sh` (it defaults to `http://127.0.0.1`, nginx's port 80): ten `ok` lines. It comes from `main`, so it matches the deployed image. Then a code from the takedown log: `curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` gives `410`. If the log is empty, take down a test link of your own at least an hour before the rehearsal, so the takedown is archived.
+- **Real restore:** never `smoke.sh` (registration is closed; every run writes an account and a link). First move the Elastic IP to the new instance (EC2 → Elastic IPs → Associate); DNS does not change. Then run step 5 of [Deploy a new version](#deploy-a-new-version), and add a code you know is deactivated (`410`).
+- Either way, a `302` for a deactivated code means a missed step: if `SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` says `f`, Redis was not emptied (step 7); if `t`, the takedown log was not replayed (step 6).
+
+**10. Backups running again.** The system has not recovered until it is backed up again.
+
+```bash
+# VM
+sudo install -d -m 700 /etc/url-shortener
+sudo install -m 600 /dev/null /etc/url-shortener/healthchecks.env
+sudo nano /etc/url-shortener/healthchecks.env      # HC_DAILY_BACKUP_URL=…  HC_VM_HEALTH_URL=…
+cd ~/url-shortener/ops/backup
+systemd-analyze verify ./url-shortener-*.service ./url-shortener-*.timer
+sudo cp url-shortener-*.service url-shortener-*.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now url-shortener-backup.timer url-shortener-health.timer
+sudo systemctl start url-shortener-backup.service    # full backup + vault copy: daily-backup turns green
+sudo systemctl start url-shortener-health.service    # vm-health turns green now instead of at the next :00 or :30
+cd ~/url-shortener
+docker compose exec -u postgres postgres pgbackrest info
+rm /dev/shm/restore.env
+```
+
+`info` now reads this VM's repository: one full backup from today, and WAL on the new timeline (`00000002…`). The RTO ends when both checks are green.
+
+**After a rehearsal**, everything it created goes, because it holds a copy of real users' emails and password hashes:
+
+- On the VM, empty the temporary buckets first: R2 deletes only an empty bucket. Type the bucket names; the `source:` and `target:` aliases would point at production's buckets on the production VM.
+
+```bash
+# VM, ~/url-shortener
+sudo systemctl disable --now url-shortener-backup.timer url-shortener-health.timer
+docker compose down                       # stops PostgreSQL, which would keep archiving into the bucket
+docker compose run --rm vault-copy delete repo:url-shortener-rehearsal-backup
+docker compose run --rm vault-copy delete vault:url-shortener-rehearsal-vault
+```
+
+- Terminate the instance and check that its volume is deleted too, then delete its security group.
+- Delete both temporary buckets (a refusal means one is not empty), then the temporary R2 token and the two temporary checks.
+- Record the date, the RTO and every step that differed from this section. Then fix this section, in both languages.
 
 ## Update the PostgreSQL image
 
 Dependabot opens a pull request on Mondays when a newer `16.x-trixie` tag has existed for at least 7 days (`cooldown`). Major versions are ignored on purpose: PostgreSQL 17 cannot open a 16 data directory — that upgrade (`pg_upgrade` or dump and restore) is a project of its own.
 
-1. Merge. The `Postgres image` workflow runs only when `docker/postgres/**` or its own file changes (or by hand: `workflow_dispatch`) and pushes `ghcr.io/san-zero/url-shortener-postgres:sha-<first 7 chars of the merge commit>`. Copy both lines of *Deploy values* from the run's Summary.
-2. On the VM:
+1. Merge. The `Postgres image` workflow runs only when `docker/postgres/**` or its own file changes (or by hand: `workflow_dispatch`) and pushes `ghcr.io/san-zero/url-shortener-postgres:sha-<first 7 chars of the merge commit>`. The run's Summary shows the `postgres:` image line for `docker-compose.versions.yaml`.
+2. Deploy it like an app release ([Deploy a new version](#deploy-a-new-version), steps 3 and 4), replacing the `postgres:` line instead (`chore(deploy): postgres sha-NEWSHA`). On the VM, after copying the file:
 
 ```bash
 cd ~/url-shortener
 sudo systemctl start url-shortener-backup.service                      # a fresh backup first
-sed -i -e 's/^POSTGRES_IMAGE_TAG=.*/POSTGRES_IMAGE_TAG=sha-NEWSHA/' \
-       -e 's/^POSTGRES_IMAGE_DIGEST=.*/POSTGRES_IMAGE_DIGEST=sha256:NEWDIGEST/' .env
+docker compose config --images | grep postgres                         # the new line
 docker compose pull postgres
 docker compose up -d --wait postgres                                   # restarts PostgreSQL: a few seconds of errors
 docker compose exec -u postgres postgres pgbackrest check
-{ date -u +%FT%TZ; grep -E '^(POSTGRES_)?IMAGE_(TAG|DIGEST)=' .env; } | paste -sd' ' >> deploy-history.log
 ```
 
 If the base image moves to a new Debian release, glibc changes and with it the collation version: PostgreSQL then warns `collation version mismatch`. In every database run `REINDEX DATABASE …` and then `ALTER DATABASE … REFRESH COLLATION VERSION` (seen on a laptop going from Debian 12 to 13, glibc 2.36 → 2.41). Until then, indexes on text columns — the unique short codes, aliases and emails — may return wrong results.
@@ -348,7 +621,7 @@ A missing range does not open a hole: requests through it are either refused by 
 
 | Item | Expires | When it lapses |
 |---|---|---|
-| GHCR pull token (classic PAT, `read:packages` only) | about 2027-05-07 | `docker compose pull` fails; running containers keep running. Create a new token and `docker login ghcr.io` again |
+| GHCR pull token (classic PAT, `read:packages` only) | 2027-02-28 | `docker compose pull` fails; running containers keep running. Create a new token, `docker login ghcr.io` on the VM, replace it in the password manager, then delete the old one on GitHub |
 | Cloudflare Origin CA certificate | 2041-11-03 | Cloudflare returns 526. Revoke and reissue in SSL/TLS → Origin Server if the key leaks |
 | AWS Free plan | about 6 months after sign-up, or when the credits run out | The account closes unless upgraded to the Paid plan |
 | R2 tokens: backup, vault, restore (read-only) | Never, on purpose | An expired backup token stops WAL archiving (`vm-health` alerts). Rotate by hand: new token → `.env` → `docker compose up -d --wait postgres` |
@@ -357,6 +630,8 @@ A missing range does not open a hole: requests through it are either refused by 
 ## Take down a link
 
 There is no admin API: only a link's owner can deactivate it. To take down someone else's link (a phishing report, for example), deactivate it in the database **and** delete its cache keys. A link that is already cached keeps redirecting until its cache entry expires (up to 12 hours) even after the row is deactivated.
+
+**First add a line to the takedown log** in the password manager: the UTC time, the code, the reason and this section's name. Mark it `done` when the last check passes. Write the line before you start: a takedown that was done but never written is lost when the database is restored to an earlier point, while one written but not finished is completed by the replay ([Restore production](#restore-production), step 6).
 
 ```bash
 # VM
@@ -382,6 +657,8 @@ The row stays and the code is never reused (soft delete, P4-04). Rehearsed on th
 ## Disable an account
 
 There is no admin API and no suspended state yet (B-25). To block an account — someone creating phishing links, for example — lock it and revoke its refresh tokens first, then deactivate every link it owns, and do both again once its last access token has expired. **Never `DELETE` the user row:** `urls.user_id` is `ON DELETE SET NULL`, so the links would lose their owner — they would keep redirecting, and nothing would show who created them.
+
+**First add a line to the takedown log** in the password manager: the UTC time, the email, the reason and this section's name. Mark it `done` when the last check passes. Write the line before you start: a takedown that was done but never written is lost when the database is restored to an earlier point, while one written but not finished is completed by the replay ([Restore production](#restore-production), step 6).
 
 **1. Lock the account and revoke its refresh tokens.** Replace the password hash with a note. It does not look like BCrypt, so every login fails (the app logs `Encoded password does not look like BCrypt`), and the row records when and why. A refresh token gets new tokens without the password, so revoke them in the same transaction. Note the time: step 3 counts from here.
 
@@ -444,10 +721,10 @@ docker compose logs app --tail 50       # JSON lines; search by requestId
 
 ## Known gaps
 
-- **Production restore not rehearsed:** the B-16 drill restored into a side container on the same VM. Restoring onto a fresh instance with only the password manager — the real disaster — has not been practised yet (plan: every 6–12 months).
+- **Production restore rehearsed once:** on 2026-11-30, onto a fresh VM with only the password manager and `main`: RTO 62 minutes. Next rehearsal in 6–12 months, and after any change to this runbook's restore steps.
 - **Monitoring blind spots:** Redis is not part of `/readyz`; the origin certificate's expiry is not checked from outside. No metrics or dashboards (B-20).
 - **Simple retention:** 7 daily full backups and 14 days of vault copies; nothing older (no weekly or monthly tiers).
-- **Manual deploys:** tag edit and `scp` by hand (B-15).
+- **Manual deploys:** a pull request for `docker-compose.versions.yaml`, then `scp` and `up` by hand (B-15).
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
 - **No destination screening:** links are not checked against threat intelligence (B-11). Registration is temporarily closed, so today only the admin's account can create links.
 - **No admin tools:** taking down someone else's link or blocking an account is a manual procedure — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account). There is no suspended state (B-25).

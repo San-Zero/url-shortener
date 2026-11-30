@@ -15,7 +15,7 @@
 - **轉址**：任何人打開 `/{code}`（short code 或 alias 皆可）都會收到 `302`，轉到原始網址。
 - **帳號**：用 email 和密碼註冊、登入；呼叫 API 時帶上 15 分鐘有效的 JWT access token，並可用 refresh token 換新，最多 7 天不必重新輸入密碼。登出會結束該次登入。
 - **點擊統計**：擁有者可以看到總點擊數，以及近 7 天每天的點擊數（以 UTC 切天）。
-- **到期**：連結可以設定 `expiresAt`；過期後轉址回 `410 Gone`。
+- **到期**：連結可以設定 `expiresAt`（最多 1 年後；不填就永不過期）；過期後轉址回 `410 Gone`。
 - **停用**：擁有者可以停用連結；之後轉址回 `410 Gone`，但點擊紀錄和 code 都會保留。
 - **限流**：依 IP 限制建立連結、登入、註冊、換新 token 和登出的頻率（超過回 `429` 並附 `Retry-After`）。
 
@@ -175,7 +175,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token 和一個 refresh token（有限流） |
 | `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token 換一組新的；舊的從此失效，再拿出來用會結束該次登入（有限流） |
 | `POST` | `/api/auth/logout` | — | `204` | 結束 refresh token 所屬的那次登入；不存在或已作廢的 token 也回 `204`（有限流） |
-| `POST` | `/api/urls` | Bearer | `201` | 建立短網址；可選 `customAlias` 與 `expiresAt`（有限流） |
+| `POST` | `/api/urls` | Bearer | `201` | 建立短網址；可選 `customAlias` 與 `expiresAt`（最多 1 年後；有限流） |
 | `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410` |
 | `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
 | `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204` |

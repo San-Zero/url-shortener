@@ -6,6 +6,10 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -107,5 +111,52 @@ public class CreateUrlRequestValidationTest {
         assertThat(violations)
                 .extracting(ConstraintViolation::getMessage)
                 .containsExactly("originalUrl must be an http or https URL");
+    }
+
+    @Test
+    public void shouldAcceptExpiresAtExactlyOneYearFromNow() {
+        Clock clock = Clock.fixed(Instant.parse("2026-11-28T00:00:00Z"), ZoneId.of("UTC"));
+        CreateUrlRequest request =
+                new CreateUrlRequest("https://example.com", null, ZonedDateTime.parse("2027-11-28T00:00:00Z"));
+
+        Set<ConstraintViolation<CreateUrlRequest>> violations =
+                validatorAt(clock).validate(request);
+
+        assertThat(violations).isEmpty();
+    }
+
+    @Test
+    public void shouldRejectExpiresAtOneSecondAfterOneYearFromNow() {
+        Clock clock = Clock.fixed(Instant.parse("2026-11-28T00:00:00Z"), ZoneId.of("UTC"));
+        CreateUrlRequest request =
+                new CreateUrlRequest("https://example.com", null, ZonedDateTime.parse("2027-11-28T00:00:01Z"));
+
+        Set<ConstraintViolation<CreateUrlRequest>> violations =
+                validatorAt(clock).validate(request);
+
+        assertThat(violations)
+                .extracting(ConstraintViolation::getMessage)
+                .containsExactly("expiresAt must be at most 1 year(s) from now");
+    }
+
+    @Test
+    public void shouldComputeOneYearInUtc_evenWhenClockZoneIsNotUtc() {
+        Clock clock = Clock.fixed(Instant.parse("2028-02-28T17:00:00Z"), ZoneId.of("Asia/Taipei"));
+        CreateUrlRequest request =
+                new CreateUrlRequest("https://example.com", null, ZonedDateTime.parse("2029-02-28T12:00:00Z"));
+
+        Set<ConstraintViolation<CreateUrlRequest>> violations =
+                validatorAt(clock).validate(request);
+
+        assertThat(violations).isEmpty();
+    }
+
+    private static Validator validatorAt(Clock clock) {
+        try (ValidatorFactory vf = Validation.byDefaultProvider()
+                .configure()
+                .clockProvider(() -> clock)
+                .buildValidatorFactory()) {
+            return vf.getValidator();
+        }
     }
 }
