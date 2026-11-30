@@ -166,47 +166,6 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
 2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和 `up` 兩行，再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。
 3. 當天就讓 `main` 跟上：在 `dev` commit 同一行（`chore(deploy): roll back app to sha-OLDSHA`），照部署第 3 步合併。在那之前，`main` 記錄的版本是錯的，這時候還原，會把剛退掉的那一版又裝回來。
 
-## 改用 docker-compose.versions.yaml（只做一次）
-
-2026 年 12 月以前，image 來自 VM `.env` 裡的四個 `*_IMAGE_*` 變數。照下面的順序切換，做完就刪掉這一節。健康檢查每 30 分鐘會跑一次 `docker compose`，所以中間的每個狀態都必須能正常啟動。
-
-1. 合併新增 `docker-compose.versions.yaml` 的 pull request，裡面寫的是正式環境現在跑的 image（`deploy-history.log` 的最後一行）。從 `main` 只複製這個檔案：
-
-```bash
-# 筆電，在 main 上
-scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
-```
-
-2. 把它加進 `COMPOSE_FILE`。舊的 `docker-compose.prod.yaml` 仍然從 `.env` 讀 image；新檔案排在它後面，設的是同樣的值：
-
-```bash
-# VM
-cd ~/url-shortener
-sed -i 's/^COMPOSE_FILE=.*/COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml/' .env
-docker compose config --images | grep ghcr     # docker-compose.versions.yaml 的那兩行
-```
-
-3. 複製新的 `docker-compose.prod.yaml`（`image: !reset null`），確認什麼都沒變：
-
-```bash
-# 筆電，在 main 上
-scp -i ~/.ssh/url-shortener-aws docker-compose.prod.yaml ubuntu@15.134.22.31:~/url-shortener/
-```
-
-```bash
-# VM
-docker compose config --images | grep ghcr     # 和上一步相同
-docker compose up -d --wait                    # 每個容器都是 "Running"：image 相同，不會重建
-```
-
-4. 刪掉已經沒有人讀的四個變數：
-
-```bash
-# VM
-sed -i -E '/^(POSTGRES_)?IMAGE_(TAG|DIGEST)=/d' .env
-docker compose config --quiet && echo ok
-```
-
 ## 改了 nginx、compose 或 ops 檔
 
 這些檔案不在 image 裡。和 VM 上所有檔案一樣，它們來自 `main`：先合併，再從切到 `main` 的 checkout 複製（`git switch main && git pull`）：
