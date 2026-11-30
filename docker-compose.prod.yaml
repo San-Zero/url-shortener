@@ -8,13 +8,13 @@ services:
   app:
     logging: *logging
     build: !reset null
-    image: ghcr.io/san-zero/url-shortener:${IMAGE_TAG:?請在 .env 設定要部署的 sha tag}@${IMAGE_DIGEST:?請在 .env 設定 CI Summary 印出的 digest}
+    image: !reset null   # 版本只寫在 docker-compose.versions.yaml；少了它 compose 會拒絕啟動，不會退回本機的 :dev
     environment:
       APP_REGISTRATION_ENABLED: "false"   # B-17：寫死在 git 裡，不靠 VM 的 .env；要打開之前先看 B-17
   postgres:
     logging: *logging
     build: !reset null
-    image: ghcr.io/san-zero/url-shortener-postgres:${POSTGRES_IMAGE_TAG:?請在 .env 設定 PostgreSQL image sha tag}@${POSTGRES_IMAGE_DIGEST:?請在 .env 設定 CI Summary 印出的 digest}
+    image: !reset null   # 同上：版本在 docker-compose.versions.yaml
     ports: !reset []
     environment:
       PGBACKREST_REPO1_S3_ENDPOINT: ${R2_ENDPOINT:?請在 .env 設定 R2_ENDPOINT (不含 https://)}

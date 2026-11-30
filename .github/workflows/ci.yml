@@ -87,8 +87,8 @@ jobs:
         run: |
           {
             echo '### Deploy values'
-            echo '```'
-            echo "IMAGE_TAG=sha-${GITHUB_SHA::7}"
-            echo "IMAGE_DIGEST=$DIGEST"
+            echo 'Replace the `app:` image line in `docker-compose.versions.yaml` with this one:'
+            echo '```yaml'
+            echo "    image: ghcr.io/san-zero/url-shortener:sha-${GITHUB_SHA::7}@$DIGEST"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
