@@ -4,6 +4,6 @@
 # tag 和 digest 一起從 CI Summary 的 Deploy values 複製，不要事後用 tag 去查 digest；永遠不要用 latest。
 services:
   app:
-    image: ghcr.io/san-zero/url-shortener:sha-10f322b@sha256:8ab4c43eccf1872e032656354a77cc755b59323c03d21671aad722eab298bbde
+    image: ghcr.io/san-zero/url-shortener:sha-6e6df29@sha256:392a6bdc0e476960cb8480b40b98b1383e88d8d5b8fb4b924302fad41ac66614
   postgres:
     image: ghcr.io/san-zero/url-shortener-postgres:sha-6432984@sha256:0c11a7c786b073cdbedc64aed7455f600c54365066d5c5cf3f6040acebe07c2d
