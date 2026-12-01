@@ -166,47 +166,6 @@ Production first, then `main`:
 2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` and `up` lines of step 4 and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
 3. The same day, make `main` agree: commit the same line on `dev` (`chore(deploy): roll back app to sha-OLDSHA`) and merge it as in step 3 of the deploy. Until then `main` is wrong about production, and a restore would bring back the release you just removed.
 
-## Switch to docker-compose.versions.yaml (once)
-
-Until December 2026 the images came from four `*_IMAGE_*` variables in the VM's `.env`. Switch in this order and delete this section afterwards. The health check runs `docker compose` every 30 minutes, so every state in between must still start.
-
-1. Merge the pull request that adds `docker-compose.versions.yaml`, holding the images production runs now (the last line of `deploy-history.log`). From `main`, copy only that file:
-
-```bash
-# laptop, on main
-scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
-```
-
-2. Add it to `COMPOSE_FILE`. The old `docker-compose.prod.yaml` still sets the images from `.env`; the new file comes after it and sets the same ones:
-
-```bash
-# VM
-cd ~/url-shortener
-sed -i 's/^COMPOSE_FILE=.*/COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml/' .env
-docker compose config --images | grep ghcr     # the two lines of docker-compose.versions.yaml
-```
-
-3. Copy the new `docker-compose.prod.yaml` (`image: !reset null`), then check that nothing changes:
-
-```bash
-# laptop, on main
-scp -i ~/.ssh/url-shortener-aws docker-compose.prod.yaml ubuntu@15.134.22.31:~/url-shortener/
-```
-
-```bash
-# VM
-docker compose config --images | grep ghcr     # unchanged
-docker compose up -d --wait                    # every container "Running": same images, nothing recreated
-```
-
-4. Remove the four variables, which nothing reads any more:
-
-```bash
-# VM
-sed -i -E '/^(POSTGRES_)?IMAGE_(TAG|DIGEST)=/d' .env
-docker compose config --quiet && echo ok
-```
-
 ## Change nginx, compose or ops files
 
 These files are not in the image. Like everything on the VM they come from `main`: merge the change first, then copy from a checkout of `main` (`git switch main && git pull`):

@@ -8,6 +8,8 @@
 > 測試讀了 `ArchitectureTest`、`IntegrationTestBase`、`RefreshTokenIntegrationTest`、`SecurityRoutingIntegrationTest`、`AsyncExecutorConfigIntegrationTest`、`CreateUrlRequestValidationTest`，其餘看檔名與行為；
 > 設定與維運：三個 compose 檔、`ci.yml`、`dependabot.yml`、`nginx/default.conf`、`scripts/smoke.sh`、`ops/backup/`、`docs/deploy.md` 全文（`deploy.zh-TW.md` 比對關鍵行）。
 > **對應任務：** `docs/url-shortener-analysis.md` → 新增 **Phase 4.7**（P4.7-01 ~ P4.7-04）
+> **合併 `dev` 後更新（2026-12-01）：** 審查基準 `ff90e6b` 之後，`dev` 上的 `18cd23e`（P4.6-03 Step 5d）刪掉 `deploy.md`／`deploy.zh-TW.md` 的〈Switch … (once)〉（各 41 行）、改了 `CLAUDE.md` 的 Deployment／Backups 段、勾了 P4.6-03。
+> 本報告的 `deploy.md` 行號已改成合併後的版本；F4、F5 與「上次審查追蹤」已依此更新。
 
 ---
 
@@ -183,35 +185,35 @@ P4.5-04 與 P4.6-03 已經為自己建的 image 把兩件事都做到了；這�
 
 ---
 
-## 🟡 F4. runbook 的規則說「restore token 絕不放到 VM 上」，而同一份 runbook 的步驟把它放在 VM 的 `/dev/shm`（→ P4.7-04，P4.6-03 勾選前）
+## 🟡 F4. runbook 的規則說「restore token 絕不放到 VM 上」，而同一份 runbook 的步驟把它放在 VM 的 `/dev/shm`（→ P4.7-04）
 
-**位置：** `docs/deploy.md:289`、`docs/deploy.zh-TW.md:289`（「…no expiry, **never on the VM**」「…不設到期、**絕不放到 VM 上**」）；
-對照 `docs/deploy.md:303-304`（*Restore into a side container*：`install -m 600 /dev/null /dev/shm/restore.env && nano …`）、`:363`（表格：`/dev/shm/restore.env` 放 restore token）、`:444`（*Restore production* 第 4 步）；`:542`（第 10 步 `rm /dev/shm/restore.env`）
+**位置：** `docs/deploy.md:248`、`docs/deploy.zh-TW.md:248`（「…no expiry, **never on the VM**」「…不設到期、**絕不放到 VM 上**」）；
+對照 `docs/deploy.md:262-263`（*Restore into a side container*：`install -m 600 /dev/null /dev/shm/restore.env && nano …`）、`:322`（表格：`/dev/shm/restore.env` 放 restore token）、`:403`（*Restore production* 第 4 步）；`:501`（第 10 步 `rm /dev/shm/restore.env`）
 
 **問題：** 2026-11-15 的 F2 就點出這一條（「把規則寫成實際遵守的樣子（例如『不常駐』）」），是 P4.6-03 的修法方向之一；演練改寫了整份 runbook，這一行沒被碰到。現在文件的**第一條規則**被它自己的步驟違反。
-失效情境：真的出事那天，讀者依第 289 行相信 token 不能出現在 VM 上 → 要嘛卡住（不知道還原要在哪裡跑），要嘛開始自己判斷「這條規則哪些可以不守」。
+失效情境：真的出事那天，讀者依第 248 行相信 token 不能出現在 VM 上 → 要嘛卡住（不知道還原要在哪裡跑），要嘛開始自己判斷「這條規則哪些可以不守」。
 規則被自己的步驟違反時，讀者學到的是「這份文件的規則可以選擇性地遵守」——正是安全規則最需要避免的事。
-實際遵守的規則其實很清楚（`:359-364` 已經寫了一半）：token **不進 `.env`、不寫進磁碟**，只存在 `/dev/shm`（RAM，重開機就沒了），用完刪掉。
+實際遵守的規則其實很清楚（`:318-323` 已經寫了一半）：token **不進 `.env`、不寫進磁碟**，只存在 `/dev/shm`（RAM，重開機就沒了），用完刪掉。
 
 **為什麼重要：** 文件裡的規則是沒有型別檢查的斷言（P4.5-05「文件裡的指令是沒有測試的程式碼」，這次是文件自己和自己對不起來）。演練後逐條拿規則對照步驟，是最便宜的檢查。
 
-**教學切入問題：** 「第 289 行說 token 絕不放在 VM 上。第 303 行把它放在哪裡？那個位置和 `.env` 的差別是什麼——如果 VM 在還原中途被重開機，兩者各剩下什麼？你想保護的是『token 不被偷』還是『token 不在 VM 上』，兩者是同一條規則嗎？」
+**教學切入問題：** 「第 248 行說 token 絕不放在 VM 上。第 262 行把它放在哪裡？那個位置和 `.env` 的差別是什麼——如果 VM 在還原中途被重開機，兩者各剩下什麼？你想保護的是『token 不被偷』還是『token 不在 VM 上』，兩者是同一條規則嗎？」
 
 **修法方向：**
 - 把規則改成實際遵守的樣子（例如：「不進 `.env`、不寫進磁碟；還原期間只放在 `/dev/shm`，完成後刪除」），英文與中文**同時**改。
-- 順手對照 `:627` 的 Expiry 表與 Backups 一節對 token 的描述，確認三處同一個說法。
+- 順手對照 `:586` 的 Expiry 表與 Backups 一節對 token 的描述，確認三處同一個說法。
 - 和 F5 一起做：同一個任務收掉「演練之後沒跟上的文件」。
 
 **驗收標準：**
-- [ ] `grep -n "never on the VM\|絕不放到 VM" docs/deploy*.md` 沒有輸出，新的說法與第 303、363、444、542 行一致
+- [ ] `grep -n "never on the VM\|絕不放到 VM" docs/deploy*.md` 沒有輸出，新的說法與第 262、322、403、501 行一致
 - [ ] 兩種語言行數與章節仍一致（`wc -l` 相同、heading 數相同）
 - [ ] 能說出：「不在 VM 上」與「不寫進磁碟」各防什麼；為什麼 `/dev/shm` 屬於後者
 
 ---
 
-## 🟡 F5. 部署機制換了，規則檔還在描述舊的（`IMAGE_TAG`、`deploy-history.log`）（reviewer 已改 `decisions.md`、`analysis.md` B-15；`CLAUDE.md` 等學習者同意；→ P4.7-04）
+## 🟡 F5. 部署機制換了，規則檔還在描述舊的（`IMAGE_TAG`、`deploy-history.log`）（reviewer 已改 `decisions.md`、`analysis.md` B-15；`CLAUDE.md` 部署段已在 Step 5d 改好，剩兩處；→ P4.7-04）
 
-**位置：** `CLAUDE.md:69`（「The VM pins tag **and** digest: `image: …:${IMAGE_TAG}@${IMAGE_DIGEST}` … copy both from the Summary … Each deploy appends a line to `deploy-history.log` on the VM」）、`CLAUDE.md:70`（「prod pins `…-postgres:${POSTGRES_IMAGE_TAG}@${POSTGRES_IMAGE_DIGEST}`」）；
+**位置（審查基準 `ff90e6b`；`CLAUDE.md` 的兩行已由 `18cd23e` 改掉，見下方修法方向）：** `CLAUDE.md:69`（「The VM pins tag **and** digest: `image: …:${IMAGE_TAG}@${IMAGE_DIGEST}` … copy both from the Summary … Each deploy appends a line to `deploy-history.log` on the VM」）、`CLAUDE.md:70`（「prod pins `…-postgres:${POSTGRES_IMAGE_TAG}@${POSTGRES_IMAGE_DIGEST}`」）；
 `.claude/skills/backend-tutor/references/decisions.md:383-385`（P4.5-04 的決定仍寫 `${IMAGE_TAG}`、`deploy-history.log`）；`docs/url-shortener-analysis.md` B-15（「a manual `IMAGE_TAG` edit on the VM」）；
 `docs/implicit-state-machines.md:146-148`（「手動改 VM 的 IMAGE_TAG」「現在部署的是哪一版只存在 VM 的 `.env`」）。實際現況：`docker-compose.prod.yaml:11,17` 把 `image` 清空，版本只在 `docker-compose.versions.yaml`，部署＝一個改那個檔的 PR，`deploy-history.log` 不再寫入（`docs/deploy.md:68`）。
 
@@ -225,14 +227,14 @@ P4.5-04 與 P4.6-03 已經為自己建的 image 把兩件事都做到了；這�
 **修法方向（已做 / 待做）：**
 - ✅ `decisions.md:383-385` 就地註明已被 P4.6-03 Step 5 取代（`decisions.md` 不是 SKILL.md，維持「過時就地更新」的維護規則）。
 - ✅ `analysis.md` B-15 的現況描述改掉。
-- ⬜ **`CLAUDE.md`：reviewer 沒有改。** `session-log.md` 把這一段列為 P4.6-03 Step 5d 的待辦，並註明「改 CLAUDE.md 要學習者同意」。五處提案（舊 → 新，其餘字句不動）：
-  1. Deployment 段：「…prints *Deploy values* (tag + digest)… The VM pins tag **and** digest (P4.5-04): `image: …:${IMAGE_TAG}@${IMAGE_DIGEST}` … copy both from the Summary … Each deploy appends a line to `deploy-history.log` on the VM, which a rollback reads.」
+- ⬜ **`CLAUDE.md`：reviewer 沒有改；學習者在 Step 5d（`18cd23e`）改了 Deployment／Backups 段，第 1–3 處已涵蓋，剩第 4、5 處。** 改 `CLAUDE.md` 要學習者同意。原本的五處提案（舊 → 新，其餘字句不動）：
+  1. ✅（`18cd23e`）Deployment 段：「…prints *Deploy values* (tag + digest)… The VM pins tag **and** digest (P4.5-04): `image: …:${IMAGE_TAG}@${IMAGE_DIGEST}` … copy both from the Summary … Each deploy appends a line to `deploy-history.log` on the VM, which a rollback reads.」
      → 「…prints *Deploy values* (the whole `image:` line)… Production pins tag **and** digest (P4.5-04) in `docker-compose.versions.yaml` (P4.6-03) … copy the line from the Summary … A deploy is a pull request that changes one line of that file, then `scp` from `main` and `up` on the VM; the file's git history is the deploy log and a rollback reads it. `main` is what production runs, and a restore rebuilds from `main` alone.」
      （F1 修好之前，「`main` is what production runs」只對 `app`、`postgres` 成立——修 F1 時記得回來改這句。）
-  2. 同一段：`docker-compose.prod.yaml` is an override (`build: !reset null`, → 加上 `image: !reset null` — the images come from the versions file —,
-  3. Backups 段：`prod pins …:${POSTGRES_IMAGE_TAG}@${POSTGRES_IMAGE_DIGEST}` → `prod pins …:sha-x@sha256:… in docker-compose.versions.yaml`
-  4. Backups 段：「Restoring production must advance `urls_id_seq` before reopening」→ 補上 P4.6-03 的定案：還原後、app 接流量之前要推進序列、**撤銷所有 refresh token**（`refresh_tokens` 還原自過去，換 `JWT_SECRET` 碰不到它）、`FLUSHDB`、重放密碼管理器裡的下架紀錄；restore token（唯讀）只在還原期間放 `/dev/shm`
-  5. 「Read before working」：把 `docs/code-review-2026-12-01.md` 放在最前面當 latest
+  2. ✅（`18cd23e`）同一段：`docker-compose.prod.yaml` is an override (`build: !reset null`, → 加上 `image: !reset null` — the images come from the versions file —,
+  3. ✅（`18cd23e`）Backups 段：`prod pins …:${POSTGRES_IMAGE_TAG}@${POSTGRES_IMAGE_DIGEST}` → `prod pins …:sha-x@sha256:… in docker-compose.versions.yaml`
+  4. ⬜ Backups 段：「Restoring production must advance `urls_id_seq` before reopening」→ 補上 P4.6-03 的定案：還原後、app 接流量之前要推進序列、**撤銷所有 refresh token**（`refresh_tokens` 還原自過去，換 `JWT_SECRET` 碰不到它）、`FLUSHDB`、重放密碼管理器裡的下架紀錄；restore token（唯讀）只在還原期間放 `/dev/shm`
+  5. ⬜ 「Read before working」：把 `docs/code-review-2026-12-01.md` 放在最前面當 latest
 - ⬜ `docs/implicit-state-machines.md` 第 10 節：「縫隙」那一行現在是**錯的**（版本現在記在 git 裡）——這是 P4.6-03 關掉的縫隙，值得改成「已關閉」並說明怎麼關的。它是分析文件、不是規則檔，留給學習者決定怎麼改。
 - 以後換機制的 PR：在 PR 描述附上 `rg` 的輸出。
 
@@ -265,7 +267,7 @@ P4.5-04 與 P4.6-03 已經為自己建的 image 把兩件事都做到了；這�
 | 任務 | 結論 | 證據 |
 |---|---|---|
 | F1 → P4.6-01 帳號不在的 token | ✅ 已修、versions 檔指向的 image（`6e6df29`）含這個修正 | `UserService.java:103-108` 單一出處；`UrlService.java:55`、`:140`、`AnalyticsService.java:56` 三個呼叫點同方向；`GlobalExceptionHandler.java:95-101`；`MissingAccountIntegrationTest`、`UrlOwnershipIntegrationTest` |
-| F2 → P4.6-03 還原演練 | ⏳ 演練完成（2026-11-30，RTO 62 分鐘）、runbook 已重寫；**checkbox 還沒勾**——勾之前先做 P4.7-04 | `docs/deploy.md:349`、`:724`；「還沒演練過」標記已全部拿掉（兩種語言都 grep 過） |
+| F2 → P4.6-03 還原演練 | ✅ 演練完成（2026-11-30，RTO 62 分鐘）、runbook 已重寫；學習者在 `18cd23e` 勾了 checkbox（審查基準 `ff90e6b` 還沒勾）；剩下的文件一致性 → P4.7-04 | `docs/deploy.md:308`、`:683`；「還沒演練過」標記已全部拿掉（兩種語言都 grep 過） |
 | F3 → P4.6-02 `expiresAt` 上限 | ✅ 已修 | `MaxYearsFromNowValidator.java:26`、`CreateUrlRequest.java:33`；`CreateUrlRequestValidationTest` 邊界兩側 |
 | F4 → B-24 forwarded header | 🧭 仍開放、沒有變化 | `docker/nginx/default.conf` 自上次審查後零改動，仍只覆蓋 `X-Forwarded-For`／`-Proto` |
 | F5 → B-05 miss 路徑 | 🧭 仍開放、沒有變化 | `UrlService.java:124-135` 未動 |
@@ -303,7 +305,7 @@ P4.5-04 與 P4.6-03 已經為自己建的 image 把兩件事都做到了；這�
 
 ## 🗄️ Backlog 與任務同步（已寫入 analysis.md、traps.md、phase-checklists.md）
 
-- **新增 Phase 4.7 Follow-ups**：P4.7-01（§F1）、P4.7-02（§F2）、P4.7-03（§F3）、P4.7-04（§F4＋§F5）。建議順序 **P4.7-04 → 勾 P4.6-03**（文件小修，順便收掉演練）→ **P4.7-01**（暴露時間沒有上限）→ **P4.7-02** → P4.7-03。
+- **新增 Phase 4.7 Follow-ups**：P4.7-01（§F1）、P4.7-02（§F2）、P4.7-03（§F3）、P4.7-04（§F4＋§F5）。建議順序 **P4.7-04**（文件小修；P4.6-03 已在 `18cd23e` 勾選）→ **P4.7-01**（暴露時間沒有上限）→ **P4.7-02** → P4.7-03。
 - `B-15` 描述改成現況；`B-20` 不動（F3 的 counter 在那裡做）。
 - `traps.md`：新增 F1–F4 四條；`expiresAt` 那條已修的搬到「已修」；P4.6-03 那條的「沒演練過」改成已演練；`POST /api/auth/**` 那條的觸發條件更新；§F 編號規則加上 `§F@12-01`。
 - `phase-checklists.md`：「每次都查」補四條（執行期 image 的更新路徑、撤銷 vs 並發新增、安全偵測事件的訊號、換機制後搜尋舊名字）；B-01 項目補上 logout 的順序。
