@@ -34,6 +34,15 @@
 - [ ] **欄位值域**（§F3@11-15）：長度以外，時間與數值欄位對照下游型別的值域（`ZonedDateTime` 年份到 9 位數、PostgreSQL `timestamptz` 到 294276 年）；用超出範圍的值實測，看是 400 還是 500
 - [ ] **繞過 app 的寫入與還原**（§F2@11-15）：runbook 裡每個直接改資料庫的步驟（SQL 修資料、下架、還原），是否處理了 cache 與其他層的狀態；還原流程是否整條在新機器上走過、RTO 是否有數字
 - [ ] **proxy 轉傳的 header 逐項列舉**（§F4@11-15）：app 相信的每個 forwarded header（`For`／`Proto`／`Host`／`Port`），proxy 是否都明確覆蓋或清空；有沒有程式用請求的 host 組絕對網址
+- [ ] **執行期 image 的更新路徑**（§F1@12-01）：`docker compose config --images` 列出正式站的每個 image，逐個回答「新版經由什麼路徑來到 VM」「上一版的 digest 記在哪」。
+      浮動 tag × compose 預設 `pull_policy: missing` ＝ VM 上凍住、CI 與還原拿最新；Dependabot 有沒有讀 compose 檔；runbook 的每個 `pull` 有沒有指定服務
+- [ ] **撤銷／刪除全部的操作 vs 同時新增**（§F2@12-01）：每個「作廢整個集合」的 UPDATE／DELETE（撤銷 family、停用某人所有連結、清理 job），問「有沒有別的交易正在往這個集合插入新成員」。
+      READ COMMITTED 下語句只看得到開始那一刻已 commit 的列，被鎖的列等完會重新檢查、**同時插入的新列不會**。拋棄式 PostgreSQL 用兩個 session＋`pg_sleep` 重現，不要只靠推論；
+      同一個視窗若 runbook 已經補償（`deploy.md` 的 *Disable an account* 第 3 步），代表團隊知道、程式碼沒補
+- [ ] **偵測型機制有沒有訊號**（§F3@12-01）：每個「偵測到壞事 → 自動處置」的程式（reuse 偵測、限流、`registration-closed`），處置之外有沒有一行 log 或 counter 讓人知道它發生過；
+      問「使用者說他被登出了，營運者查得到原因嗎」。同時查 log 不含 token、雜湊等祕密
+- [ ] **換機制後 grep 舊名字**（§F5@12-01）：每個被取代的機制（環境變數、檔案、指令），`rg` 它的舊名字，確認 `CLAUDE.md`、`decisions.md`、`analysis.md`、README、runbook 只剩「歷史說明」；
+      文件自己的規則也要和自己的步驟對照（§F4@12-01：「絕不放到 VM」vs 步驟把它放在 `/dev/shm`）
 - [ ] **設定值在啟動時驗證**（§F3@10-27）：每個 `@Value`／properties 的數值，0 與負數會不會啟動成功、到第一個請求才壞；guard 加在使用點時，檢查同一個值的**其他**使用點
 
 ## Phase 2.5 結束（驗七個修復「修對了沒」——修錯比沒修更難察覺）
@@ -112,7 +121,9 @@
 ## Backlog 項目（做了才審）
 
 - [ ] **B-01 refresh token**：rotation（用一次換一顆）；reuse 偵測（舊 refresh 被重放 → 全家撤銷）；
-      DB 存 hash 不存原文；過期兩層（token 自身＋DB 記錄）
+      DB 存 hash 不存原文；過期兩層（token 自身＋DB 記錄）。2026-12-01 審查補：logout 與同時進行的 refresh 重疊時，
+      撤銷是否涵蓋剛插入的新 token（§F2@12-01，已在拋棄式 PostgreSQL 重現）；reuse 偵測觸發時有沒有 log（§F3@12-01）；
+      清理 job 只刪過期超過保留期的列、不刪「用過但未過期」的列（reuse 偵測要讀它）
 - [ ] **B-02 Redis 限流**：check-and-decrement 必須原子（Lua script／`INCR`+`EXPIRE` 的競態分析）；
       Redis 掛了 fail-open 還是 fail-closed 要是明文決策
 - [ ] **B-03 清理 job**：批次刪（別一條 DELETE 鎖全表）；刪除同時逐出 cache；

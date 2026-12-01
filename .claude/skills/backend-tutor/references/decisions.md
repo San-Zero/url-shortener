@@ -380,7 +380,8 @@
   代價：最壞約兩週（7 天＋等到週一）；現在只延後自己寫死版本的依賴（3.5 不再有 patch），B-21 之後會延後 Boot patch → 大漏洞時手動改版本。
   **Actions 全部釘 commit SHA＋`# vX.Y.Z` 註解（學習者選 A）**：tag 可被改指向（tj-actions/changed-files 2025-03），`image` job 有 `packages: write` → 換掉的 action 可推假 image 蓋掉 `sha-xxxx`；
   冷卻期只對釘 SHA 的 action 有用（`@v7` 浮動，新版不經 PR）。釘「大版本 tag 當下指向的 commit」（setup-java `v6` ＝ v6.1.0，不是最新 v6.2.0）。SHA 擋不住「惡意新版」——那由冷卻期擋；GitHub 不審核 action。
-  **VM 釘 tag＋digest（學習者選 C：「能看得出 commit 的來源很重要，兩個變數一起改可以接受」）**：`image: …:${IMAGE_TAG}@${IMAGE_DIGEST}`，PostgreSQL 同（`POSTGRES_IMAGE_DIGEST`）。
+  **VM 釘 tag＋digest（學習者選 C：「能看得出 commit 的來源很重要，兩個變數一起改可以接受」）**：`image: …:sha-x@sha256:…`，PostgreSQL 同。
+  ⚠️ **寫法已被 P4.6-03 Step 5 取代（2026-12-01）：** 釘選的內容不變，但不再是 `.env` 的 `${IMAGE_TAG}`／`${IMAGE_DIGEST}` 變數，也不再寫 `deploy-history.log`——兩個 image 整行寫在 `docker-compose.versions.yaml`（部署＝改它的 PR，git 歷史就是部署紀錄），見下方「Step 5 決策 1」。下面兩段提到的變數與 log 檔是當時的做法。
   Docker 只用 digest 拉、忽略 tag（compose v5.6／Docker 29.8 實測：不存在的 tag＋正確 digest 照樣拉得到；錯的 digest 直接失敗 → fail closed）。理由：GHCR tag 可被重新推送——Re-run 同一個 commit 的 `image` job（base tag 已搬、`metadata-action` 的 created label）就會換掉 `sha-xxxx`，rollback 時拉到沒測過的 image。
   digest 來源：`image` job 最後一步把 `IMAGE_TAG`／`IMAGE_DIGEST` 寫進 `$GITHUB_STEP_SUMMARY`（*Deploy values*；`env:` 傳值，不把 `${{ }}` 寫進 `run:`）；**不要事後用 tag 查 digest**。每次部署驗收後在 VM 寫 `deploy-history.log` 一行（四個變數），rollback 讀它（Actions 紀錄預設只留 90 天）。
   **Dockerfile base image 維持只寫 tag（學習者選 A）**：dependabot-core PR #15103（2026-05）的實驗開關 `docker_digest_only_update_suppression` 開啟時會壓掉「tag 不變、只有 digest 變」的 PR，`21-jre` 正好是這種（`Tag#comparable?` 為真）→ 釘 digest 可能讓 JRE 默默凍住。
