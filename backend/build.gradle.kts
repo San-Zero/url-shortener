@@ -3,7 +3,7 @@ plugins {
     jacoco
     id("org.springframework.boot") version "3.5.16"
     id("io.spring.dependency-management") version "1.1.7"
-    id("com.diffplug.spotless") version "8.11.0"
+    id("com.diffplug.spotless") version "8.12.0"
 }
 
 group = "com.urlshortener"
@@ -45,7 +45,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
-    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.10.0")
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.10.1")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -68,8 +68,8 @@ dependencies {
     runtimeOnly("io.jsonwebtoken:jjwt-impl:0.13.0")
     runtimeOnly("io.jsonwebtoken:jjwt-jackson:0.13.0")
 
-    implementation("com.bucket4j:bucket4j_jdk17-core:8.22.0")
-    implementation("com.bucket4j:bucket4j_jdk17-caffeine:8.22.0")
+    implementation("com.bucket4j:bucket4j_jdk17-core:8.23.0")
+    implementation("com.bucket4j:bucket4j_jdk17-caffeine:8.23.0")
     implementation("com.github.ben-manes.caffeine:caffeine")
     implementation("com.google.guava:guava:33.8.0-jre")
 }
