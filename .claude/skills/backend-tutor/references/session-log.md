@@ -736,4 +736,4 @@
   F3 reuse 偵測觸發時沒有 log；F4 `deploy.md:289` 的 restore token「絕不放到 VM」與步驟（`/dev/shm`）矛盾；F5 `CLAUDE.md`／`decisions.md`／B-15／`implicit-state-machines.md` 還在描述 `IMAGE_TAG`／`deploy-history.log`。
   新任務：**Phase 4.7**（P4.7-01、P4.7-02 xhigh、P4.7-03、P4.7-04）；建議順序 P4.7-04 → 勾 P4.6-03 → P4.7-01 → P4.7-02 → P4.7-03。已改 `decisions.md`（一處）、`analysis.md` B-15；**`CLAUDE.md` 沒動**（Step 5d 本來就排了這一段，要學習者同意；提案文字在報告 F5）。
   實驗（都在拋棄式容器，已刪；4 個匿名 volume 一併刪除）：F2 的兩條 SQL 重疊、300 萬筆點擊的 `COUNT(*)`（約 85 ms）。沒有對正式站送請求、沒有登入 VM。
-  **合併 `dev`（2026-12-01）：** 審查分支開在 `ff90e6b`，沒看到 `dev` 的 `18cd23e`（Step 5c／5d）。合併時解 3 個衝突（`PROJECT-NOTES` Effort 表、本檔、`traps.md`），並更新：`deploy.md` 行號（刪〈Switch … (once)〉後 289 → 248 等）、P4.6-03 已由學習者勾選 → 拿掉「勾 P4.6-03 前先做 P4.7-04」、F5 的 `CLAUDE.md` 五處提案已做三處（剩還原步驟、latest 審查指標，仍待學習者同意）。
+  **合併 `dev`（2026-12-01）：** 審查分支開在 `ff90e6b`，沒看到 `dev` 的 `18cd23e`（Step 5c／5d）。合併時解 3 個衝突（`PROJECT-NOTES` Effort 表、本檔、`traps.md`），並更新：`deploy.md` 行號（刪〈Switch … (once)〉後 289 → 248 等）、P4.6-03 已由學習者勾選 → 拿掉「勾 P4.6-03 前先做 P4.7-04」、F5 的 `CLAUDE.md` 五處提案已做三處；剩下兩處（Backups 段的還原步驟、latest 審查指標）學習者同意，由導師改。合併回 `dev`（本機，學習者要求）。

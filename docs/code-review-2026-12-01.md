@@ -211,7 +211,7 @@ P4.5-04 與 P4.6-03 已經為自己建的 image 把兩件事都做到了；這�
 
 ---
 
-## 🟡 F5. 部署機制換了，規則檔還在描述舊的（`IMAGE_TAG`、`deploy-history.log`）（reviewer 已改 `decisions.md`、`analysis.md` B-15；`CLAUDE.md` 部署段已在 Step 5d 改好，剩兩處；→ P4.7-04）
+## 🟡 F5. 部署機制換了，規則檔還在描述舊的（`IMAGE_TAG`、`deploy-history.log`）（reviewer 已改 `decisions.md`、`analysis.md` B-15；`CLAUDE.md` 已改完；→ P4.7-04）
 
 **位置（審查基準 `ff90e6b`；`CLAUDE.md` 的兩行已由 `18cd23e` 改掉，見下方修法方向）：** `CLAUDE.md:69`（「The VM pins tag **and** digest: `image: …:${IMAGE_TAG}@${IMAGE_DIGEST}` … copy both from the Summary … Each deploy appends a line to `deploy-history.log` on the VM」）、`CLAUDE.md:70`（「prod pins `…-postgres:${POSTGRES_IMAGE_TAG}@${POSTGRES_IMAGE_DIGEST}`」）；
 `.claude/skills/backend-tutor/references/decisions.md:383-385`（P4.5-04 的決定仍寫 `${IMAGE_TAG}`、`deploy-history.log`）；`docs/url-shortener-analysis.md` B-15（「a manual `IMAGE_TAG` edit on the VM」）；
@@ -227,14 +227,14 @@ P4.5-04 與 P4.6-03 已經為自己建的 image 把兩件事都做到了；這�
 **修法方向（已做 / 待做）：**
 - ✅ `decisions.md:383-385` 就地註明已被 P4.6-03 Step 5 取代（`decisions.md` 不是 SKILL.md，維持「過時就地更新」的維護規則）。
 - ✅ `analysis.md` B-15 的現況描述改掉。
-- ⬜ **`CLAUDE.md`：reviewer 沒有改；學習者在 Step 5d（`18cd23e`）改了 Deployment／Backups 段，第 1–3 處已涵蓋，剩第 4、5 處。** 改 `CLAUDE.md` 要學習者同意。原本的五處提案（舊 → 新，其餘字句不動）：
+- ⬜ **`CLAUDE.md`：reviewer 沒有改；學習者在 Step 5d（`18cd23e`）改了 Deployment／Backups 段，第 1–3 處已涵蓋；第 4、5 處學習者同意後於合併時補上。**原本的五處提案（舊 → 新，其餘字句不動）：
   1. ✅（`18cd23e`）Deployment 段：「…prints *Deploy values* (tag + digest)… The VM pins tag **and** digest (P4.5-04): `image: …:${IMAGE_TAG}@${IMAGE_DIGEST}` … copy both from the Summary … Each deploy appends a line to `deploy-history.log` on the VM, which a rollback reads.」
      → 「…prints *Deploy values* (the whole `image:` line)… Production pins tag **and** digest (P4.5-04) in `docker-compose.versions.yaml` (P4.6-03) … copy the line from the Summary … A deploy is a pull request that changes one line of that file, then `scp` from `main` and `up` on the VM; the file's git history is the deploy log and a rollback reads it. `main` is what production runs, and a restore rebuilds from `main` alone.」
      （F1 修好之前，「`main` is what production runs」只對 `app`、`postgres` 成立——修 F1 時記得回來改這句。）
   2. ✅（`18cd23e`）同一段：`docker-compose.prod.yaml` is an override (`build: !reset null`, → 加上 `image: !reset null` — the images come from the versions file —,
   3. ✅（`18cd23e`）Backups 段：`prod pins …:${POSTGRES_IMAGE_TAG}@${POSTGRES_IMAGE_DIGEST}` → `prod pins …:sha-x@sha256:… in docker-compose.versions.yaml`
-  4. ⬜ Backups 段：「Restoring production must advance `urls_id_seq` before reopening」→ 補上 P4.6-03 的定案：還原後、app 接流量之前要推進序列、**撤銷所有 refresh token**（`refresh_tokens` 還原自過去，換 `JWT_SECRET` 碰不到它）、`FLUSHDB`、重放密碼管理器裡的下架紀錄；restore token（唯讀）只在還原期間放 `/dev/shm`
-  5. ⬜ 「Read before working」：把 `docs/code-review-2026-12-01.md` 放在最前面當 latest
+  4. ✅（合併 `dev` 時）Backups 段：「Restoring production must advance `urls_id_seq` before reopening」→ 補上 P4.6-03 的定案：還原後、app 接流量之前要推進序列、**撤銷所有 refresh token**（`refresh_tokens` 還原自過去，換 `JWT_SECRET` 碰不到它）、`FLUSHDB`、重放密碼管理器裡的下架紀錄；restore token（唯讀）只在還原期間放 `/dev/shm`
+  5. ✅（合併 `dev` 時）「Read before working」：把 `docs/code-review-2026-12-01.md` 放在最前面當 latest
 - ⬜ `docs/implicit-state-machines.md` 第 10 節：「縫隙」那一行現在是**錯的**（版本現在記在 git 裡）——這是 P4.6-03 關掉的縫隙，值得改成「已關閉」並說明怎麼關的。它是分析文件、不是規則檔，留給學習者決定怎麼改。
 - 以後換機制的 PR：在 PR 描述附上 `rg` 的輸出。
 
