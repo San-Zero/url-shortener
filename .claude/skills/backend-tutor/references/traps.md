@@ -15,7 +15,7 @@
 
 ### 有任務追蹤
 
-- 🟠 **P4.7-01：nginx、redis、rclone 三個第三方 image 沒有版本紀錄、也沒有人會更新**（§F1@12-01 → **P4.7-01**）：`nginx:1.30-alpine`、`redis:7-alpine` 是浮動 tag，`rclone/rclone:1.75.2` 可被重新推送；
+- ~~🟠 **P4.7-01：nginx、redis、rclone 三個第三方 image 沒有版本紀錄、也沒有人會更新**（§F1@12-01 → **P4.7-01**）~~ → **P4.7-01 已修（2026-12-02，commits `a344304`、`ea64b32`，PR #29；rclone 1.76.0 經 Dependabot PR #30／#31 部署；筆記 `P4.7-01-third-party-image-pinning.md`）。** 仍有效的地雷：別把 tag 改回浮動的（`1.30-alpine@…`，當下測不出來）；`config --images` 要加 `--profile backup`。原文：`nginx:1.30-alpine`、`redis:7-alpine` 是浮動 tag，`rclone/rclone:1.75.2` 可被重新推送；
   `docker-compose.versions.yaml` 只有 `app`、`postgres`，Dependabot 不讀 compose 檔，runbook 只 `pull app`／`pull postgres`。compose 預設 `pull_policy: missing` → VM 上的 nginx 停在第一次拉下來的版本（對外終結 TLS，卻收不到修補）；
   不帶服務名的 `docker compose pull` 會讓下一次 app 部署順便重建 nginx／redis，舊 digest 沒記、退不回去；CI 的 `smoke` 與還原演練每次拉最新的 → 「`main` 就是正式站」對這三個不成立。
   修的時候：釘**完整版本 tag**＋digest，不要只在浮動 tag 後面加 digest（見下方「釘選的兩個反直覺」②：digest-only 更新可能被 Dependabot 壓掉）；Dependabot `docker-compose` ecosystem 會不會掃到這些檔名要先查證
