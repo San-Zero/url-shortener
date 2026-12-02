@@ -386,7 +386,7 @@
   digest 來源：`image` job 最後一步把 `IMAGE_TAG`／`IMAGE_DIGEST` 寫進 `$GITHUB_STEP_SUMMARY`（*Deploy values*；`env:` 傳值，不把 `${{ }}` 寫進 `run:`）；**不要事後用 tag 查 digest**。每次部署驗收後在 VM 寫 `deploy-history.log` 一行（四個變數），rollback 讀它（Actions 紀錄預設只留 90 天）。
   **Dockerfile base image 維持只寫 tag（學習者選 A）**：dependabot-core PR #15103（2026-05）的實驗開關 `docker_digest_only_update_suppression` 開啟時會壓掉「tag 不變、只有 digest 變」的 PR，`21-jre` 正好是這種（`Tag#comparable?` 為真）→ 釘 digest 可能讓 JRE 默默凍住。
   代價：base 修補只在 `image` job build 時進來，Dependabot 的 docker `/backend` 段實際上不開 PR（註解寫在 `Dockerfile` 與 `dependabot.yml`）。補 base 修補：Re-run `main` 最新一次的 `image` job → 部署新 digest（VM 釘 digest 讓這件事安全）。
-  **升級觸發：** 確認那個實驗開關沒開（看得到別人 repo 的 digest-only PR）或 Dependabot 改成可設定 → 重新考慮 base image 釘 digest；B-15（自動部署）的 job 寫 `IMAGE_DIGEST`，不寫 tag 了事。
+  **升級觸發：** 確認那個實驗開關沒開（看得到別人 repo 的 digest-only PR）或 Dependabot 改成可設定 → 重新考慮 base image 釘 digest；B-15（自動部署）的 job 把 tag＋digest 整行寫進 `docker-compose.versions.yaml`，不寫 tag 了事。
 - **文件指令的執行機制（P4.5-05，2026-11-15 課中定案，學習者拍板；`smoke` job commit `7943b2d`、ruleset 同日加上 required；README 改寫在 Step 5）：** README 的 main flow 只留一份——可執行的版本是 `scripts/smoke.sh`（commit `c421ae7`），README 改成指向它＋步驟表（2026-11-13 決策，Step 5 實作）。
   腳本：`expect <狀態碼> <名稱> <curl 參數…>` 逐步比對 201/200/201/302/200/204/410，不符就印 body、exit 1；每次用 `RUN="$(date +%s)-$RANDOM"`，email `smoke-$RUN@example.com`、alias `smoke-$RUN`（`RESERVED` 是整串比對；軟刪除不釋放 alias → 固定值第二次 409）。
   **誰跑它：CI 新增 job `smoke`，每個 PR 和 push 到 `main` 都跑，加進 `main` ruleset 的 required checks（學習者選 A：「腳本代表網站的基本功能，我必須要知道這些功能有沒有被改壞」）。**
