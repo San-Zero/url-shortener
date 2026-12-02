@@ -245,7 +245,7 @@ sudo systemctl start url-shortener-backup.service    # 和 timer 走同一條路
 
 每次還原都要遵守：
 
-- **只用密碼管理器裡的東西：** restore token（兩個 bucket 都只能讀、不設到期、絕不放到 VM 上）和 passphrase。VM 消失時，你手上就只有這些。
+- **只用密碼管理器裡的東西：** restore token（兩個 bucket 都只能讀、不設到期）和 passphrase。VM 消失時，你手上就只有這些。token 不進 `.env`、不寫進任何硬碟：只在還原期間放在 `/dev/shm/restore.env`（記憶體），結束時刪掉。寫進硬碟的話，它會跟著快照、舊的 volume、檔案備份留存得比這次還原更久，而它永遠不會到期。
 - **用正式環境的 image**：`main` 上 `docker-compose.versions.yaml` 的 `postgres:` 那一行。實體備份不能跨 CPU 架構或 glibc 版本（collation）：筆電是 amd64。不要從最新一次執行的 Summary 拿：最新建好的不一定是正式環境跑的。同一份 Dockerfile 的另一次 build，只有底層完全相同時才能用：比對兩個 image 的 `docker image inspect -f '{{range .RootFS.Layers}}{{println .}}{{end}}'`，只有最後一層（我們的 `RUN apt-get install pgbackrest …`）可以不同。輸出結尾會多一個空行。
 - **旁邊的臨時容器不能封存 WAL：** 不能帶 `archive_mode` 或 `archive_command`。promote 之後，它就是同一個資料庫的另一條 timeline；它的 WAL 一旦進了 repository，之後的還原會跟著它走（`recovery_target_timeline = latest`）。唯讀的 token 是第二道防線。
 - **還原正式環境之後、重新開放之前，先把短碼序列往前推。** 還原點之後發出去的短碼已經流傳在外；不推的話，同樣的短碼會再發一次，舊連結會悄悄轉到新的目的地。還原到「最新」也一樣要推：最後最多一小時的 WAL 可能還沒封存。那段時間建立的自訂 alias 沒辦法用這個方法保護。
@@ -583,7 +583,7 @@ aws ec2 get-managed-prefix-list-entries --prefix-list-id pl-051a9337dff8b52a4 --
 | GHCR 拉 image 用的 token（classic PAT，只有 `read:packages`） | 2027-02-28 | `docker compose pull` 失敗；已經在跑的容器不受影響。建一把新的 token，重新 `docker login ghcr.io` |
 | Cloudflare Origin CA 憑證 | 2041-11-03 | Cloudflare 回 526。私鑰外洩時到 SSL/TLS → Origin Server 撤銷並重發 |
 | AWS Free plan | 註冊後約 6 個月，或額度用完時 | 沒有升級成 Paid plan 的話，帳號會被關閉 |
-| R2 token：backup、vault、restore（唯讀） | 不會到期，刻意這樣設 | backup token 過期會讓 WAL 封存停擺（`vm-health` 會告警）。手動輪替：新 token → `.env` → `docker compose up -d --wait postgres` |
+| R2 token：backup、vault、restore（唯讀） | 不會到期，刻意這樣設 | backup token 過期會讓 WAL 封存停擺（`vm-health` 會告警）。backup、vault token 手動輪替：新 token → `.env` → `docker compose up -d --wait postgres`。restore token 不寫進任何硬碟：建一把新的，換掉密碼管理器裡的舊值，再刪掉舊 token |
 | Healthchecks.io 的 ping URL | 不會到期 | URL 外洩時重新建立那個 check |
 
 ## 下架一條連結

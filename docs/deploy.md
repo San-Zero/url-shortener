@@ -245,7 +245,7 @@ Do not run `daily-backup.sh` directly: the ping URL only exists in the service's
 
 Rules for every restore:
 
-- **Use only what the password manager holds:** the restore token (Object Read only, both buckets, no expiry, never on the VM) and the passphrase. That is all you have when the VM is gone.
+- **Use only what the password manager holds:** the restore token (Object Read only, both buckets, no expiry) and the passphrase. That is all you have when the VM is gone. The token never goes into `.env` or onto any disk: it exists only in `/dev/shm/restore.env` (RAM) while you restore, and you delete that file at the end. On disk it would outlive the restore (snapshots, old volumes, file backups), and it never expires.
 - **Use production's image**: the `postgres:` line of `docker-compose.versions.yaml` on `main`. A physical backup is not portable across CPU architectures or glibc versions (collation): the laptop is amd64. Never take it from the newest run's Summary: the newest build is not necessarily what production ran. Another build of the same Dockerfile is acceptable only when the base is identical: compare `docker image inspect -f '{{range .RootFS.Layers}}{{println .}}{{end}}'` of both images; only the last layer (our `RUN apt-get install pgbackrest …`) may differ. The output ends with an empty line.
 - **A side container must not archive** — no `archive_mode` or `archive_command`. After promotion it is a new timeline of the same database; its WAL in the repository would make later restores follow it (`recovery_target_timeline = latest`). The read-only token is the second guard.
 - **After restoring production, advance the short-code sequence before reopening.** Codes issued after the restore point are already out in the world; without this they are issued again and old links silently redirect to new targets. Restoring to "latest" needs it too: up to an hour of WAL may not have been archived. Custom aliases created in that window cannot be protected.
@@ -583,7 +583,7 @@ A missing range does not open a hole: requests through it are either refused by 
 | GHCR pull token (classic PAT, `read:packages` only) | 2027-02-28 | `docker compose pull` fails; running containers keep running. Create a new token, `docker login ghcr.io` on the VM, replace it in the password manager, then delete the old one on GitHub |
 | Cloudflare Origin CA certificate | 2041-11-03 | Cloudflare returns 526. Revoke and reissue in SSL/TLS → Origin Server if the key leaks |
 | AWS Free plan | about 6 months after sign-up, or when the credits run out | The account closes unless upgraded to the Paid plan |
-| R2 tokens: backup, vault, restore (read-only) | Never, on purpose | An expired backup token stops WAL archiving (`vm-health` alerts). Rotate by hand: new token → `.env` → `docker compose up -d --wait postgres` |
+| R2 tokens: backup, vault, restore (read-only) | Never, on purpose | An expired backup token stops WAL archiving (`vm-health` alerts). Rotate the backup and vault tokens by hand: new token → `.env` → `docker compose up -d --wait postgres`. The restore token is never on disk: create a new one, replace it in the password manager, then delete the old one |
 | Healthchecks.io ping URLs | Never | Recreate the check if a URL leaks |
 
 ## Take down a link

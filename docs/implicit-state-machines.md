@@ -2,6 +2,7 @@
 
 > **日期：** 2026-11-11
 > **基準 commit：** `da50f49`（branch `dev`）
+> **更新：** 2026-12-01 §10 加註（P4.7-04）；其餘各節仍對應基準 commit。
 > **範圍：** `backend/src/main`、`docker-compose*.yaml`、`.github/workflows/`、`ops/backup/`、`docs/url-shortener-analysis.md` 的結構
 > **驗證方式：** 只讀原始碼，沒有跑測試，也沒有實測任何 race。行號對應基準 commit，程式碼改動後會漂移。
 
@@ -146,6 +147,7 @@ stateDiagram-v2
 - **轉移：** `test 通過 → （push 到 main）build arm64 image → 推 sha tag → 手動改 VM 的 IMAGE_TAG → 新版上線`。
 - **縫隙：** 「現在部署的是哪一版」只存在 VM 的 `.env`，repo 裡沒有紀錄。rollback 就是把它改回上一個 sha。
 - **第二條線：** PostgreSQL image 有自己的 workflow 和 `POSTGRES_IMAGE_TAG`，兩個版本各自前進。
+- **更新（2026-12-01，P4.6-03）：** 上面三行是基準 commit 當時的做法。縫隙**部分關閉**：`app` 和 `postgres` 的版本（tag＋digest）改記在 git 的 `docker-compose.versions.yaml`，部署＝一個只改這個檔的 PR（`dev` → `main`），再把檔案 `scp` 到 VM 執行 `up`；它的 git 歷史就是部署紀錄。rollback 先改 VM 上的那份，當天再補 PR。`IMAGE_TAG`／`POSTGRES_IMAGE_TAG` 不再使用。仍然開著：nginx、redis、rclone 三個第三方 image 不在這個檔裡，VM 上跑哪一版沒有紀錄 → P4.7-01。
 
 ### 11. 備份與 WAL 封存
 
