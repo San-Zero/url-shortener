@@ -73,6 +73,34 @@ updates:
         update-types:
           - version-update:semver-major
 
+  # 根目錄的 compose 檔：nginx、redis（docker-compose.yaml）、rclone（docker-compose.versions.yaml）
+  # 不設 groups：一個 image 一個 PR，一次部署只換一個
+  - package-ecosystem: docker-compose
+    directory: /
+    target-branch: dev
+    cooldown:
+      default-days: 7
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Asia/Taipei
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      # app、postgres 是自己 build 的，由部署 PR 照 CI Summary 更新
+      - dependency-name: "san-zero/*"
+      # 單數小版號是 mainline；換到下一個 stable（1.32）手動做，日期在 docs/deploy.md 的 Expiry dates
+      - dependency-name: nginx
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
+      # 大版本是一個專案：Redis 8 寫出的資料檔 7 讀不了，升了就退不回去
+      - dependency-name: redis
+        update-types:
+          - version-update:semver-major
+
   - package-ecosystem: github-actions
     directory: /
     target-branch: dev

@@ -57,7 +57,7 @@ services:
 
   vault-copy:
     logging: *logging
-    image: rclone/rclone:1.75.2
+    # image 寫在 docker-compose.versions.yaml（只在正式站跑、smoke 測不到的 image 都放那裡）
     profiles: ["backup"]
     environment:
       # remote "repo"：讀 pgBackRest 的 repo，和 pgBackRest 共用 backup token

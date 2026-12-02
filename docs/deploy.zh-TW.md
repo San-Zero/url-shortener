@@ -63,7 +63,7 @@ flowchart LR
 ~/url-shortener/
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
-├── docker-compose.versions.yaml   # 正式環境跑的版本：兩個 image，tag@digest
+├── docker-compose.versions.yaml   # 只在正式環境用的版本：app、postgres、rclone，tag@digest
 ├── .env                     # 只存在 VM 上，-rw-------；絕不從筆電複製
 ├── deploy-history.log       # 不再寫入（2026 年 12 月起）：由 docker-compose.versions.yaml 的 git 歷史取代
 ├── docker/
@@ -134,7 +134,7 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31
 ```bash
 # VM
 cd ~/url-shortener
-docker compose config --images | grep ghcr       # docker-compose.versions.yaml 的那兩行
+docker compose config --images | grep ghcr       # docker-compose.versions.yaml 裡 app 和 postgres 那兩行
 docker compose pull app
 docker compose up -d --wait                       # 只會重建 app（約 20–30 秒中斷）
 ```
@@ -165,47 +165,6 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
 1. 在筆電上跑 `git log -p -- docker-compose.versions.yaml`，每次部署都在裡面；拿要退掉的那一版之前那次改動的 `app:` 那一行。
 2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和 `up` 兩行，再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。
 3. 當天就讓 `main` 跟上：在 `dev` commit 同一行（`chore(deploy): roll back app to sha-OLDSHA`），照部署第 3 步合併。在那之前，`main` 記錄的版本是錯的，這時候還原，會把剛退掉的那一版又裝回來。
-
-## 改用 docker-compose.versions.yaml（只做一次）
-
-2026 年 12 月以前，image 來自 VM `.env` 裡的四個 `*_IMAGE_*` 變數。照下面的順序切換，做完就刪掉這一節。健康檢查每 30 分鐘會跑一次 `docker compose`，所以中間的每個狀態都必須能正常啟動。
-
-1. 合併新增 `docker-compose.versions.yaml` 的 pull request，裡面寫的是正式環境現在跑的 image（`deploy-history.log` 的最後一行）。從 `main` 只複製這個檔案：
-
-```bash
-# 筆電，在 main 上
-scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
-```
-
-2. 把它加進 `COMPOSE_FILE`。舊的 `docker-compose.prod.yaml` 仍然從 `.env` 讀 image；新檔案排在它後面，設的是同樣的值：
-
-```bash
-# VM
-cd ~/url-shortener
-sed -i 's/^COMPOSE_FILE=.*/COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml/' .env
-docker compose config --images | grep ghcr     # docker-compose.versions.yaml 的那兩行
-```
-
-3. 複製新的 `docker-compose.prod.yaml`（`image: !reset null`），確認什麼都沒變：
-
-```bash
-# 筆電，在 main 上
-scp -i ~/.ssh/url-shortener-aws docker-compose.prod.yaml ubuntu@15.134.22.31:~/url-shortener/
-```
-
-```bash
-# VM
-docker compose config --images | grep ghcr     # 和上一步相同
-docker compose up -d --wait                    # 每個容器都是 "Running"：image 相同，不會重建
-```
-
-4. 刪掉已經沒有人讀的四個變數：
-
-```bash
-# VM
-sed -i -E '/^(POSTGRES_)?IMAGE_(TAG|DIGEST)=/d' .env
-docker compose config --quiet && echo ok
-```
 
 ## 改了 nginx、compose 或 ops 檔
 
@@ -286,7 +245,7 @@ sudo systemctl start url-shortener-backup.service    # 和 timer 走同一條路
 
 每次還原都要遵守：
 
-- **只用密碼管理器裡的東西：** restore token（兩個 bucket 都只能讀、不設到期、絕不放到 VM 上）和 passphrase。VM 消失時，你手上就只有這些。
+- **只用密碼管理器裡的東西：** restore token（兩個 bucket 都只能讀、不設到期）和 passphrase。VM 消失時，你手上就只有這些。token 不進 `.env`、不寫進任何硬碟：只在還原期間放在 `/dev/shm/restore.env`（記憶體），結束時刪掉。寫進硬碟的話，它會跟著快照、舊的 volume、檔案備份留存得比這次還原更久，而它永遠不會到期。
 - **用正式環境的 image**：`main` 上 `docker-compose.versions.yaml` 的 `postgres:` 那一行。實體備份不能跨 CPU 架構或 glibc 版本（collation）：筆電是 amd64。不要從最新一次執行的 Summary 拿：最新建好的不一定是正式環境跑的。同一份 Dockerfile 的另一次 build，只有底層完全相同時才能用：比對兩個 image 的 `docker image inspect -f '{{range .RootFS.Layers}}{{println .}}{{end}}'`，只有最後一層（我們的 `RUN apt-get install pgbackrest …`）可以不同。輸出結尾會多一個空行。
 - **旁邊的臨時容器不能封存 WAL：** 不能帶 `archive_mode` 或 `archive_command`。promote 之後，它就是同一個資料庫的另一條 timeline；它的 WAL 一旦進了 repository，之後的還原會跟著它走（`recovery_target_timeline = latest`）。唯讀的 token 是第二道防線。
 - **還原正式環境之後、重新開放之前，先把短碼序列往前推。** 還原點之後發出去的短碼已經流傳在外；不推的話，同樣的短碼會再發一次，舊連結會悄悄轉到新的目的地。還原到「最新」也一樣要推：最後最多一小時的 WAL 可能還沒封存。那段時間建立的自訂 alias 沒辦法用這個方法保護。
@@ -354,7 +313,7 @@ docker exec -it -u postgres pg-restore psql -U urlshortener -d urlshortener   # 
 
 - 密碼管理器裡的：restore token、`BACKUP_CIPHER_PASS`、GHCR 拉 image 用的 token、下架紀錄。
 - 登入：AWS、Cloudflare（R2、Origin CA）、Healthchecks.io。
-- 筆電上的：SSH 金鑰，以及切到 `main` 的 repo（`git switch main && git pull`）。`main` 就是正式環境當時跑的東西：兩個 image 在 `docker-compose.versions.yaml` 裡，VM 需要的每個檔案也都在。不要從最新一次 CI 執行的 Summary 拿 image：演練時那個版本比正式環境新了兩週。
+- 筆電上的：SSH 金鑰，以及切到 `main` 的 repo（`git switch main && git pull`）。`main` 就是正式環境當時跑的東西：每個 image 都釘了 digest（nginx 和 Redis 在 `docker-compose.yaml`，其餘在 `docker-compose.versions.yaml`），VM 需要的每個檔案也都在。不要從最新一次 CI 執行的 Summary 拿 image：演練時那個版本比正式環境新了兩週。
 
 這台 VM 上會有兩把 R2 token，不要放錯：`restore.env` 放錯 token 時只會回 `403 AccessDenied`，不會告訴你是哪一把。
 
@@ -433,7 +392,7 @@ printf '%s\n' \
 # VM
 cut -d= -f1 .env | sort                        # 只印名稱：對照 .env 表
 docker compose config --quiet && echo ok
-docker compose config --images | grep ghcr     # docker-compose.versions.yaml 的那兩行
+docker compose config --images | grep ghcr     # docker-compose.versions.yaml 裡 app 和 postgres 那兩行
 docker compose config | grep APP_REGISTRATION  # 演練："true"
 ```
 
@@ -560,6 +519,51 @@ docker compose run --rm vault-copy delete vault:url-shortener-rehearsal-vault
 - 刪掉兩個臨時 bucket（被拒絕代表還沒清空），再刪臨時的 R2 token 和兩個臨時 check。
 - 記下日期、RTO，以及每一個和這一節不同的地方。然後修正這一節，兩種語言都要改。
 
+## 更新 nginx、Redis 或 rclone
+
+這三個 image 不是我們 build 的，每個都釘完整版本 tag 加 digest：nginx 和 Redis 在 `docker-compose.yaml`，CI 的 `smoke` 跑的就是正式站跑的；rclone（`vault-copy`）在 `docker-compose.versions.yaml`，因為它只在正式站跑，`smoke` 從不啟動它。Docker 照 digest 拉 image，tag 是給人看的。2026 年 12 月以前它們是浮動 tag：compose 預設 `pull_policy: missing`，VM 一直用第一次拉下來的那一版，CI 和每次還原卻拉到最新的。
+
+Dependabot（`docker-compose` ecosystem）每週一替每個 image 各開一個 pull request，新 tag 要先存在 7 天。它忽略 nginx 的 minor 和 major（單數 minor 是 mainline；換到下一個 stable 寫在〈[到期日](#到期日)〉）以及 Redis 的 major（Redis 8 寫出的資料檔 7 讀不了，升了就退不回去）。只換 digest 的重建（例如同一個 tag 底下的 Alpine 修補）可能不會有 pull request，要等下一個 patch 版一起來。
+
+1. `test` 和 `smoke` 都過了，就把 Dependabot 的 pull request 合併進 `dev`。接著照〈[部署新版](#部署新版)〉第 3 步開 `dev` 到 `main` 的 pull request：`git log --oneline origin/main..dev` 只能有這個改動。一次部署只換一個 image，出事時才知道是哪個改動。
+2. 從 `main` 複製改了的檔案：
+
+```bash
+# 筆電
+git switch main && git pull
+scp -i ~/.ssh/url-shortener-aws docker-compose.yaml ubuntu@15.134.22.31:~/url-shortener/            # nginx 或 Redis
+scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/   # rclone
+```
+
+3. 在 VM 上，只拉、只重建那一個服務：
+
+```bash
+# VM
+cd ~/url-shortener
+docker compose --profile backup config --images | grep -v '@sha256:'   # 必須沒有輸出；少了 --profile backup 會漏掉 vault-copy
+
+# nginx
+docker compose pull nginx
+docker compose run --rm --no-deps nginx nginx -t   # 用新 image 檢查現在的設定，還沒動到正在跑的那個
+docker compose up -d --wait nginx                  # 一兩秒連線被拒
+docker compose exec nginx nginx -v                 # 新版本
+
+# Redis
+docker compose pull redis
+docker compose up -d --wait redis                  # 幾秒內 redirect 回 500：Redis 的錯誤只有 JSON 那類有被接住
+
+# rclone
+docker compose pull vault-copy                     # 只屬於某個 profile 的服務，指名時照樣會拉
+sudo systemctl start url-shortener-backup.service  # 用新 image 做一次完整備份和 vault 複製
+journalctl -u url-shortener-backup.service --since today --no-pager -o cat
+```
+
+4. nginx 和 Redis：跑〈[部署新版](#部署新版)〉第 5 步的檢查，兩個都在請求路徑上。rclone：上面那次備份就是檢查。
+
+現在不帶服務名的 `docker compose pull` 沒有害處：每個 image 都釘了 digest，拉到的就是檔案寫的，`up` 也不會重建任何東西。還能改變正式站的是檔案本身——只從 `main` 複製。
+
+**退回：** `git log -p -- docker-compose.yaml`（rclone 看 `docker-compose.versions.yaml`）找到上一個 `image:` 行。在 VM 上把它放回檔案，對那個服務跑第 3 步的 `pull` 和 `up`；舊的 digest 通常還在 VM 上（`docker image ls --digests nginx`）。當天在 `dev` commit 同一行並合併進 `main`。下週一 Dependabot 會再提議那個壞掉的版本：關掉那個 pull request，並把版本加進該 image 的 `ignore`（`versions: ["1.30.9"]`），直到修好的版本出來。
+
 ## 更新 PostgreSQL 的 image
 
 有更新的 `16.x-trixie` tag、而且已經發布滿 7 天（`cooldown`）時，Dependabot 會在週一開一個 pull request。大版本更新刻意忽略：PostgreSQL 17 打不開 16 的資料目錄，那種升級（`pg_upgrade` 或 dump 再 restore）是另一個專案。
@@ -624,7 +628,8 @@ aws ec2 get-managed-prefix-list-entries --prefix-list-id pl-051a9337dff8b52a4 --
 | GHCR 拉 image 用的 token（classic PAT，只有 `read:packages`） | 2027-02-28 | `docker compose pull` 失敗；已經在跑的容器不受影響。建一把新的 token，重新 `docker login ghcr.io` |
 | Cloudflare Origin CA 憑證 | 2041-11-03 | Cloudflare 回 526。私鑰外洩時到 SSL/TLS → Origin Server 撤銷並重發 |
 | AWS Free plan | 註冊後約 6 個月，或額度用完時 | 沒有升級成 Paid plan 的話，帳號會被關閉 |
-| R2 token：backup、vault、restore（唯讀） | 不會到期，刻意這樣設 | backup token 過期會讓 WAL 封存停擺（`vm-health` 會告警）。手動輪替：新 token → `.env` → `docker compose up -d --wait postgres` |
+| R2 token：backup、vault、restore（唯讀） | 不會到期，刻意這樣設 | backup token 過期會讓 WAL 封存停擺（`vm-health` 會告警）。backup、vault token 手動輪替：新 token → `.env` → `docker compose up -d --wait postgres`。restore token 不寫進任何硬碟：建一把新的，換掉密碼管理器裡的舊值，再刪掉舊 token |
+| nginx 1.30（stable 分支） | nginx 1.32 發布時，通常是 2027 年 4 月 | 1.30 不再有修補，而 Dependabot 忽略 minor。開 pull request 把 tag 改成 `1.32.x-alpine` 加它的 digest（`docker buildx imagetools inspect nginx:1.32.x-alpine` 的第一行 `Digest:`），讓 `smoke` 跑過，再照〈[更新 nginx、Redis 或 rclone](#更新-nginxredis-或-rclone)〉部署 |
 | Healthchecks.io 的 ping URL | 不會到期 | URL 外洩時重新建立那個 check |
 
 ## 下架一條連結

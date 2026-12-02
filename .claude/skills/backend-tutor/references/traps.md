@@ -8,19 +8,29 @@
 > 2. 修掉的：整條搬到「已修」，開頭標任務編號、日期、commit，原文留著（定案、不要做的事、守門測試都在裡面）。只是待辦、沒有守門細節的，修掉就刪。
 > 3. 條目裡的事實過時了，就地改掉或刪掉，不要在後面追加「更正」。
 > 4. 決策寫 `decisions.md`，不寫這裡。第三節是拆檔前留下的紀錄，維持原樣、不再新增。
-> 5. §F 編號：沒有日期的見 `docs/code-review-2026-07-08.md`；標「§F@10-16」「§F@10-27」「§F@11-09」「§F@11-15」的見同日期的 `docs/code-review-*.md`。
+> 5. §F 編號：沒有日期的見 `docs/code-review-2026-07-08.md`；標「§F@10-16」「§F@10-27」「§F@11-09」「§F@11-15」「§F@12-01」的見同日期的 `docs/code-review-*.md`。
 > 6. 條目裡的「架構決策區」指 `decisions.md`；「下方」「上方」指本檔的其他條目，用條目名稱跑 `find-notes.sh` 找。
 
 ## 仍然有效
 
 ### 有任務追蹤
 
-- 🟠 **正式環境還原沒演練過；大綱沒處理 Redis 與還原點之後的下架**（§F2@11-15 → **P4.6-03**）：Redis 有 volume＋預設 RDB（`save 3600 1 300 100 60 10000`）→ cache 撐得過重啟與 DB 還原，最長 12h 與 DB 不一致；
-  還原點之後的停用會復活。本機 mini 演練（posix repo、amd64）：還原到全新 volume（`pgdata` 不存在也行）→ timeline 2 → `check`／backup 通過；序列還原後往前跳（WAL 每次預記 32 個值），但遺失區間超過 32 次 `nextval` 就不夠 → `setval` 仍必要
+- 🟠 **P4.7-01：nginx、redis、rclone 三個第三方 image 沒有版本紀錄、也沒有人會更新**（§F1@12-01 → **P4.7-01**）：`nginx:1.30-alpine`、`redis:7-alpine` 是浮動 tag，`rclone/rclone:1.75.2` 可被重新推送；
+  `docker-compose.versions.yaml` 只有 `app`、`postgres`，Dependabot 不讀 compose 檔，runbook 只 `pull app`／`pull postgres`。compose 預設 `pull_policy: missing` → VM 上的 nginx 停在第一次拉下來的版本（對外終結 TLS，卻收不到修補）；
+  不帶服務名的 `docker compose pull` 會讓下一次 app 部署順便重建 nginx／redis，舊 digest 沒記、退不回去；CI 的 `smoke` 與還原演練每次拉最新的 → 「`main` 就是正式站」對這三個不成立。
+  修的時候：釘**完整版本 tag**＋digest，不要只在浮動 tag 後面加 digest（見下方「釘選的兩個反直覺」②：digest-only 更新可能被 Dependabot 壓掉）；Dependabot `docker-compose` ecosystem 會不會掃到這些檔名要先查證
+- 🟠 **P4.7-02：`logout` 與同時進行的 `refresh` 重疊時，logout 回 204、新簽的 refresh token 仍有效**（§F2@12-01 → **P4.7-02**，拋棄式 PostgreSQL 16 實測）：`revokeFamily` 是單一 `UPDATE … WHERE family_id = ? AND revoked_at IS NULL`；
+  READ COMMITTED 下它在被 refresh 鎖住的舊列上等待、等完只重新檢查**那一列**，refresh 同一個交易插入的新列不在它的語句快照裡 → 舊列 `revoked_at` 有值、新列 `revoked_at IS NULL`，登入活到 `expires_at`（最長 7 天）。
+  **reuse 偵測那條路徑不會漏**（它的 `findByTokenHash`／`revokeFamily` 是 competing 交易 commit 之後的新語句）；`docs/deploy.md` 的 *Disable an account* 第 3 步已為同一個視窗補償。修法方向：先鎖住出示的那一列再撤銷；測試用 latch 控制重疊，隨機撞執行緒不穩定。不要靠提高全域隔離等級，也不要「撤銷兩次」
+- 🟡 **P4.7-03：reuse 偵測觸發時沒有任何 log**（§F3@12-01 → **P4.7-03**）：`AuthService` 沒有 logger，過期、亂猜、重放三種 401 在 app log 裡一樣；`decisions.md`「無 grace period」的升級條件（使用者回報誤登出）因此沒有資料可看。
+  修的時候別記 token 原文或雜湊；別替過期／未知也記（匿名任意字串，每個都是一行）；counter 等 B-20
+- ~~🟡 **P4.7-04：runbook 第一條規則被自己的步驟違反**（§F4@12-01 → **P4.7-04**）~~ → **P4.7-04 已修（2026-12-02）：規則改成「不進 `.env`、不寫進硬碟，只在還原期間放 `/dev/shm`，結束時刪」，第 586 行到期表的 restore token 輪替改成「換密碼管理器 → 刪舊的」；筆記 `P4.7-04-docs-follow-the-rehearsal.md`。** 原文：`docs/deploy.md:248`／`deploy.zh-TW.md:248` 寫 restore token「絕不放到 VM 上」，但 `:262-263`、`:403` 的步驟把它放在 VM 的 `/dev/shm/restore.env`（RAM，第 10 步刪除）。2026-11-15 §F2 就點過這條，演練重寫文件時沒碰到。兩種語言一起改
+- ~~🟠 **正式環境還原沒演練過；大綱沒處理 Redis 與還原點之後的下架**（§F2@11-15 → **P4.6-03**）~~ → **P4.6-03 已修（2026-11-30 新 VM 演練，RTO 62 分；`FLUSHDB`、下架紀錄重放進了 runbook；筆記 `P4.6-03-production-restore-rehearsal.md`；剩下的文件一致性 → P4.7-04）**。序列還原後往前跳（WAL 每次預記 32 個值），遺失區間超過 32 次 `nextval` 就不夠 → `setval` 仍必要。
+- 🟠 **CI Summary 上「最新建好的 image」≠ 正式站在跑的版本**（P4.6-03 演練，2026-11-30）：部署是手動的，正式站停在 `sha-10f322b`、`main` 已是 `abfb962`（B-01 未上線）；演練照 Summary 填 tag，到第 5 步才因為沒有 `refresh_tokens` 發現。已修：版本只寫在 `docker-compose.versions.yaml`、部署走 PR（`main`＝正式站）。教訓：任何「去哪裡查正式站狀態」的指引，要指向正式站實際讀取的那個來源。
+- 🟡 **`.env` 裡寫 `COMPOSE_ENV_FILES=…` 不生效**（Compose v5.6.0，2026-12-01 scratchpad 實測）：只有 export 或 `--env-file` 才會讀第二個 env 檔；`COMPOSE_FILE` 寫在 `.env` 才有效。所以「每個進入點都要讀到」的設定（systemd 腳本也跑 `docker compose`）用 override 檔＋`COMPOSE_FILE`。
+- 🟡 **`docker image inspect -f '{{range .RootFS.Layers}}{{println .}}{{end}}'` 的輸出尾巴多一個空行**：`wc -l` 會多 1（導師據此誤判「16 層」，2026-11-30）。比對層數時用 `nl` 看最後幾行，或 `grep -c sha256`。
 - 🟠 **`pgbackrest restore` 寫進 `postgresql.auto.conf` 的只有 `restore_command = 'pgbackrest archive-get %f "%p"'`，不帶任何 repo 選項**（P4.6-03，2026-11-29 本機 posix repo 實測）：recovery 時 `archive-get` 讀的是**正在跑的容器**設定的 repo。在 compose 裡就是 VM 自己的 repo → 演練機指向空的臨時 bucket → `FATAL: could not locate required checkpoint record`（大聲失敗，不是靜默）。解法：在獨立容器 `pg-recover`（`--env-file restore.env`、`archive_mode=on`、`archive_command=false`）做 recovery，停掉後才 `docker compose up postgres`。`archive_command=false` 讓新 timeline 的 `.history` 和 WAL 留在 `.ready`，交給 VM 自己的設定封存；`archive_mode=off` 則 `.history` 永遠不會封存（WAL 段之後還是會被推上去），而且**完全靜默**：`check`、下一次 backup 都通過；之後從 promotion 之前的 backup 還原到 latest → 停在舊 timeline（redo 只到 timeline 1 的終點），還重用 timeline 編號 2（之後封存會和 repo 裡同名的檔撞）。從 promotion 之後的 backup 還原則正常。
 - 🟡 **passphrase 打錯時，`pgbackrest restore` 只說 `[075] no backup set found to restore`**（像是備份不見了），volume 保持空的；`pgbackrest info` 則顯示 `status: error (other)` ＋ `unable to load info file … backup.info`，而且 exit 0（P4.6-03，2026-11-29 本機加密 posix repo 實測）。還原中途失敗才會留下檔案 → 下一次 `[040] … contains files`。同一個實驗也證實 Step 2 的 A：第一輪演練推進 repo 的 `00000002.history`，第二輪還原 latest 就跟著 timeline 2 走（選了 timeline 3）。
-- ~~🟡 **`expiresAt` 沒有上限**（§F3@11-15 → **P4.6-02**）~~ → **P4.6-02 已修（2026-11-29，`@MaxYearsFromNow(1)`，筆記 `P4.6-02-expires-at-upper-bound.md`）**。原問題：`+300000-01-01T00:00:00Z` → PostgreSQL `timestamp out of range`（SQLState 22008）→ 500；帶 alias → 被 B-10 的猜測翻成 409 `duplicate-alias`。
-  「上限沒對齊下游」家族第四次，第一次是**值域**不是長度（`ZonedDateTime` 年份到 9 位數、`timestamptz` 到 294276 年）
 - 🟡 **自訂 constraint 的 annotation 少了 `@Retention(RUNTIME)` → 驗證靜默失效**（P4.6-02 課中發生）：預設 `CLASS` 是合法 Java，編譯、啟動都不報錯；執行時反射讀不到 → Hibernate Validator 以為欄位上沒有這條 constraint。只有「先紅的測試」抓得到。複製既有 annotation（`@MaxUrlLength`）時 `@Target`／`@Retention` 兩行要一起帶。
 - 🟡 **Bean Validation 預設 `ClockProvider` 的時區是 JVM 預設時區，不是 `ClockConfig` 的 UTC**（P4.6-02，scratchpad 印出 `Asia/Taipei`）：比先後（`@Future`）不受影響；在 validator 裡做日曆運算（`plusYears`）必須明確 `atZone(ZoneOffset.UTC)`，否則筆電和容器結果不同（2/28 17:00Z 起算差 24 小時）。
 - 🧭 **nginx 沒有覆蓋 `X-Forwarded-Host`／`X-Forwarded-Port`**（§F4@11-15 → **B-24**，B-07 之前）：`native` 讓 `RemoteIpValve` 也讀這兩個（Boot 3.5.16 預設值），client 帶的值會變成 `getServerName()`。
@@ -28,8 +38,9 @@
 - 🧭 **cache 不保護 miss 路徑**（§F5@11-15 → 併入 **B-05**）：不存在的 code 每次 2 條 `SELECT`；已停用／過期的連結每次查 DB 後 410、不快取 → 熱門連結被停用的那一刻流量全數轉到 PostgreSQL。沒量過，先量再決定負面快取
 - 🧭 **origin 接受任何 Cloudflare 帳號的流量**（review 11-09 其他觀察 → **B-22**，依 Cloudflare 文件、未實測）：SG 的 Cloudflare IP 範圍是所有客戶共用的 → zone 上的 edge 規則可被繞過；AOP 要用**自己 zone 的憑證**
 - 🟡 **3.5 線之後的 Tomcat／Security 修補沒有人會送來**（P4.5-04）：Tomcat 版本寫在 Boot 的 BOM，3.5 不再出 patch、Boot major 被 Dependabot 忽略 → 在 B-21 之前，Dependabot 帶不來任何 BOM 管的修補。出大漏洞時只能 `extra["tomcat.version"]` 自己蓋（沒人測過的組合）或提前做 B-21。
-- 🟡 **`POST /api/auth/**` 整段公開**（`SecurityConfig.java:60`；P2.5-01 修掉 `GET /api/urls/**` 之後留下的同型問題 → **B-01**）：
-  B-01 加需要身分的 auth 端點時，公開的路徑要改成逐條列出，否則新端點一建立就是公開的
+- 🟡 **`POST /api/auth/**` 整段公開**（`SecurityConfig.java:61`；P2.5-01 修掉 `GET /api/urls/**` 之後留下的同型問題）：
+  B-01 加的 `refresh`／`logout` 都是刻意公開（持有 refresh token 就是憑證），所以沒有出事；**觸發條件改成「下一個需要身分的 `/api/auth` 端點」**（登出所有裝置、改密碼）——
+  那時公開的路徑要改成逐條列出（`/register`、`/login`、`/refresh`、`/logout`），否則新端點一建立就是公開的
 - 過期 row 永遠留在 DB（備忘：`@Scheduled` 清理 job = Backlog B-03）
 - 🔴 **Redis 是事實上的硬依賴（P3-05 課中實測，2026-10-09，學習者的 dev `bootRun`）：** `RedisCacheService.get/set` 不 catch Redis 本身的例外
   → Redis 不可用時**所有** redirect 經 catch-all 回 500（cache 本該是軟依賴；對比 §F8「value 讀不懂 → 當 miss」）。
@@ -118,6 +129,8 @@
 
 ## 已修（碰到同一區域時用 find-notes 查；不要整節讀）
 
+- ~~🟡 **`expiresAt` 沒有上限**（§F3@11-15 → **P4.6-02**）~~ → **P4.6-02 已修（2026-11-29，commit `53940d1`，`@MaxYearsFromNow(1)`，筆記 `P4.6-02-expires-at-upper-bound.md`；12-01 phase review 確認 image `6e6df29` 含此修正）**。守門：`CreateUrlRequestValidationTest`（邊界 `+0 s`／`+1 s` 兩側）、`ExpiresAtUpperBoundIntegrationTest`。原問題：`+300000-01-01T00:00:00Z` → PostgreSQL `timestamp out of range`（SQLState 22008）→ 500；帶 alias → 被 B-10 的猜測翻成 409 `duplicate-alias`。
+  「上限沒對齊下游」家族第四次，第一次是**值域**不是長度（`ZonedDateTime` 年份到 9 位數、`timestamptz` 到 294276 年）
 - ~~🟠 **帳號列不見後，有效的 token 仍能建立無主連結**~~ → **P4.6-01 已修（2026-11-18，commit `60bf75a`＋測試 `133f271`＋runbook `c7e6b0e`，筆記 `P4.6-01-valid-token-missing-account.md`；正式站未部署）**，決策見架構決策區「token 有效、帳號不在」。守門：`MissingAccountIntegrationTest`（三端點同一個 401）、`UrlOwnershipIntegrationTest`（非擁有者 403＋`type`＋DB 仍啟用）、三個 service 測試的 `verifyNoInteractions`（先查帳號）。不要做：把 `getAuthenticatedUser` 改回 `orElse(null)`；在 handler 自組 401（格式只由 `problemWriter` 決定）；runbook 改成先 `DELETE` 帳號。原文：（§F1@11-15 → **P4.6-01**）：`UrlService.generateShortUrl:57` `orElse(null)` → 201、`user_id NULL`、任何人用 API 都停用不了（本機實測）；`deactivate`／stats 同一個查詢卻是 403。
   `ON DELETE SET NULL` → **刪帳號不會下架對方的連結**。至少 3 個整合測試（`ForwardedHeaders`／`RequestIdHeader`／`StructuredLogging`）用不存在的 `nobody@example.com` 建資料，修好會紅
 - ~~🟠 **IPv6 下 per-IP 限流失效**~~ → **P4.5-01 已修（2026-11-10，commit `e04bc98`，筆記 `P4.5-01-ipv6-rate-limit-key-and-bucket-expiry.md`；正式站已部署 2026-11-12 `sha-10f322b`）**。原文：（§F1@11-09 → **P4.5-01**）：key ＝ 完整位址，一個 /64 有 2⁶⁴ 個位址 → 登入 BCrypt 無限次（2 vCPU burstable）；限流排在授權之前 → **匿名請求也會長 bucket**（本機實測 `401×10 → 429`）。正式站有 AAAA。修：IPv6 用 /64、IPv4-mapped 當 IPv4、解析不可觸發 DNS；「補滿的 bucket ＝ 新 bucket」→ 閒置超過補滿時間可安全丟

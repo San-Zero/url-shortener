@@ -59,7 +59,7 @@ The dependency direction is a test, not a convention: `ArchitectureTest` (ArchUn
 | Nginx in front; the app trusts `X-Forwarded-For` only from private-network peers | One entry point; per-client rate limits still work behind the proxy, and a forged header from anyone else is ignored | Behind Cloudflare, nginx keeps Cloudflare's IP ranges in a hand-maintained list ([details](#client-ip-behind-the-proxy)) |
 | Refresh tokens are random, stored as SHA-256 hashes in PostgreSQL, rotated on every use | Logins can be revoked without another datastore; a used token coming back reveals a theft and ends that login ([details](#refresh-tokens)) | Expired rows need a cleanup job; a client that refreshes twice at once is logged out |
 | Errors are RFC 9457 `application/problem+json` with a stable `type` | Clients branch on `type`, not on message text | Renaming a `type` is a breaking change |
-| Images built in CI on an ARM runner, deployed by commit tag plus digest (`sha-…@sha256:…`) | The VM runs exactly the image CI built from a tested commit — a tag pushed again cannot change it; a rollback is two lines in `.env` | Every deploy restarts the only instance (a short outage) |
+| Images built in CI on an ARM runner, deployed by commit tag plus digest (`sha-…@sha256:…`) | The VM runs exactly the image CI built from a tested commit — a tag pushed again cannot change it; a rollback is one line of `docker-compose.versions.yaml`, whose git history is the deploy log | Every deploy restarts the only instance (a short outage) |
 
 ## Deployment
 
