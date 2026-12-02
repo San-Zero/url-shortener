@@ -59,7 +59,7 @@ public class AuthService {
 
         refreshTokenRepository
                 .findByTokenHash(sha256Hex(rawRefreshToken))
-                .ifPresent(token -> refreshTokenRepository.revokeFamily(token.getFamilyId(), now));
+                .ifPresent(token -> revokeFamily(token.getFamilyId(), now));
     }
 
     // noRollbackFor：回 401 時，下面 revokeFamily 的作廢也要 commit；照預設，例外會讓它跟著 rollback。
@@ -76,7 +76,7 @@ public class AuthService {
             refreshTokenRepository
                     .findByTokenHash(tokenHash)
                     .filter(token -> token.getUsedAt() != null)
-                    .ifPresent(token -> refreshTokenRepository.revokeFamily(token.getFamilyId(), now));
+                    .ifPresent(token -> revokeFamily(token.getFamilyId(), now));
 
             throw new InvalidRefreshTokenException();
         }
@@ -109,6 +109,14 @@ public class AuthService {
         refreshTokenRepository.save(refreshToken);
 
         return new TokenPair(accessToken, raw);
+    }
+
+    // revokeFamily 只改得到語句開始時已 commit 的列，看不到同時進行的 refresh 剛插入的新 token（READ COMMITTED）。
+    // 先鎖這個 family 還有效的 token：進行中的 refresh 鎖著它，這裡會等到它 commit，之後的 UPDATE 才看得到新 token。
+    // 鎖只用來排隊，不要拿查到幾列來決定要不要撤銷：等完之後常常是 0 列（舊 token 已被用掉，新 token 不在這次查詢裡）。
+    private void revokeFamily(UUID familyId, ZonedDateTime now) {
+        refreshTokenRepository.lockValidTokens(familyId);
+        refreshTokenRepository.revokeFamily(familyId, now);
     }
 
     // 32 bytes = 256 bits; nobody can guess it, so a fast hash is enough

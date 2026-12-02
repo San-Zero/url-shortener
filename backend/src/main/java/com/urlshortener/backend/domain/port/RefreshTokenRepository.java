@@ -15,4 +15,6 @@ public interface RefreshTokenRepository {
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
     int deleteExpiredBefore(ZonedDateTime cutoff);
+
+    void lockValidTokens(UUID familyId);
 }
