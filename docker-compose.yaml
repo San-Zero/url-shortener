@@ -43,7 +43,7 @@ services:
   #       condition: service_healthy
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: redis_cache
     restart: unless-stopped
     ports:
@@ -93,7 +93,8 @@ services:
       - app_network
 
   nginx:
-    image: nginx:1.30-alpine          # 1.30 是目前的 stable 版（雙數＝stable，單數＝開發版）
+    # 1.30 是目前的 stable 版（雙數＝stable，單數＝開發版）。tag 寫到 patch：只有 digest 變的更新 Dependabot 可能不開 PR
+    image: nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
     container_name: url_shortener_nginx
     restart: unless-stopped
     volumes:
