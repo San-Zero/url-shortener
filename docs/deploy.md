@@ -63,7 +63,7 @@ flowchart LR
 ~/url-shortener/
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
-├── docker-compose.versions.yaml   # what production runs: both images, tag@digest
+├── docker-compose.versions.yaml   # production-only versions: app, postgres, rclone; tag@digest
 ├── .env                     # VM only, -rw-------; never copied from a laptop
 ├── deploy-history.log       # no longer written (December 2026): the git history of docker-compose.versions.yaml replaced it
 ├── docker/
@@ -134,7 +134,7 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31
 ```bash
 # VM
 cd ~/url-shortener
-docker compose config --images | grep ghcr       # the two lines of docker-compose.versions.yaml
+docker compose config --images | grep ghcr       # the app and postgres lines of docker-compose.versions.yaml
 docker compose pull app
 docker compose up -d --wait                       # recreates the app only (~20-30 s of downtime)
 ```
@@ -313,7 +313,7 @@ You need:
 
 - From the password manager: the restore token, `BACKUP_CIPHER_PASS`, the GHCR pull token, the takedown log.
 - Logins: AWS, Cloudflare (R2, Origin CA), Healthchecks.io.
-- On the laptop: the SSH key, and the repo on `main` (`git switch main && git pull`). `main` is what production ran: both images in `docker-compose.versions.yaml`, and every file the VM needs. Never take an image from the newest CI run's Summary: in the rehearsal it was two weeks ahead of production.
+- On the laptop: the SSH key, and the repo on `main` (`git switch main && git pull`). `main` is what production ran: every image pinned by digest (nginx and Redis in `docker-compose.yaml`, the rest in `docker-compose.versions.yaml`), and every file the VM needs. Never take an image from the newest CI run's Summary: in the rehearsal it was two weeks ahead of production.
 
 Two R2 tokens end up on this VM. Keep them apart: the wrong one in `restore.env` fails with `403 AccessDenied` and does not say which token it was.
 
@@ -392,7 +392,7 @@ Check before going on:
 # VM
 cut -d= -f1 .env | sort                        # names only: compare with the .env table
 docker compose config --quiet && echo ok
-docker compose config --images | grep ghcr     # the two lines of docker-compose.versions.yaml
+docker compose config --images | grep ghcr     # the app and postgres lines of docker-compose.versions.yaml
 docker compose config | grep APP_REGISTRATION  # rehearsal: "true"
 ```
 
@@ -519,6 +519,51 @@ docker compose run --rm vault-copy delete vault:url-shortener-rehearsal-vault
 - Delete both temporary buckets (a refusal means one is not empty), then the temporary R2 token and the two temporary checks.
 - Record the date, the RTO and every step that differed from this section. Then fix this section, in both languages.
 
+## Update nginx, Redis or rclone
+
+These three images are not built here. Each is pinned by a full version tag and its digest: nginx and Redis in `docker-compose.yaml`, so CI's `smoke` runs exactly what production runs; rclone (`vault-copy`) in `docker-compose.versions.yaml`, because it runs only in production and `smoke` never starts it. Docker pulls by the digest; the tag is for people. Before December 2026 they were floating tags: with compose's default `pull_policy: missing` the VM kept whatever it had pulled first, while CI and every restore pulled the newest.
+
+Dependabot (`docker-compose` ecosystem) opens one pull request per image on Mondays, once a new tag has existed for 7 days. It ignores nginx's minor and major versions (odd minors are mainline; moving to the next stable is in [Expiry dates](#expiry-dates)) and Redis majors (Redis 8 writes data files that 7 cannot read, so there is no way back). A rebuild that changes only the digest, such as an Alpine fix under the same tag, may get no pull request; the next patch version brings it.
+
+1. Merge the Dependabot pull request into `dev` when `test` and `smoke` pass. Then open the pull request from `dev` to `main` as in step 3 of [Deploy a new version](#deploy-a-new-version): `git log --oneline origin/main..dev` must show only this change. One image per deploy, so a failure points at one change.
+2. Copy the changed file from `main`:
+
+```bash
+# laptop
+git switch main && git pull
+scp -i ~/.ssh/url-shortener-aws docker-compose.yaml ubuntu@15.134.22.31:~/url-shortener/            # nginx or Redis
+scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/   # rclone
+```
+
+3. On the VM, pull and recreate only that service:
+
+```bash
+# VM
+cd ~/url-shortener
+docker compose --profile backup config --images | grep -v '@sha256:'   # must print nothing; without --profile backup, vault-copy is left out
+
+# nginx
+docker compose pull nginx
+docker compose run --rm --no-deps nginx nginx -t   # the new image with the current config, before touching the live one
+docker compose up -d --wait nginx                  # a second or two of refused connections
+docker compose exec nginx nginx -v                 # the new version
+
+# Redis
+docker compose pull redis
+docker compose up -d --wait redis                  # redirects fail with 500 for a few seconds: only JSON errors from Redis are caught
+
+# rclone
+docker compose pull vault-copy                     # a profile-only service still pulls when named
+sudo systemctl start url-shortener-backup.service  # a full backup and a vault copy with the new image
+journalctl -u url-shortener-backup.service --since today --no-pager -o cat
+```
+
+4. For nginx and Redis, run the checks of step 5 of [Deploy a new version](#deploy-a-new-version): both sit on the request path. For rclone, the backup run above is the check.
+
+A bare `docker compose pull` is harmless now: every image is pinned, so it fetches exactly what the files say and `up` recreates nothing. What can still change production is the files themselves — copy them only from `main`.
+
+**Roll back:** `git log -p -- docker-compose.yaml` (or `docker-compose.versions.yaml` for rclone) shows the previous `image:` line. On the VM, put it back into the file and run the `pull` and `up` lines of step 3 for that service; the old digest is usually still on the VM (`docker image ls --digests nginx`). The same day, commit the same line on `dev` and merge it into `main`. Dependabot proposes the bad version again the next Monday: close that pull request and add the version to the image's `ignore` entry (`versions: ["1.30.9"]`) until a fixed one appears.
+
 ## Update the PostgreSQL image
 
 Dependabot opens a pull request on Mondays when a newer `16.x-trixie` tag has existed for at least 7 days (`cooldown`). Major versions are ignored on purpose: PostgreSQL 17 cannot open a 16 data directory — that upgrade (`pg_upgrade` or dump and restore) is a project of its own.
@@ -584,6 +629,7 @@ A missing range does not open a hole: requests through it are either refused by 
 | Cloudflare Origin CA certificate | 2041-11-03 | Cloudflare returns 526. Revoke and reissue in SSL/TLS → Origin Server if the key leaks |
 | AWS Free plan | about 6 months after sign-up, or when the credits run out | The account closes unless upgraded to the Paid plan |
 | R2 tokens: backup, vault, restore (read-only) | Never, on purpose | An expired backup token stops WAL archiving (`vm-health` alerts). Rotate the backup and vault tokens by hand: new token → `.env` → `docker compose up -d --wait postgres`. The restore token is never on disk: create a new one, replace it in the password manager, then delete the old one |
+| nginx 1.30 (stable branch) | When nginx 1.32 is released, usually in April 2027 | 1.30 gets no more fixes, and Dependabot ignores minor versions. In a pull request, change the tag to `1.32.x-alpine` with its digest (`docker buildx imagetools inspect nginx:1.32.x-alpine`, the first `Digest:` line), let `smoke` run it, then deploy as in [Update nginx, Redis or rclone](#update-nginx-redis-or-rclone) |
 | Healthchecks.io ping URLs | Never | Recreate the check if a URL leaks |
 
 ## Take down a link

@@ -59,7 +59,7 @@ infrastructure   JPA adapters ───────► PostgreSQL 16 (schema by 
 | 前面放 Nginx；app 只相信私有網段直接連進來時帶的 `X-Forwarded-For` | 只有一個入口；在 proxy 後面仍能依 client 限流，其他人偽造的 header 會被忽略 | 經過 Cloudflare 時，Nginx 要手動維護 Cloudflare 的 IP 範圍清單（[細節](#proxy-後面的-client-ip)） |
 | Refresh token 是亂數，PostgreSQL 只存 SHA-256 hash，每次使用都輪替 | 不必多一個資料庫就能作廢登入；用過的 token 又出現代表被偷，該次登入整個作廢（[細節](#refresh-token)） | 過期的列要靠排程清；同時換新兩次的 client 會被登出 |
 | 錯誤採 RFC 9457 `application/problem+json`，並有穩定的 `type` | client 依 `type` 分辨錯誤，不必解析訊息文字 | 改 `type` 的名字就是 breaking change |
-| image 由 CI 在 ARM 機器上 build，依 commit 的 tag 加上 digest（`sha-…@sha256:…`）部署 | VM 上跑的一定是 CI 從測過的 commit build 出來的那個 image，tag 被重新推送也換不掉；退版只要改 `.env` 的兩行 | 每次部署都會重啟唯一的 instance（短暫中斷） |
+| image 由 CI 在 ARM 機器上 build，依 commit 的 tag 加上 digest（`sha-…@sha256:…`）部署 | VM 上跑的一定是 CI 從測過的 commit build 出來的那個 image，tag 被重新推送也換不掉；退版只要改 `docker-compose.versions.yaml` 的一行，它的 git 歷史就是部署紀錄 | 每次部署都會重啟唯一的 instance（短暫中斷） |
 
 ## 部署
 
