@@ -724,6 +724,19 @@ docker compose logs app --tail 50       # JSON lines; search by requestId
 
 `rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered. Every container keeps at most three 10 MB log files.
 
+**Refresh token reuse (a login revoked because a used token came back).** nginx logs every failed refresh as the same `401`; the app writes one WARN line only when a used token is presented again and its whole family is revoked — a stolen token or a client that retried. Expired and unknown tokens log nothing, so a `401` whose `rid` has no app line was one of those.
+
+```bash
+# every revoked login still in the log files
+docker compose logs app --no-log-prefix | grep 'reuse detected' | jq -c '{time: ."@timestamp", requestId, familyId, familyUserId, userId}'
+
+# from one nginx 401 to the app: copy its rid=…, then
+docker compose logs nginx --no-log-prefix | grep 'POST /api/auth/refresh .* 401 '
+docker compose logs app --no-log-prefix | grep '<rid>'
+```
+
+`familyId` identifies the login (`SELECT * FROM refresh_tokens WHERE family_id = '…'`) and `familyUserId` the account it belongs to. `userId` appears only when the request also carried a valid access token, and it is the *caller*: a value different from `familyUserId` means someone replayed another account's token while logged in as themselves. The line never contains the token or its hash. The answer only goes back as far as the rotated files: an older report cannot be checked.
+
 ## Known gaps
 
 - **Production restore rehearsed once:** on 2026-11-30, onto a fresh VM with only the password manager and `main`: RTO 62 minutes. Next rehearsal in 6–12 months, and after any change to this runbook's restore steps.

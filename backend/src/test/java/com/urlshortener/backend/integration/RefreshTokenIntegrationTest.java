@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.urlshortener.backend.application.dto.TokenPair;
 import com.urlshortener.backend.application.service.AuthService;
@@ -26,8 +28,11 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -35,6 +40,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@ExtendWith(OutputCaptureExtension.class)
 @AutoConfigureMockMvc
 public class RefreshTokenIntegrationTest extends IntegrationTestBase {
 
@@ -123,7 +129,8 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    void refresh_shouldIssueWorkingAccessToken_andRotateWithinTheSameFamily() throws Exception {
+    void refresh_shouldIssueWorkingAccessToken_andRotateWithinTheSameFamily_withoutReuseWarning(CapturedOutput output)
+            throws Exception {
         String oldRefresh = loginAndGetRefreshToken();
         String body = refresh(oldRefresh)
                 .andExpect(status().isOk())
@@ -149,6 +156,8 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
         assertThat(newRow.get("used_at")).isNull();
         assertThat(newRow.get("family_id")).isEqualTo(oldRow.get("family_id"));
         assertThat(newRow.get("expires_at")).isEqualTo(oldRow.get("expires_at"));
+
+        assertThat(reuseWarnings(output)).isEmpty();
     }
 
     @Test
@@ -160,7 +169,7 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    void refresh_shouldReturn401_whenTokenIsExpired() throws Exception {
+    void refresh_shouldReturn401_withoutReuseWarning_whenTokenIsExpired(CapturedOutput output) throws Exception {
         String oldRefresh = loginAndGetRefreshToken();
 
         jdbcTemplate.update(
@@ -168,11 +177,15 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
                 sha256Hex(oldRefresh));
 
         expectInvalidRefreshToken(refresh(oldRefresh));
+
+        assertThat(reuseWarnings(output)).isEmpty();
     }
 
     @Test
-    void refresh_shouldReturn401_whenTokenWasNeverIssued() throws Exception {
+    void refresh_shouldReturn401_withoutReuseWarning_whenTokenWasNeverIssued(CapturedOutput output) throws Exception {
         expectInvalidRefreshToken(refresh("never-issued-token"));
+
+        assertThat(reuseWarnings(output)).isEmpty();
     }
 
     @Test
@@ -215,7 +228,8 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    void refresh_shouldRevokeTheWholeFamily_whenUsedTokenIsReplayed() throws Exception {
+    void refresh_shouldRevokeTheWholeFamily_andLogOneWarning_whenUsedTokenIsReplayed(CapturedOutput output)
+            throws Exception {
         String oldRefresh = loginAndGetRefreshToken();
         String body = refresh(oldRefresh)
                 .andExpect(status().isOk())
@@ -235,6 +249,48 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
                 sha256Hex(oldRefresh));
 
         assertThat(stillActive).isZero();
+
+        List<String> warnings = reuseWarnings(output);
+        assertThat(warnings).hasSize(1); // 第二次用 newRefresh：已撤銷但沒換過 → 不記
+
+        JsonNode warn = new ObjectMapper().readTree(warnings.getFirst());
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT family_id, user_id FROM refresh_tokens WHERE token_hash = ?", sha256Hex(oldRefresh));
+        assertThat(warn.path("level").asText()).isEqualTo("WARN");
+        assertThat(warn.path("familyId").asText())
+                .isEqualTo(row.get("family_id").toString());
+        assertThat(warn.path("familyUserId").asLong()).isEqualTo(((Number) row.get("user_id")).longValue());
+
+        // 整段輸出都檢查，不只這一行：之後有人在別處多記一行 token 也會被抓到
+        assertThat(output.getOut())
+                .doesNotContain(oldRefresh, sha256Hex(oldRefresh), newRefresh, sha256Hex(newRefresh));
+    }
+
+    @Test
+    void refresh_shouldLogOneWarning_whenReplayCarriesAnAccessToken(CapturedOutput output) throws Exception {
+        String body = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String access = JsonPath.read(body, "$.accessToken");
+        String oldRefresh = JsonPath.read(body, "$.refreshToken");
+        refresh(oldRefresh).andExpect(status().isOk());
+        // 帶 access token → JwtAuthenticationFilter 會把 userId 放進 MDC
+        expectInvalidRefreshToken(mockMvc.perform(post("/api/auth/refresh")
+                .header("Authorization", "Bearer " + access)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"refreshToken\":\"" + oldRefresh + "\"}")));
+
+        List<String> warnings = reuseWarnings(output);
+        assertThat(warnings).hasSize(1);
+        JsonNode warn = new ObjectMapper().readTree(warnings.getFirst());
+        // 這裡發請求的人就是 token 的擁有者，所以兩個值相同；被偷的情境下兩者會不同
+        assertThat(warn.path("familyUserId").asLong())
+                .isEqualTo(warn.path("userId").asLong());
     }
 
     @Test
@@ -361,5 +417,12 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     private static String sha256Hex(String raw) throws NoSuchAlgorithmException {
         return HexFormat.of()
                 .formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static List<String> reuseWarnings(CapturedOutput output) {
+        return output.getOut()
+                .lines()
+                .filter(line -> line.contains("Refresh token reuse detected"))
+                .toList();
     }
 }
