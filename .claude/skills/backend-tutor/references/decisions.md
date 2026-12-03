@@ -481,3 +481,8 @@
   ④ **欄位名的契約由 `RefreshTokenIntegrationTest` 釘住**（選項 1；`StructuredLoggingIntegrationTest` 不動，它只管「JSON、`requestId` 頂層」這種整體機制）。學習者沒寫理由，記錄的是導師判準：重放測試本來就要解析那一行，情境只寫一次。
   ⑤ **key 叫 `familyUserId`，不叫 `userId`**（Step 6 導師在 scratch stack 發現：請求帶有效 access token 時 `JwtAuthenticationFilter` 已把**呼叫者**的 `userId` 放進 MDC，同名 `addKeyValue` → 整行消失，見 traps）。選項 1；被否決：不記 userId（驗收標準要、營運者每次多查 DB）、`MDC.remove`（丟掉「誰發的請求」；違反 P3-04 ⑥「inner code 只 put」）。兩個值不同＝有人登入自己的帳號重放別人的 token。由 `refresh_shouldLogOneWarning_whenReplayCarriesAnAccessToken` 釘住（修之前實測紅：`Expected size: 1 but was: 0`）。
   ⑥ 測試：重放 → 恰好 1 行＋欄位對 DB＋整段輸出不含兩張 token 的原文與雜湊；第一次換新、過期、未知 → `isEmpty()`。改壞實驗（log 多放一份到 `markUsed == 0` 之後）→ 過期、未知、重放 3 紅，第一次換新綠（不進 `if`）。
+- **Boot 4 遷移的目標與部署時機（B-21，2026-12-04 課中定案，學習者拍板）：**
+  ① **部署時機：先不部署 P4.7-02／03，B-21 完成後一起部署**（選 B；被否決：A 先部署，讓回退目標含 race 修正）。學習者理由：正式站沒開放註冊、沒有其他使用者，回退後 race 重新出現也沒有受害者。接受的代價：正式站停在 `sha-6e6df29` 直到 B-21 部署；Boot 4 上線時一次跳過「P4.7-02/03＋#26 依賴升級＋Boot 4」。**重新考慮的條件：B-21 完成前打開註冊，或先做 B-19。**
+  ② **目標版本 4.1.x（當時 4.1.3，OSS 到 2027-07-31）**（選 A；被否決：4.2.0 立即部署——發布兩週、沒有 patch；4.2.0 開發、等 4.2.1 部署——部署日期由 Spring 發版決定）。學習者理由：8 個月後再升 4.2 是可接受的代價。springdoc 用 3.1.x–3.2.x（官方相容表：4.1.x → 3.1.x–3.2.x）。
+  ③ **順序：先升 Boot、再升 Gradle 9**（任務原文寫反了）：Boot 3.5.16 只支援 Gradle 7.6.4+／8.4+，Boot 4.x 支援 8.14+ 與 9.x，現在是 8.14.8。（2026-12-04 查 docs.spring.io 兩個版本的 system-requirements。）
+  ④ **在 `feat/boot-4` branch 上做，部署時才合回 `dev`**（選 1；被否決：直接在 `dev` 上做——遷移期間 Dependabot 開向 `dev` 的修補會被 Boot 4 卡住）。學習者先問「遷移需要這麼久？」→ 導師數範圍後估 3–6 堂課、一到兩週，學習者仍選 1，沒寫理由。接受的代價：要定期把 `dev` 合進來；開 draft PR 到 `dev` 讓 CI 每次 push 跑 `test`＋`smoke`。
