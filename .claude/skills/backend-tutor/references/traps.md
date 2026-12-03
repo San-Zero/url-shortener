@@ -15,13 +15,16 @@
 
 ### 有任務追蹤
 
-- 🟠 **P4.7-01：nginx、redis、rclone 三個第三方 image 沒有版本紀錄、也沒有人會更新**（§F1@12-01 → **P4.7-01**）：`nginx:1.30-alpine`、`redis:7-alpine` 是浮動 tag，`rclone/rclone:1.75.2` 可被重新推送；
+- ~~🟠 **P4.7-01：nginx、redis、rclone 三個第三方 image 沒有版本紀錄、也沒有人會更新**（§F1@12-01 → **P4.7-01**）~~ → **P4.7-01 已修（2026-12-02，commits `a344304`、`ea64b32`，PR #29；rclone 1.76.0 經 Dependabot PR #30／#31 部署；筆記 `P4.7-01-third-party-image-pinning.md`）。** 仍有效的地雷：別把 tag 改回浮動的（`1.30-alpine@…`，當下測不出來）；`config --images` 要加 `--profile backup`。原文：`nginx:1.30-alpine`、`redis:7-alpine` 是浮動 tag，`rclone/rclone:1.75.2` 可被重新推送；
   `docker-compose.versions.yaml` 只有 `app`、`postgres`，Dependabot 不讀 compose 檔，runbook 只 `pull app`／`pull postgres`。compose 預設 `pull_policy: missing` → VM 上的 nginx 停在第一次拉下來的版本（對外終結 TLS，卻收不到修補）；
   不帶服務名的 `docker compose pull` 會讓下一次 app 部署順便重建 nginx／redis，舊 digest 沒記、退不回去；CI 的 `smoke` 與還原演練每次拉最新的 → 「`main` 就是正式站」對這三個不成立。
   修的時候：釘**完整版本 tag**＋digest，不要只在浮動 tag 後面加 digest（見下方「釘選的兩個反直覺」②：digest-only 更新可能被 Dependabot 壓掉）；Dependabot `docker-compose` ecosystem 會不會掃到這些檔名要先查證
-- 🟠 **P4.7-02：`logout` 與同時進行的 `refresh` 重疊時，logout 回 204、新簽的 refresh token 仍有效**（§F2@12-01 → **P4.7-02**，拋棄式 PostgreSQL 16 實測）：`revokeFamily` 是單一 `UPDATE … WHERE family_id = ? AND revoked_at IS NULL`；
+- ~~🟠 **P4.7-02：`logout` 與同時進行的 `refresh` 重疊時，logout 回 204、新簽的 refresh token 仍有效**（§F2@12-01 → **P4.7-02**）~~ → **P4.7-02 已修（2026-12-03）：`AuthService` 的 private `revokeFamily` 先 `lockValidTokens(familyId)`（`@Lock(PESSIMISTIC_WRITE)` → `for no key update`，port 回傳 `void`）再撤銷，logout 與 reuse 偵測共用；3 個 `refreshWhileHeldOpen` 測試釘住；筆記 `P4.7-02-logout-refresh-race.md`。剩下的縫與升級條件見 `decisions.md`。** 原文（拋棄式 PostgreSQL 16 實測）：`revokeFamily` 是單一 `UPDATE … WHERE family_id = ? AND revoked_at IS NULL`；
   READ COMMITTED 下它在被 refresh 鎖住的舊列上等待、等完只重新檢查**那一列**，refresh 同一個交易插入的新列不在它的語句快照裡 → 舊列 `revoked_at` 有值、新列 `revoked_at IS NULL`，登入活到 `expires_at`（最長 7 天）。
-  **reuse 偵測那條路徑不會漏**（它的 `findByTokenHash`／`revokeFamily` 是 competing 交易 commit 之後的新語句）；`docs/deploy.md` 的 *Disable an account* 第 3 步已為同一個視窗補償。修法方向：先鎖住出示的那一列再撤銷；測試用 latch 控制重疊，隨機撞執行緒不穩定。不要靠提高全域隔離等級，也不要「撤銷兩次」
+  **reuse 偵測只在「出示的就是正在被換新的那張」時不會漏**（它的 `markUsed` 被同一列的鎖擋住，之後的 `findByTokenHash`／`revokeFamily` 是 competing 交易 commit 之後的新語句）。
+  **出示的是同 family 較舊、已用過的 token 時，reuse 偵測和 logout 都會漏**（2026-12-02 導師在拋棄式 PostgreSQL 16.15 實測：A 已用、B 有效，T1 換新 B→C 並暫停；T2 用 A 做 reuse 偵測或 logout → `markUsed(A)` 立刻回 0、沒有等待，`revokeFamily` 在 T1 commit 前開始 → C `revoked_at IS NULL`）。審查與任務原文「Reuse detection does not have this hole」只涵蓋同一張的情況；
+  「先鎖住出示的那一列」也只補同一張（同次實測：同一張 → B 被撤銷；舊的 A → C 仍漏）。鎖住 family 裡還有效的列（`… WHERE family_id = ? AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE`，或 `FOR NO KEY UPDATE`）兩種情況都補上；剩下的縫：鎖完到 UPDATE 之間，剛拿到新 token 的 client 又換新（實測要人為拉長間隔才重現）。
+  `docs/deploy.md` 的 *Disable an account* 第 3 步已為同一個視窗補償。測試用 latch 控制重疊，隨機撞執行緒不穩定。不要靠提高全域隔離等級，也不要「撤銷兩次」
 - 🟡 **P4.7-03：reuse 偵測觸發時沒有任何 log**（§F3@12-01 → **P4.7-03**）：`AuthService` 沒有 logger，過期、亂猜、重放三種 401 在 app log 裡一樣；`decisions.md`「無 grace period」的升級條件（使用者回報誤登出）因此沒有資料可看。
   修的時候別記 token 原文或雜湊；別替過期／未知也記（匿名任意字串，每個都是一行）；counter 等 B-20
 - ~~🟡 **P4.7-04：runbook 第一條規則被自己的步驟違反**（§F4@12-01 → **P4.7-04**）~~ → **P4.7-04 已修（2026-12-02）：規則改成「不進 `.env`、不寫進硬碟，只在還原期間放 `/dev/shm`，結束時刪」，第 586 行到期表的 restore token 輪替改成「換密碼管理器 → 刪舊的」；筆記 `P4.7-04-docs-follow-the-rehearsal.md`。** 原文：`docs/deploy.md:248`／`deploy.zh-TW.md:248` 寫 restore token「絕不放到 VM 上」，但 `:262-263`、`:403` 的步驟把它放在 VM 的 `/dev/shm/restore.env`（RAM，第 10 步刪除）。2026-11-15 §F2 就點過這條，演練重寫文件時沒碰到。兩種語言一起改

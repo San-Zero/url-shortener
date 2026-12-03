@@ -67,6 +67,8 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - **「為什麼修機制」記不住**（P4.5-05）：Step 1 用選擇題答對，做完整個任務後的驗收填空答「我忘記了」，拆成選擇題後選「修機制比較快」「code review 多看一眼」（兩個都是 Step 1 已經推翻過的）→ 導師直接給答案＋對照表。quiz-me 的候選題：共同根因／為什麼第二次修機制／這次的機制是什麼。
   - **單位換算的方向**（P4.6-02）：「`@Size` 數 UTF-16、`VARCHAR` 數字元，哪邊嚴格」答錯（選「PostgreSQL 比較嚴格」）→ 130 個 emoji 的填空表一次就對。規則句：「驗證可以比下游嚴格，不能比下游寬鬆」。同堂：預設 `ClockProvider` 時區答 UTC（錯）；`@Retention` 為何不報錯答「我不知道」。
   - **歷史紀錄 vs 現況描述**（P4.7-04）：`rg` 搜到的四筆只判對一筆（把「說它已退役」的句子判成要改、把過時的 §10 判成保留）→ 兩問表（描述現在嗎？還成立嗎？）一次就對。同堂：`/dev/shm` 是否進硬碟快照答「有」；`rg` 漏搜隱藏資料夾答「我不知道」（`ls -a` 提示後答對）；口頭驗收兩題請導師代答，之後的確認題（B-15 換掉 `scp` 時跑什麼）答對。quiz-me 候選題：規則檔過期為什麼比程式碼危險。
+  - **表面特徵蓋過規則**（P4.7-01）：「浮動 tag 加上同一個 digest」答「現在就會壞，tag 和 digest 對不上」——同一堂才講過「有 digest 時 Docker 只看 digest」。逐步追蹤表一次就懂、追問「為什麼現在測不出來」答對。quiz-me 候選題：`1.30-alpine@sha256:<同一個>` 現在／一年後各會怎樣。同堂：Step 1、3a、4 答對；決策題 4 題有 3 題沒寫理由；口頭驗收第 4 條請導師代答。
+  - **交易傳播與「不給回傳值」這類設計理由**（P4.7-02）：「怎麼讓 T1 停在 commit 前」答「我不知道」（縮成 `REQUIRED` 二選一就對）；拿掉 `@Transactional` 鎖何時放答「方法結束時」（交易 ≠ 方法）；port 回傳 `void` 先選 `List` 再「我不知道」——但接著連問四個好問題（鎖不到東西？鎖到時沒回傳值沒問題？Java 為何不拿著列？正常流程是鎖、改、寫回？）後自己拍板。同堂 Step 1–3 的 READ COMMITTED 選擇題全對、填空理由對；口頭驗收兩題請導師代答，確認題對。quiz-me 候選題：方案 1（鎖交上來那張）漏在哪個情況；為什麼鎖的結果不能拿來判斷。
   - 問「差別」會答成「原因」（P3.6-02）→ 用「A 證明了什麼／B 證明了什麼」的對照框架問；通則題會先只描述眼前這一側 → 給填空句一般化。
   - 卡住時會提「縮小允許的輸入」繞開問題（P3.6-01：不會寫 message → 只收 ASCII）→ 用驗收標準＋使用者代價拉回，讓它變成有意識的政策選擇。
     政策題曾用技術理由回答 → 先問「它保護誰」（P3.6-02 起已改善，會從「誰付代價」回答）。
@@ -104,6 +106,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     **紅燈檢查點要核對失敗訊息，不只數量；邊界值先在 scratchpad 轉換一次再出題。**（規則還沒寫進 `SKILL.md`〈檢查點與實驗〉——改 SKILL.md 要學習者同意。）
   - P4.6-01：3c 列選項「handler 注入 writer」的代價時漏了「`@WebMvcTest` 不載入一般 `@Component` → 4 個 slice test 的 context 起不來」，學習者已拍板後才在 scratchpad 實作發現 → 揭露、重選（維持原選項）。**選項會改 constructor／注入時，列代價前先在 scratchpad 實作一次並跑 slice test。**（同樣未寫進 `SKILL.md`。）
   - P4.6-01：3f 的清單（「5 個檔 6 處」）是 grep 單一字串 `nobody@example.com` 得來的，沒找出其他用沒註冊 email 呼叫 `generateShortUrl` 的地方 → 學習者跑完整套件才看到 `CreateUrlIntegrationTest`（`test@test.com`）、`GeneratedCodeAliasCollisionIntegrationTest`（`a@test.com`、`b@test.com`）也紅。**列「要改的地方」時，搜尋的是行為（所有呼叫點），不是某個字串；列完先跑一次完整 `./gradlew test` 對數字。**（同樣未寫進 `SKILL.md`。）
+  - P4.7-02：決策表把方案和 token 都叫 A／B／C（token A、B、C 是 Step 1–2 的時間表）→ 學習者連兩次「看不懂」，改編號 1／2／3＋逐步追蹤表一次就懂。**選項的代號不要和題目裡的物件同名。**同堂：說「工作區的改動會跟著切到 `dev`」——`dev` 少了改過那兩個檔的 commit → `git switch` 拒絕；改 `git fetch . main:dev`。**涉及切分支的指令，先看 `git log <目標>..HEAD -- <已修改的檔>` 是否為空。**（兩條都未寫進 `SKILL.md`。）
   - P4.6-02：預告「21 個測試」是照抄 scratchpad 裡 Gradle 印的總數（實際 16）；範本只寫「複製 `MaxUrlLength` 改三處」，沒把 `@Target`／`@Retention` 寫進程式碼 → 學習者漏掉、驗證靜默失效；改壞實驗的預測沒發現 UTC 測試的值剛好落在上限上（兩個紅）。**預期數字從原始碼逐案數，不從工具輸出抄；範本要給完整檔案或明列每一行；設計「只測一個原因」的測試時，檢查它的值有沒有同時落在其他邊界上。**（同樣未寫進 `SKILL.md`。）
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
@@ -182,8 +185,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 | xhigh | B-23 | rollup 之後 `allTimeClicks` 和 UTC 日桶都不能變；刪除與 rollup 的交易邊界 |
 | xhigh | B-15 | SSH key 放進 secret、port 22 開給 GitHub runner、digest pin 不能退回只用 tag |
 | xhigh | B-19 | 整個任務就是防濫用的設計 |
-| xhigh | P4.7-02 | 撤銷看不到同時插入的列：測試綠、錯誤只在兩個交易重疊的毫秒裡出現；鎖加錯位置也不會報錯 |
-| high | P4.7-01、P4.7-03、B-04、B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-21 | 有取捨但不容易藏著靜默漏洞；B-13、B-21 的風險在版本與產品事實，要查文件，想更久幫助不大 |
+| high | P4.7-03、B-04、B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-21 | 有取捨但不容易藏著靜默漏洞；B-13、B-21 的風險在版本與產品事實，要查文件，想更久幫助不大 |
 | medium | B-09 | 純 refactor，JSON key 已被 `jsonPath` 測試釘住，改錯直接紅燈 |
 
 ## 交接紀錄

@@ -1,17 +1,20 @@
 package com.urlshortener.backend.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.urlshortener.backend.application.dto.TokenPair;
 import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.infrastructure.persistence.SpringDataUserRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -20,6 +23,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +32,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @AutoConfigureMockMvc
 public class RefreshTokenIntegrationTest extends IntegrationTestBase {
@@ -43,6 +49,9 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
 
     @Autowired
     AuthService authService;
+
+    @Autowired
+    PlatformTransactionManager txManager;
 
     private static final String EMAIL = "test@example.com";
     private static final String PASSWORD = "password"; // RegisterRequest 要求至少 8 字元、至多 72 UTF-8 bytes
@@ -228,6 +237,55 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
         assertThat(stillActive).isZero();
     }
 
+    @Test
+    void logout_shouldRevokeTheTokenIssuedByAConcurrentRefresh_whenTheSameTokenIsPresented() throws Exception {
+        String presented = loginAndGetRefreshToken();
+        String issuedByConcurrentRefresh = refreshWhileHeldOpen(presented, () -> authService.logout(presented));
+
+        expectInvalidRefreshToken(refresh(issuedByConcurrentRefresh));
+    }
+
+    @Test
+    void logout_shouldRevokeTheTokenIssuedByAConcurrentRefresh_whenAnOlderTokenIsPresented() throws Exception {
+        String older = loginAndGetRefreshToken();
+        String current = JsonPath.read(
+                refresh(older)
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "$.refreshToken");
+
+        String issuedByConcurrentRefresh =
+                refreshWhileHeldOpen(current, () -> authService.logout(older)); // T1 換新 current，T2 拿舊的 older 登出
+
+        expectInvalidRefreshToken(refresh(issuedByConcurrentRefresh));
+    }
+
+    @Test
+    void refresh_shouldRevokeTheTokenIssuedByAConcurrentRefresh_whenAnOlderTokenIsReplayed() throws Exception {
+        String older = loginAndGetRefreshToken();
+        String current = JsonPath.read(
+                refresh(older)
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "$.refreshToken");
+
+        String issuedByConcurrentRefresh = refreshWhileHeldOpen(
+                current,
+                () -> { // T2 重放舊的 older
+                    try {
+                        authService.refresh(older);
+                    } catch (InvalidRefreshTokenException expected) {
+                        // older replayed token always gets 401; what matters is the family revocation
+                    }
+                });
+
+        expectInvalidRefreshToken(refresh(issuedByConcurrentRefresh));
+    }
+
     private String loginAndGetRefreshToken() throws Exception {
         String body = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -250,6 +308,49 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
         return mockMvc.perform(post("/api/auth/refresh")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"refreshToken\":\"" + refreshToken + "\"}"));
+    }
+
+    // 讓 refresh(token) 停在「新 token 已插入、還沒 commit」，這段期間執行 competitor，
+    // 確認它卡在 refresh_tokens 的列鎖上才放行 commit；回傳 refresh 換出的新 token。
+    // 不用隨機執行緒：競爭只發生在這幾毫秒內，隨機撞幾乎撞不到，修之前也會綠。
+    private String refreshWhileHeldOpen(String token, Runnable competitor) throws Exception {
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        CountDownLatch inserted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            // refresh 的 @Transactional（REQUIRED）加入這個交易：舊 token 的列鎖和新 token 都留到 lambda 回傳才 commit
+            Future<TokenPair> t1 = pool.submit(() -> tx.execute(status -> {
+                TokenPair pair = authService.refresh(token);
+
+                inserted.countDown();
+                try {
+                    // 有逾時：測試寫錯沒放行時最多卡 10 秒，不會讓整個測試套件掛住
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return pair;
+            }));
+
+            assertThat(inserted.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<?> t2 = pool.submit(competitor);
+            // 太早放行 → competitor 的撤銷在 commit 之後才開始、看得到新 token → 修之前也會綠。
+            // 只有 PostgreSQL 知道它是否已卡在鎖上；限定 refresh_tokens，別的連線等不相干的鎖時才不會提早放行。
+            await().atMost(Duration.ofSeconds(5))
+                    .until(() -> jdbcTemplate.queryForObject(
+                                    "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                                            + " AND query ILIKE '%refresh_token%' AND datname = CURRENT_DATABASE()",
+                                    Integer.class)
+                            > 0);
+
+            release.countDown();
+            String issued = t1.get(5, TimeUnit.SECONDS).refreshToken();
+            t2.get(5, TimeUnit.SECONDS);
+
+            return issued;
+        }
     }
 
     private static void expectInvalidRefreshToken(ResultActions result) throws Exception {

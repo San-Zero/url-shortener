@@ -52,6 +52,11 @@ public class JpaRefreshTokenRepositoryAdapter implements RefreshTokenRepository 
         return refreshTokenRepository.deleteExpiredBefore(cutoff);
     }
 
+    @Override
+    public void lockValidTokens(UUID familyId) {
+        refreshTokenRepository.lockValidTokens(familyId);
+    }
+
     private RefreshToken toDomain(RefreshTokenEntity entity) {
         return RefreshToken.builder()
                 .id(entity.getId())
