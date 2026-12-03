@@ -474,3 +474,10 @@
   剩下的縫（接受）：鎖完到 `revokeFamily` 開始之間，剛 commit 的換新把新 token 回給 client、client 又來換新（實測要在兩條語句間人為 `pg_sleep` 才重現）。**升級觸發：要做「登出所有裝置」這類更大範圍的撤銷 → 方案 3 這種「一組資料一把鎖」（例如鎖 `users` 那一列；登入新增 family 時也要拿）。**
   **port 方法回傳 `void`（Step 5，2026-12-03，學習者拍板「用 void 就可以了」）**：Spring Data 方法照框架回傳 `List`，adapter 丟掉結果。理由：鎖到幾列在並發時說明不了任何事（換新進行中 → 等完 0 列；已登出 → 不等也 0 列），回傳 `List` 會讓「空清單就跳過撤銷」寫得出來並編譯通過，`void` 讓它寫不出來。學習者先選 `List`、再答「我不知道」→ 導師直接給推論＋逐步表；學習者追問「兩種都可能鎖不到東西？」→ 三種情況表後拍板。
   實測（副本）：拿掉 `logout` 的 `@Transactional` → Hibernate 對帶鎖查詢丟 `TransactionRequiredException`（500，3 個既有 logout 測試紅），不會靜默失效；靜默的錯是鎖放在撤銷之後、鎖交上來那張、空清單就 return，三種都被 Step 4 的測試抓到。
+- **reuse 偵測的 log（P4.7-03，2026-12-03，學習者拍板；筆記 `P4.7-03-reuse-detection-log.md`）：**
+  ① **位置：`refresh` 裡 `.ifPresent(token -> …)` 的 block、`revokeFamily` 之後**——程式唯一確定「這是重放」且拿得到 `token` 的地方。被否決：`markUsed == 0` 之後（三種失敗都會記）、`revokeFamily` 裡（`logout` 也呼叫它 → 每次正常登出都多一行「疑似被偷」）、`GlobalExceptionHandler`（三種失敗共用一個不帶參數的 `InvalidRefreshTokenException`，B-01 對外只有一種 401，不為 log 拆例外）。
+  ② **欄位：`familyId`、`familyUserId`**；`requestId` 由 MDC 自動帶；**不記** token 原文、`tokenHash`（和 DB 存的值相同 → log＋DB 一起外洩時是憑證索引，且不比 `familyId` 多回答任何問題）、email（PII，有 id 就夠，學習者的理由）。等級 WARN。
+  ③ **過期、未知不記**：觸發次數由匿名者決定（換 IP 就繞過 refresh 的 rate limit）→ 灌爆 log、淹沒訊號，且沒有 `familyId` 可記；分布等 **B-20** 的 counter。
+  ④ **欄位名的契約由 `RefreshTokenIntegrationTest` 釘住**（選項 1；`StructuredLoggingIntegrationTest` 不動，它只管「JSON、`requestId` 頂層」這種整體機制）。學習者沒寫理由，記錄的是導師判準：重放測試本來就要解析那一行，情境只寫一次。
+  ⑤ **key 叫 `familyUserId`，不叫 `userId`**（Step 6 導師在 scratch stack 發現：請求帶有效 access token 時 `JwtAuthenticationFilter` 已把**呼叫者**的 `userId` 放進 MDC，同名 `addKeyValue` → 整行消失，見 traps）。選項 1；被否決：不記 userId（驗收標準要、營運者每次多查 DB）、`MDC.remove`（丟掉「誰發的請求」；違反 P3-04 ⑥「inner code 只 put」）。兩個值不同＝有人登入自己的帳號重放別人的 token。由 `refresh_shouldLogOneWarning_whenReplayCarriesAnAccessToken` 釘住（修之前實測紅：`Expected size: 1 but was: 0`）。
+  ⑥ 測試：重放 → 恰好 1 行＋欄位對 DB＋整段輸出不含兩張 token 的原文與雜湊；第一次換新、過期、未知 → `isEmpty()`。改壞實驗（log 多放一份到 `markUsed == 0` 之後）→ 過期、未知、重放 3 紅，第一次換新綠（不進 `if`）。
