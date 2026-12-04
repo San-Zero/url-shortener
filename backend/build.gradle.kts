@@ -109,7 +109,7 @@ tasks.check {
     dependsOn(tasks.jacocoTestCoverageVerification)
 }
 
-val installGitHooks by tasks.registering(Exec::class) {
+val installGitHooks = tasks.register<Exec>("installGitHooks") {
     description = "Set Git hooks directory to .githooks"
     group = "git hooks"
     commandLine("git", "config", "core.hooksPath", ".githooks")
