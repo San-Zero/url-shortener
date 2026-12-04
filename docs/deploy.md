@@ -630,6 +630,7 @@ A missing range does not open a hole: requests through it are either refused by 
 | AWS Free plan | about 6 months after sign-up, or when the credits run out | The account closes unless upgraded to the Paid plan |
 | R2 tokens: backup, vault, restore (read-only) | Never, on purpose | An expired backup token stops WAL archiving (`vm-health` alerts). Rotate the backup and vault tokens by hand: new token → `.env` → `docker compose up -d --wait postgres`. The restore token is never on disk: create a new one, replace it in the password manager, then delete the old one |
 | nginx 1.30 (stable branch) | When nginx 1.32 is released, usually in April 2027 | 1.30 gets no more fixes, and Dependabot ignores minor versions. In a pull request, change the tag to `1.32.x-alpine` with its digest (`docker buildx imagetools inspect nginx:1.32.x-alpine`, the first `Digest:` line), let `smoke` run it, then deploy as in [Update nginx, Redis or rclone](#update-nginx-redis-or-rclone) |
+| Spring Boot 4.1 (OSS support) | 2027-07-31 | No more free security fixes for the app. Dependabot ignores Boot and springdoc minor versions (`.github/dependabot.yml`) so it never proposes 4.2: remove both `semver-minor` lines and upgrade Boot and springdoc together in one pull request |
 | Healthchecks.io ping URLs | Never | Recreate the check if a URL leaks |
 
 ## Take down a link
