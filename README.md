@@ -4,9 +4,9 @@
 
 **Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Registration on the live site is temporarily closed; to try the whole API, run it locally with the [Quick start](#quick-start-docker-compose).
 
-A URL-shortener backend in **Java 21 / Spring Boot 3.5**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request, then runs the main flow against the full Compose stack.
+A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request, then runs the main flow against the full Compose stack.
 
-**Stack:** Java 21 · Spring Boot 3.5 (Web, Security, Data JPA, Data Redis, Validation, Actuator) · PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5, Mockito, Testcontainers, ArchUnit · Gradle (Kotlin DSL), Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
+**Stack:** Java 21 · Spring Boot 4.1 (Web, Security, Data JPA, Data Redis, Validation, Actuator) · PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5, Mockito, Testcontainers, ArchUnit · Gradle (Kotlin DSL), Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
 
 ## Features
 

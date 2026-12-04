@@ -39,19 +39,17 @@ updates:
           - minor
           - patch
     ignore:
-      # 大版本是一個專案（Boot 4 = B-21）；springdoc 3.x 綁著 Boot 4
+      # 大版本是一個專案；springdoc 的 major 綁著 Boot 的 major
+      # minor 也擋：留在 4.1 等 4.2 出 patch；springdoc 3.2 要的依賴比 Boot 4.1 的 BOM 新，會被降版。
+      # 升 Boot 4.2 時拿掉兩個 semver-minor，最晚 2027-07-31（4.1 OSS 結束，docs/deploy.md〈Expiry dates〉）
       - dependency-name: org.springframework.boot
         update-types:
           - version-update:semver-major
+          - version-update:semver-minor
       - dependency-name: org.springdoc*
         update-types:
           - version-update:semver-major
-      - dependency-name: gradle-wrapper
-        update-types:
-          - version-update:semver-major
-      - dependency-name: org.gradle.toolchains.foojay-resolver-convention
-        update-types:
-          - version-update:semver-major
+          - version-update:semver-minor
 
   - package-ecosystem: docker
     directory: /backend

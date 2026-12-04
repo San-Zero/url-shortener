@@ -7,7 +7,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import java.time.Clock;
@@ -24,7 +23,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 @ExtendWith(MockitoExtension.class)
 public class RedisCacheServiceTest {
@@ -44,7 +44,7 @@ public class RedisCacheServiceTest {
 
     @BeforeEach
     void setUp() {
-        ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json().build();
+        ObjectMapper objectMapper = JsonMapper.builder().build();
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T11:59:59.400Z"), ZoneOffset.UTC);
         redisCacheService =
                 new RedisCacheService(redisTemplate, objectMapper, clock, new CacheProperties(Duration.ofHours(12)));
@@ -97,10 +97,7 @@ public class RedisCacheServiceTest {
                 .thenReturn(Instant.parse("2026-01-01T11:59:59.999999Z"), Instant.parse("2026-01-01T12:00:00.000001Z"));
         when(steppingClock.getZone()).thenReturn(ZoneOffset.UTC);
         RedisCacheService service = new RedisCacheService(
-                redisTemplate,
-                Jackson2ObjectMapperBuilder.json().build(),
-                steppingClock,
-                new CacheProperties(Duration.ofHours(12)));
+                redisTemplate, JsonMapper.builder().build(), steppingClock, new CacheProperties(Duration.ofHours(12)));
         Url url = Url.builder()
                 .id(42L)
                 .originalUrl("https://example.com")

@@ -9,9 +9,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
-import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -32,6 +33,7 @@ import org.springframework.http.ResponseEntity;
  * 代價：設定不同，這個類別會多啟動一個 Spring context（不能共用其他整合測試的快取）；這裡的 redirect 也只認數字，本類別不測 redirect。
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "app.short-code.pattern=[0-9]+")
+@AutoConfigureTestRestTemplate
 public class ActuatorIntegrationTest extends IntegrationTestBase {
 
     // 相對路徑會自動補上主 port；完整 URL 則原封不動送出 → management(...) 靠這點打到 management port

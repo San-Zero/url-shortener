@@ -17,9 +17,11 @@ import java.time.ZonedDateTime;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+@Slf4j
 @Service
 public class AuthService {
 
@@ -76,7 +78,16 @@ public class AuthService {
             refreshTokenRepository
                     .findByTokenHash(tokenHash)
                     .filter(token -> token.getUsedAt() != null)
-                    .ifPresent(token -> revokeFamily(token.getFamilyId(), now));
+                    .ifPresent(token -> {
+                        revokeFamily(token.getFamilyId(), now);
+                        log.atWarn()
+                                .setMessage("Refresh token reuse detected, family revoked")
+                                .addKeyValue("familyId", token.getFamilyId())
+                                // 不能叫 userId：請求帶 access token 時，MDC 已有呼叫者的 userId，
+                                // 同名 key 會讓 JSON writer 丟例外、整行 log 消失。兩者不同＝有人用自己的帳號重放別人的 token。
+                                .addKeyValue("familyUserId", token.getUserId())
+                                .log();
+                    });
 
             throw new InvalidRefreshTokenException();
         }

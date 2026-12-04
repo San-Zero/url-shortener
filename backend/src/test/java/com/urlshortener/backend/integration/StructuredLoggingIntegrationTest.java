@@ -11,11 +11,12 @@ import com.urlshortener.backend.application.service.UserService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.http.client.ClientHttpRequestFactorySettings.Redirects;
+import org.springframework.boot.http.client.HttpRedirects;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
 
@@ -28,6 +29,7 @@ import org.springframework.http.ResponseEntity;
  * 所以 Tomcat 執行緒印的 log 也抓得到。annotation 與 RequestIdHeaderIntegrationTest 相同，Spring 會重用同一個快取的 context。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureTestRestTemplate
 @ExtendWith(OutputCaptureExtension.class)
 public class StructuredLoggingIntegrationTest extends IntegrationTestBase {
 
@@ -59,7 +61,7 @@ public class StructuredLoggingIntegrationTest extends IntegrationTestBase {
         redis.opsForValue().set(cacheKey, "not-json"); // 故意放壞掉的值，觸發 WARN
 
         ResponseEntity<Void> response =
-                restTemplate.withRedirects(Redirects.DONT_FOLLOW).getForEntity("/" + shortCode, Void.class);
+                restTemplate.withRedirects(HttpRedirects.DONT_FOLLOW).getForEntity("/" + shortCode, Void.class);
 
         String line = output.getOut()
                 .lines()

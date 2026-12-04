@@ -10,9 +10,10 @@ import com.urlshortener.backend.application.service.UserService;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.http.client.ClientHttpRequestFactorySettings.Redirects;
+import org.springframework.boot.http.client.HttpRedirects;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -21,6 +22,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureTestRestTemplate
 public class ForwardedHeadersIntegrationTest extends IntegrationTestBase {
 
     @Autowired
@@ -47,7 +49,7 @@ public class ForwardedHeadersIntegrationTest extends IntegrationTestBase {
         headers.set("X-Forwarded-For", "203.0.113.7");
 
         ResponseEntity<Void> response = restTemplate
-                .withRedirects(Redirects.DONT_FOLLOW)
+                .withRedirects(HttpRedirects.DONT_FOLLOW)
                 .exchange("/" + shortCode, HttpMethod.GET, new HttpEntity<>(headers), Void.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FOUND);
