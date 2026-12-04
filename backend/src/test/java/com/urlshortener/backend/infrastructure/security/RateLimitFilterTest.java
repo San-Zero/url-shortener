@@ -14,10 +14,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.json.ProblemDetailJacksonMixin;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import tools.jackson.databind.json.JsonMapper;
 
 public class RateLimitFilterTest {
 
@@ -49,7 +51,9 @@ public class RateLimitFilterTest {
                     new RateLimitProperties.GenerateShortCode(10, 1, Duration.ofSeconds(6)),
                     new RateLimitProperties.Redirect(REDIRECT_CAPACITY, 1, Duration.ofSeconds(1)),
                     new RateLimitProperties.ClickRecording(CLICK_RECORDING_CAPACITY, 20, Duration.ofSeconds(1))),
-            new ProblemDetailResponseWriter(Jackson2ObjectMapperBuilder.json().build()));
+            new ProblemDetailResponseWriter(JsonMapper.builder()
+                    .addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class)
+                    .build()));
 
     @Test
     void onlyConfiguredEndpointsAreRateLimited() {

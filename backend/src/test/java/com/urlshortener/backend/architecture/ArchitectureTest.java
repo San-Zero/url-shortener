@@ -69,4 +69,13 @@ class ArchitectureTest {
             .because(
                     "name lookups block the calling thread for as long as the resolver takes, "
                             + "and the owner of an IP address controls how slow its reverse DNS answers; parse literals with InetAddresses.forString");
+
+    // 確保 production code 只使用 Jackson 3，避免 Boot 4 的 Jackson 3 mapper 與 Jackson 2 mapper 混用
+    @ArchTest
+    static final ArchRule production_code_uses_jackson3_only = noClasses()
+            .should()
+            .dependOnClassesThat()
+            .resideInAnyPackage("com.fasterxml.jackson.core..", "com.fasterxml.jackson.databind..")
+            .because("Boot 4 configures only the Jackson 3 mapper (tools.jackson); "
+                    + "com.fasterxml.jackson.annotation is still allowed, Jackson 3 keeps using it");
 }

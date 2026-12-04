@@ -3,7 +3,6 @@ package com.urlshortener.backend.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.infrastructure.cache.CacheProperties;
 import com.urlshortener.backend.infrastructure.cache.RedisCacheService;
@@ -17,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 public class RedisCacheServiceIntegrationTest extends IntegrationTestBase {
 

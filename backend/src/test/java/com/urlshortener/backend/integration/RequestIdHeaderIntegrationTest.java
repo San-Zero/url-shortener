@@ -8,9 +8,10 @@ import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.application.service.UserService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.http.client.ClientHttpRequestFactorySettings.Redirects;
+import org.springframework.boot.http.client.HttpRedirects;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -21,6 +22,7 @@ import org.springframework.http.ResponseEntity;
  * 所以 RequestIdFilter 必須在 chain 之前設 header——這個陷阱只有 RANDOM_PORT 的真實 server 測得出來。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureTestRestTemplate
 public class RequestIdHeaderIntegrationTest extends IntegrationTestBase {
 
     @Autowired
@@ -43,7 +45,7 @@ public class RequestIdHeaderIntegrationTest extends IntegrationTestBase {
                 .getShortCode();
 
         ResponseEntity<Void> response =
-                restTemplate.withRedirects(Redirects.DONT_FOLLOW).getForEntity("/" + shortCode, Void.class);
+                restTemplate.withRedirects(HttpRedirects.DONT_FOLLOW).getForEntity("/" + shortCode, Void.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FOUND);
         assertThat(response.getHeaders().getFirst("X-Request-ID")).isNotBlank();

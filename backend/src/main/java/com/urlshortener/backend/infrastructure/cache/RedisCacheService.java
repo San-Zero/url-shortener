@@ -1,7 +1,5 @@
 package com.urlshortener.backend.infrastructure.cache;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.port.UrlCache;
@@ -13,6 +11,8 @@ import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 @Slf4j
@@ -77,7 +77,7 @@ public class RedisCacheService implements UrlCache {
         CachedUrl cachedUrl;
         try {
             cachedUrl = objectMapper.readValue(value, CachedUrl.class);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             log.atWarn()
                     .setMessage("Unreadable cache value for key {}, falling back to DB")
                     .addArgument(key)
@@ -103,11 +103,7 @@ public class RedisCacheService implements UrlCache {
     }
 
     private String toJson(Url url) {
-        try {
-            return objectMapper.writeValueAsString(new CachedUrl(url.getId(), url.getOriginalUrl()));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Cannot serialize CachedUrl", e);
-        }
+        return objectMapper.writeValueAsString(new CachedUrl(url.getId(), url.getOriginalUrl()));
     }
 
     private record CachedUrl(Long id, String originalUrl) {}
