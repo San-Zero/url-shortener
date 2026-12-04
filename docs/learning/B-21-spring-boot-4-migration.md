@@ -3,7 +3,7 @@
 > **學習日期：** 2026-12-04 起
 > **涵蓋主題：** B-21 — 目標版本與部署時機、Boot 4 模組化、Flyway 改用 starter
 > **學習者程度：** Intermediate
-> **狀態：進行中**（Step 3／5 完成；名詞表、關聯圖、下一步、附錄在任務完成時補齊）
+> **狀態：進行中**（Step 4／5 完成；名詞表、關聯圖、下一步、附錄在任務完成時補齊）
 
 ---
 
@@ -177,5 +177,46 @@ protected ResponseEntity<Object> createResponseEntity(
 > checked 變 unchecked 之後，編譯器不再提醒你——留下來的 `catch` 要靠測試守。
 
 **驗收（3i）：** 本機 compose 用舊的 postgres volume 重 build → Flyway 12.4 `Successfully validated 5 migrations`、`Schema "public" is up to date`；`scripts/smoke.sh` 10/10。這行 log 也證明了 Step 1 的 starter 有效：Flyway 真的在啟動時執行了。
+
+---
+
+## Step 4：Gradle 9 與 Dependabot
+
+---
+
+**核心概念**
+升級順序看「誰支援誰」：Boot 3.5 只支援 Gradle 8，Boot 4 支援 Gradle 8.14+ 和 9.x → 先升 Boot、再升 Gradle。升完之後，自動化工具（Dependabot）的規則也要跟著改，否則它會在下週一把你剛決定不要的版本送來。
+
+**運作原理**
+- `./gradlew wrapper --gradle-version X` 要跑兩次：第一次是舊 Gradle 在跑，只改 `gradle-wrapper.properties`；第二次由新 Gradle 重新產生 `gradlew`、`gradlew.bat`、`gradle-wrapper.jar`。
+- `--warning-mode all` 會印出所有 Gradle 棄用警告；`-Xlint:deprecation` 印出 Java 的。棄用＝下一個 major 會移除。
+- Dependabot 的 **group** 把所有 minor＋patch 合成一個 PR。group 裡只要有一個你不想要的升級，整個 PR 就卡住 → 用 `ignore` 在進 group 之前擋掉。
+
+**實際應用**
+
+```yaml
+# 📍 .github/dependabot.yml
+# 🎯 Why: 留在 Boot 4.1，等 4.2 出 patch；springdoc 3.2 要的依賴比 4.1 的 BOM 新
+# ⚠️ What to notice: 只擋 minor——4.1.x 的 patch 照收；期限寫進 deploy.md〈Expiry dates〉
+- dependency-name: org.springframework.boot
+  update-types:
+    - version-update:semver-major
+    - version-update:semver-minor
+```
+
+**設計權衡**
+
+| 選項 | 代價 |
+|---|---|
+| ignore Boot＋springdoc minor（選了） | 要記得拿掉 → 寫進到期日清單（2027-07-31） |
+| 不 ignore | 下週就收到 4.2.0，推翻 Step 1 的決策 |
+| 每次在 PR 留言 ignore | group PR 關掉會連其他 patch 一起丟；每週手動 |
+
+**常見誤解**
+- ❌ 誤解：只 ignore springdoc 的 minor 就能留在 4.1。
+- ✅ 正解：Boot 本身也是 Dependabot 管的依賴，4.2.0 是 minor，會跟著 group PR 進來。
+
+**一句話記憶法**
+> 自己決定不升的版本，要告訴 Dependabot，也要寫進到期日——不然它會替你升，或者沒人記得要升。
 
 ---
