@@ -1,9 +1,38 @@
-# 📚 學習筆記：Spring Boot 3.5 → 4.1 遷移（進行中）
+# 📚 學習筆記：Spring Boot 3.5 → 4.1 遷移
 
-> **學習日期：** 2026-12-04 起
-> **涵蓋主題：** B-21 — 目標版本與部署時機、Boot 4 模組化、Flyway 改用 starter
+> **學習日期：** 2026-12-04
+> **涵蓋主題：** B-21 — 目標版本與部署時機、Boot 4 模組化、Flyway starter、BOM 降版、Jackson 3、Spring 7 的 ProblemDetail、Gradle 9、Dependabot、部署
 > **學習者程度：** Intermediate
-> **狀態：進行中**（Step 4／5 完成；名詞表、關聯圖、下一步、附錄在任務完成時補齊）
+
+---
+
+## 目錄
+1. [Step 1：讀 migration guide、列出影響](#step-1讀-migration-guide列出影響)
+2. [Step 2：改寫 build.gradle.kts](#step-2改寫-buildgradlekts)
+3. [Step 3：修編譯錯誤與紅燈](#step-3修編譯錯誤與紅燈)
+4. [Step 4：Gradle 9 與 Dependabot](#step-4gradle-9-與-dependabot)
+5. [Step 5：收尾與部署](#step-5收尾與部署)
+
+---
+
+## 名詞表
+
+| 名詞 | 全名／中文 | 白話定義 | 出現在 |
+|---|---|---|---|
+| OSS 支援 | open-source support，免費社群維護期 | 官方免費發 bug 與安全修補的期間；結束後只剩付費支援 | Step 1 |
+| patch | 修補版本 | 版本號第三段（4.1.**3**）：只修 bug，不改 API | Step 1 |
+| Modularization | 模組化 | Boot 4 把 auto-configuration 拆成每種技術一個模組，由 starter 帶進來 | Step 1 |
+| Auto-configuration | 自動設定 | Boot 啟動時看 classpath 上有什麼，自動建出對應的 bean | Step 1 |
+| `ddl-auto: validate` | — | Hibernate 啟動時比對 entity 和資料表（表、欄位、型別；不看 index），對不上就啟動失敗 | Step 1 |
+| BOM | Bill of Materials，版本清單 | Boot 測過彼此相容的版本表；dependency-management plugin 強制套用 | Step 2 |
+| springdoc | — | 從 controller 產生 `/v3/api-docs` 與 Swagger UI 的函式庫 | Step 2 |
+| checked exception | 受檢例外 | 編譯器檢查你有沒有 catch 或宣告 `throws` | Step 3 |
+| unchecked exception | 非受檢例外 | `RuntimeException` 的子類別；編譯器不檢查 | Step 3 |
+| `addMixIn` | — | 把 B 類別身上的 Jackson annotation 套用到 A 類別 | Step 3 |
+| `createResponseEntity` | — | `ResponseEntityExceptionHandler` 包裝回應的最後一個 hook，框架例外都經過它 | Step 3 |
+| Dependabot group | — | 把多個依賴的升級合成一個 PR | Step 4 |
+| deadlock | 死結 | 兩個交易各握一把鎖、等對方那把；PostgreSQL 偵測到後中止其中一個 | Step 5 |
+| Rebase | 重新接枝 | 把 commit 重新接到另一條 branch 前端，hash 全部改變（改寫歷史） | Step 1 收尾 |
 
 ---
 
@@ -220,3 +249,83 @@ protected ResponseEntity<Object> createResponseEntity(
 > 自己決定不升的版本，要告訴 Dependabot，也要寫進到期日——不然它會替你升，或者沒人記得要升。
 
 ---
+
+## Step 5：收尾與部署
+
+---
+
+**核心概念**
+遷移的最後一段是「讓別人和自動化工具也知道」：清掉棄用 API、更新 README 與 `CLAUDE.md`、走一次完整的 PR → CI → image → 部署 PR → VM → 外部驗證。
+
+**運作原理**
+- `-Xlint:deprecation` 列出所有棄用：`org.springframework.lang.NonNull`（Spring 7 改 JSpecify）、舊套件 `PostgreSQLContainer<?>`（Testcontainers 2）、Jackson 3 的 `asText()` → `asString()`。棄用＝下一個 major 移除，趁脈絡還在時清。
+- 部署 PR 只能有 `versions.yaml` 一個檔：`main` 就是正式站在跑的東西。
+- CI 在 `main` 上紅了，原因不是這次的改動：P4.7-02 加的 `lockValidTokens` 讓並發重放偶發 deadlock（2/400；P4.7-02 之前 0/400）。重現、記錄、登記 P4.7-05 之後才 rerun——rerun 不是掩蓋，是先把問題變成任務。
+- GitHub 的 `delete_branch_on_merge` 會在 PR 合併後刪掉來源 branch；`dev` 是長期 branch（Dependabot 的 `target-branch`），被刪要推回去、關掉設定。
+
+**實際應用**
+
+```
+feat/boot-4 ─► dev ─► PR #33 ─► main ─► CI (test flaky → rerun) ─► image sha-9dcb0a1
+                                                    │
+dev ─► PR #34 (versions.yaml only) ─► main ─► scp ─► VM: pull app, up -d --wait
+                                                    │
+                     /readyz UP · /hello 302 · register 403
+```
+
+**設計權衡**
+
+| 決策 | 選了 | 被否決 |
+|---|---|---|
+| 棄用警告 | B-21 裡一起清（7 行） | 登記 Backlog（下次被迫處理時已忘了脈絡） |
+| `main` 的 CI 紅（既有的 deadlock） | rerun、照常部署，登記 P4.7-05 | 先修再部署（正式站繼續缺 P4.7-02 的修正） |
+
+**常見誤解**
+- ❌ 誤解：PR 上綠了，合併後的 `main` 一定也綠。
+- ✅ 正解：低機率的並發問題每次跑結果都可能不同；紅一次就要先重現、找原因，再決定 rerun。
+- ❌ 誤解：所有改動都有測試守著。
+- ✅ 正解：`dependabot.yml` 的 ignore CI 讀不到，只能靠到期日清單（2027-07-31）提醒。
+
+**一句話記憶法**
+> 測試守得住程式碼，守不住設定檔裡的「以後記得拿掉」——那要寫進到期日。
+
+---
+
+## 6. 主題關聯圖
+
+```
+P4.5-04 (3.5.16 + Dependabot) ──► B-21
+                                   │
+  Step 1 decide: 4.1 / deploy later / feat branch
+  Step 2 build: starters (flyway!), springdoc 3.1.1 (no BOM downgrade)
+  Step 3 code:  Jackson 3 + ArchUnit, about:blank, test annotations
+  Step 4 tools: Gradle 9.9.3, Dependabot minor ignore → Expiry dates
+  Step 5 ship:  deprecations, docs, PR → image → VM
+                                   │
+          found on main: deadlock from P4.7-02 ──► P4.7-05 (xhigh)
+                                   │
+                    next: B-19 (anonymous links, Security 7)
+```
+
+---
+
+## 7. 建議的下一步
+
+1. **實作：** P4.7-05（refresh token 並發重放的 deadlock，xhigh），之後是 12/01 排定的 B-19、B-03。
+2. **閱讀：** Spring Boot 4.0 Migration Guide（https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide）的 Security 7 段落——B-19 的 `AuthorizationManager` 會用到。
+3. **思考：** 2027 年升 Boot 4.2 時，除了拿掉兩行 `semver-minor`，還要重做這次的哪幾個檢查（BOM 降版、`-Xlint`、`--warning-mode all`、smoke）？
+
+---
+
+## 附錄：查證紀錄
+
+- **版本：** Spring Boot 3.5.16 → 4.1.3（Spring Framework 7.0.11、Hibernate 7.4.15、Flyway 12.4.0、Jackson 3.1.8、Testcontainers 2.0.5）；springdoc 2.10.1 → 3.1.1；Gradle 8.14.8 → 9.9.3；foojay-resolver 0.10.0 → 1.0.0。
+- **導師查證：**
+  - endoflife.date（2026-12-01 更新）：4.2.0（11/19）、4.1.3、4.0.10、3.5.16 的支援期；docs.spring.io 兩個版本的 system-requirements（3.5：Gradle 7.6.4+／8.4+；4.x：Gradle 8.14+／9.x）；springdoc 相容表（4.1.x → 3.1.x–3.2.x）。
+  - scratchpad 副本：只改版本號的 `compileJava`（Jackson、`EndpointRequest` 錯誤）；`runtimeClasspath` 沒有 `spring-boot-flyway`；`dependencyInsight` 比較 springdoc 3.1.1／3.2.1 的所有降版；4.1.3 jar 內 `spring-boot-security-test` 的 `AutoConfigureMockMvc.imports`；`javap`：`JacksonException extends RuntimeException`、`JsonNode.propertyNames()`、`TestRestTemplate.withRedirects(HttpRedirects)`；spring-web 6.2.19 有 `BLANK_TYPE`、7.0.11 的 `ProblemDetail.type` 預設 null（原始碼 Javadoc）；全套測試 275 個 22 紅的兩個原因；Gradle 9.9.3 `--warning-mode all`、`-Xlint:deprecation` 完整清單。
+  - deadlock：16 條執行緒、`@RepeatedTest(400)`、`taskset -c 0,1`、rate limit 調大——`3ac2e70` 2/400、B-21 2/400、`faaf5bf~1` 0/400；探針：deadlock 那輪 family 全撤銷。
+- **學習者實測：** `compileJava`／`compileTestJava` 錯誤數、ArchUnit 紅燈（9 次違規）、33 個測試 3 紅、`check` 綠（275/0）、本機 `up -d --build --wait`＋`smoke.sh` 10/10、PR #33／#34 CI、VM 部署與外部驗證。
+
+---
+
+*此筆記由 Backend Tutor（Socratic Teaching Session）生成。*

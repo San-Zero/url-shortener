@@ -26,6 +26,7 @@
   「先鎖住出示的那一列」也只補同一張（同次實測：同一張 → B 被撤銷；舊的 A → C 仍漏）。鎖住 family 裡還有效的列（`… WHERE family_id = ? AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE`，或 `FOR NO KEY UPDATE`）兩種情況都補上；剩下的縫：鎖完到 UPDATE 之間，剛拿到新 token 的 client 又換新（實測要人為拉長間隔才重現）。
   `docs/deploy.md` 的 *Disable an account* 第 3 步已為同一個視窗補償。測試用 latch 控制重疊，隨機撞執行緒不穩定。不要靠提高全域隔離等級，也不要「撤銷兩次」
 - ~~🟡 **P4.7-03：reuse 偵測觸發時沒有任何 log**（§F3@12-01 → **P4.7-03**）~~ → **P4.7-03 已修（2026-12-03）：只在 reuse 分支記一行 WARN（`familyId`、`familyUserId`），過期／未知不記，`docs/deploy.md` Logs 一節寫了從 nginx 401 的 `rid` 找到它；決策見 `decisions.md`「reuse 偵測的 log」。**
+- 🔴 **同一張 refresh token 並發重放時偶發 deadlock → 輸家回 500（P4.7-02 引入，Boot 3.5／4 都有）**（2026-12-04，B-21 合進 `main` 後 CI run #64 的 `test` 紅：`refresh_shouldLetExactlyOneOfConcurrentRequestsSucceed` → `CannotAcquireLockException`；同一個 commit 在 PR #33 上是綠的）。導師 scratchpad 實測（16 條執行緒、`@RepeatedTest(400)`、`taskset -c 0,1`、rate limit 調大）：`3ac2e70`（Boot 3.5，含 `lockValidTokens`）2/400、B-21（Boot 4）2/400，PostgreSQL `ERROR: deadlock detected`（`waits for ShareLock on transaction` / `ExclusiveLock on tuple`，其中一次被中止的是 `markUsed` 的 UPDATE）；**`faaf5bf~1`（P4.7-02 之前）0/400**。探針：發生 deadlock 的那一輪（16 條裡 14 條 deadlock）仍是 1 個成功、family 0 張未撤銷 → 觀察到的後果是輸家 500 而不是 401，撤銷沒有漏（只有一個樣本）。正式站 `6e6df29` 早於 P4.7-02，目前沒有這個問題。鎖的循環還沒分析完（`lockValidTokens` 的 `FOR UPDATE`、`revokeFamily` 的 UPDATE、排隊中的 `markUsed` 持有 tuple lock）。
 - 🔴 **Boot 4 只依賴 `flyway-core`、沒有 `spring-boot-starter-flyway` → Flyway 不會在啟動時執行，正式站不報錯**（B-21 Step 1，2026-12-04，scratchpad 副本把版本改成 4.1.3 後查 `runtimeClasspath`：沒有 `spring-boot-flyway` 模組；官方 4.0 migration guide：「now need to replace that with `spring-boot-starter-flyway`」）。整合測試從空資料庫開始 → `ddl-auto: validate` 找不到表、大聲失敗；正式站已有 V1–V5 的表 → `validate` 通過、照常啟動。之後改欄位的 migration 會在部署時讓 `validate` 失敗（大聲）；**不改 entity 的 migration（index、資料修正、constraint）永遠不會執行，也沒有人發現**。同類：Boot 4 模組化後，任何「直接依賴函式庫、沒用 starter」的技術都要查 auto-configuration 模組還在不在 classpath。
 - 🔴 **`addKeyValue` 的 key 和 MDC 的 key 同名 → 整行 log 消失**（P4.7-03 Step 6，2026-12-03，導師 scratch stack＋整合測試實測，Boot 3.5.16 structured logging `logstash`）：Boot 的 `JsonValueWriter.writePair` 丟 `IllegalStateException: The name 'userId' has already been written` → `ConsoleAppender` 這一行 append 失敗，console 只剩 Logback 的 status 錯誤（`ERROR in ConsoleAppender[CONSOLE] - Appender [CONSOLE] failed to append`），**請求照常完成、沒有任何例外往上拋**。MDC 現有的 key：`requestId`（每個請求）、`userId`（帶有效 JWT 的請求，P3-04 ⑦）；`@Async` 也透過 `TaskDecorator` 帶著它們。只在「請求剛好帶了 access token」時才撞 → 一般測試全綠。加 key-value 欄位前先查 MDC 有哪些 key；測試要覆蓋「帶 `Authorization` header」的情境。
 - ~~🟡 **P4.7-04：runbook 第一條規則被自己的步驟違反**（§F4@12-01 → **P4.7-04**）~~ → **P4.7-04 已修（2026-12-02）：規則改成「不進 `.env`、不寫進硬碟，只在還原期間放 `/dev/shm`，結束時刪」，第 586 行到期表的 restore token 輪替改成「換密碼管理器 → 刪舊的」；筆記 `P4.7-04-docs-follow-the-rehearsal.md`。** 原文：`docs/deploy.md:248`／`deploy.zh-TW.md:248` 寫 restore token「絕不放到 VM 上」，但 `:262-263`、`:403` 的步驟把它放在 VM 的 `/dev/shm/restore.env`（RAM，第 10 步刪除）。2026-11-15 §F2 就點過這條，演練重寫文件時沒碰到。兩種語言一起改
@@ -41,7 +42,6 @@
   今天沒有程式讀它 → 無法實測、沒有錯誤結果。`$host` 也是 client 的 `Host`（沒有 `server_name`）→ 絕對網址的網域要從設定來
 - 🧭 **cache 不保護 miss 路徑**（§F5@11-15 → 併入 **B-05**）：不存在的 code 每次 2 條 `SELECT`；已停用／過期的連結每次查 DB 後 410、不快取 → 熱門連結被停用的那一刻流量全數轉到 PostgreSQL。沒量過，先量再決定負面快取
 - 🧭 **origin 接受任何 Cloudflare 帳號的流量**（review 11-09 其他觀察 → **B-22**，依 Cloudflare 文件、未實測）：SG 的 Cloudflare IP 範圍是所有客戶共用的 → zone 上的 edge 規則可被繞過；AOP 要用**自己 zone 的憑證**
-- 🟡 **3.5 線之後的 Tomcat／Security 修補沒有人會送來**（P4.5-04）：Tomcat 版本寫在 Boot 的 BOM，3.5 不再出 patch、Boot major 被 Dependabot 忽略 → 在 B-21 之前，Dependabot 帶不來任何 BOM 管的修補。出大漏洞時只能 `extra["tomcat.version"]` 自己蓋（沒人測過的組合）或提前做 B-21。
 - 🟡 **`POST /api/auth/**` 整段公開**（`SecurityConfig.java:61`；P2.5-01 修掉 `GET /api/urls/**` 之後留下的同型問題）：
   B-01 加的 `refresh`／`logout` 都是刻意公開（持有 refresh token 就是憑證），所以沒有出事；**觸發條件改成「下一個需要身分的 `/api/auth` 端點」**（登出所有裝置、改密碼）——
   那時公開的路徑要改成逐條列出（`/register`、`/login`、`/refresh`、`/logout`），否則新端點一建立就是公開的
@@ -132,6 +132,8 @@
   真正起作用的是容器欄位＋`@ServiceConnection`。拿掉行為不變；留著會誤導讀者（學習者就以為它是必要元件）
 
 ## 已修（碰到同一區域時用 find-notes 查；不要整節讀）
+
+- ~~🟡 **3.5 線之後的 Tomcat／Security 修補沒有人會送來**（P4.5-04）~~ → **B-21 已修（2026-12-04 部署 `sha-9dcb0a1`，Boot 4.1.3）**：BOM 管的修補隨 4.1.x patch 由 Dependabot 送來（Boot／springdoc 的 minor 被 ignore 到 4.2，期限 2027-07-31，見 `decisions.md` ⑦）。
 
 - ~~🟡 **`expiresAt` 沒有上限**（§F3@11-15 → **P4.6-02**）~~ → **P4.6-02 已修（2026-11-29，commit `53940d1`，`@MaxYearsFromNow(1)`，筆記 `P4.6-02-expires-at-upper-bound.md`；12-01 phase review 確認 image `6e6df29` 含此修正）**。守門：`CreateUrlRequestValidationTest`（邊界 `+0 s`／`+1 s` 兩側）、`ExpiresAtUpperBoundIntegrationTest`。原問題：`+300000-01-01T00:00:00Z` → PostgreSQL `timestamp out of range`（SQLState 22008）→ 500；帶 alias → 被 B-10 的猜測翻成 409 `duplicate-alias`。
   「上限沒對齊下游」家族第四次，第一次是**值域**不是長度（`ZonedDateTime` 年份到 9 位數、`timestamptz` 到 294276 年）
