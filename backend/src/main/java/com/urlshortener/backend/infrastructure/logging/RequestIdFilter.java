@@ -9,7 +9,6 @@ import java.util.UUID;
 import org.slf4j.MDC;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
-import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -21,8 +20,7 @@ public class RequestIdFilter extends OncePerRequestFilter {
     private static final String HEADER = "X-Request-ID";
 
     @Override
-    protected void doFilterInternal(
-            @NonNull HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
         String requestId = UUID.randomUUID().toString();
         MDC.put(MDC_KEY, requestId);

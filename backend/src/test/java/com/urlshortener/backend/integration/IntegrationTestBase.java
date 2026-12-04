@@ -4,8 +4,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @SpringBootTest
 @Testcontainers
@@ -31,7 +31,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 abstract class IntegrationTestBase {
 
     @ServiceConnection
-    static PostgreSQLContainer<?> postgreSQLContainer = new PostgreSQLContainer<>("postgres:16");
+    static PostgreSQLContainer postgreSQLContainer = new PostgreSQLContainer("postgres:16");
 
     @ServiceConnection
     static GenericContainer<?> redisContainer = new GenericContainer<>("redis:7").withExposedPorts(6379);

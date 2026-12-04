@@ -53,10 +53,10 @@ public class ProblemDetailResponseWriterTest {
 
         // 釘住整組 key：用 new ObjectMapper() 會多出 "properties"（沒有 ProblemDetailJacksonMixin）
         assertThat(body.propertyNames()).containsExactlyInAnyOrder("type", "title", "status", "detail", "instance");
-        assertThat(body.get("type").asText()).isEqualTo("about:blank");
-        assertThat(body.get("title").asText()).isEqualTo(title);
+        assertThat(body.get("type").asString()).isEqualTo("about:blank");
+        assertThat(body.get("title").asString()).isEqualTo(title);
         assertThat(body.get("status").asInt()).isEqualTo(status);
-        assertThat(body.get("detail").asText()).isNotBlank();
-        assertThat(body.get("instance").asText()).isEqualTo(instance);
+        assertThat(body.get("detail").asString()).isNotBlank();
+        assertThat(body.get("instance").asString()).isEqualTo(instance);
     }
 }
