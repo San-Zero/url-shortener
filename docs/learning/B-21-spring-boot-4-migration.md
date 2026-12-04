@@ -3,7 +3,7 @@
 > **學習日期：** 2026-12-04 起
 > **涵蓋主題：** B-21 — 目標版本與部署時機、Boot 4 模組化、Flyway 改用 starter
 > **學習者程度：** Intermediate
-> **狀態：進行中**（Step 1／5 完成；名詞表、關聯圖、下一步、附錄在任務完成時補齊）
+> **狀態：進行中**（Step 3／5 完成；名詞表、關聯圖、下一步、附錄在任務完成時補齊）
 
 ---
 
@@ -80,5 +80,102 @@ implementation("org.flywaydb:flyway-core")   // 3.5 夠用；4.x 要換成 sprin
 
 **一句話記憶法**
 > 測試每次從空資料庫開始，所以抓得到「Flyway 沒在跑」；正式站已經有表，只會安靜地跳過。
+
+---
+
+## Step 2：改寫 `build.gradle.kts`
+
+---
+
+**核心概念**
+**BOM**（Bill of Materials，版本清單）是 Boot 附帶、測過彼此相容的版本表；`io.spring.dependency-management` plugin 會強制套用它——函式庫要求別的版本，也會被換成表上的版本。
+
+**運作原理**
+- 被換成**較新**的版本通常安全（新版保留舊功能）；被換成**較舊**的版本有風險：用到新版才有的方法時，執行期才丟 `NoSuchMethodError`，編譯看不到。
+- 查法：`./gradlew dependencyInsight --configuration runtimeClasspath --dependency <group:artifact>`，看 `A -> B` 是升還是降。
+- Boot 4 模組化之後，測試用的 auto-configuration 也拆開了：Security 加進 MockMvc 測試的設定清單在 `spring-boot-security-test` 裡。
+
+**實際應用**
+
+| 改動 | 理由 |
+|---|---|
+| Boot `4.1.3` | Step 1 決策 |
+| `starter-web` → `starter-webmvc` | 4.x 把 `starter-web` 標成 deprecated |
+| `flyway-core` → `starter-flyway`（保留 `flyway-database-postgresql`） | 沒有 starter，Flyway 不在啟動時執行（Step 1） |
+| springdoc `2.10.1` → `3.1.1` | 2.x 只支援 Boot 3；3.2.1 會讓 Jackson 被 BOM 降版 |
+| 拿掉 `starter-test`，加 `starter-webmvc-test`、`starter-security-test` | 4.x 的 test starter 會帶進 `starter-test`；保留 security-test 讓測試環境和 3.5 一樣 |
+| Testcontainers `junit-jupiter`、`postgresql` → `testcontainers-*` | Testcontainers 2.x 的 artifact 加了前綴 |
+
+**設計權衡**
+
+| springdoc | Jackson 3 | 代價 |
+|---|---|---|
+| 3.1.1（選了） | 要 3.1.1 → BOM 升到 3.1.8 | Dependabot 會提議 3.2.x，要加 ignore 直到 Boot 4.2 |
+| 3.2.1 | 要 3.2.3 → BOM **降**到 3.1.8 | 執行期才會發現的不相容 |
+
+**常見誤解**
+- ❌ 誤解：沒用 `@WithMockUser` 就不需要 `starter-security-test`。
+- ✅ 正解：4.x 裡它也負責把 Security 設定帶進 MockMvc 測試；少了它，測試環境會安靜地和 3.5 不同。
+
+**一句話記憶法**
+> BOM 往上換通常沒事，往下換要小心：舊的 jar 裡沒有新的方法。
+
+---
+
+## Step 3：修編譯錯誤與紅燈
+
+---
+
+**核心概念**
+跨 major 升級的錯誤分三層：編譯錯誤（類別搬家）、啟動錯誤（bean 型別對不上）、行為改變（測試紅燈）。最危險的是「編譯得過」的那種，因為編譯器沒有替你檢查。
+
+**運作原理**
+- **checked exception**：編譯器檢查你有沒有處理，沒有就編譯失敗。**unchecked exception**（`RuntimeException` 的子類別）：編譯器不檢查，丟出來時一路往上拋。Jackson 2 的 `JsonProcessingException` 是 checked；Jackson 3 的 `JacksonException` 是 unchecked → 原本被逼著寫的 `catch`，現在要自己記得留。
+- Jackson 3 換了套件（`tools.jackson.*`），所以 2 和 3 可以同時在 classpath 上。springdoc 3.1.1 帶進 Jackson 2 → 用 Jackson 2 的程式碼照樣編譯得過，但 Boot 4 只建 Jackson 3 的 mapper → 注入時啟動失敗。ArchUnit 規則 `production_code_uses_jackson3_only` 把它變成測試紅燈。
+- Spring 7 的 `ProblemDetail` 不再預設 `type = about:blank`（RFC 9457：不存在＝`about:blank`），JSON 會少掉 `"type"`。
+
+**實際應用**
+
+| 子步驟 | 改了什麼 | 怎麼發現的 |
+|---|---|---|
+| 3a | `EndpointRequest` → `org.springframework.boot.security.autoconfigure.actuate.web.servlet` | 編譯錯誤 |
+| 3c | 測試 import：`AutoConfigureMockMvc`、`WebMvcTest`、`TestRestTemplate`、`HttpRedirects`；import 順序 → `spotlessApply` | 編譯錯誤；`spotlessCheck` |
+| 3d | ArchUnit 規則（先紅：9 次違規、兩個類別） | 自己加的防線 |
+| 3e | `RedisCacheService`、`ProblemDetailResponseWriter` 改 Jackson 3；`toJson` 的 try/catch 拿掉，`get()` 的保留 | ArchUnit 紅燈 |
+| 3f | 測試改 `JsonMapper.builder().addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class)`、`propertyNames()` | 測試編譯錯誤 |
+| 3g | 補回 `about:blank`：writer、500、`createResponseEntity` | 8 個測試紅燈 |
+| 3h | 5 個 `@AutoConfigureTestRestTemplate` | 14 個測試：沒有 `TestRestTemplate` bean |
+
+```java
+// 📍 interfaces/rest/GlobalExceptionHandler.java
+// 🎯 Why: 框架例外（404/405/415…）最後都經過 createResponseEntity；Spring 7 不設 type
+// ⚠️ What to notice: 只補 null——validation 的 /problems/... 不能被蓋掉
+@Override
+protected ResponseEntity<Object> createResponseEntity(
+        Object body, HttpHeaders headers, HttpStatusCode statusCode, WebRequest request) {
+    if (body instanceof ProblemDetail problem && problem.getType() == null) {
+        problem.setType(ProblemDetailResponseWriter.BLANK_TYPE);
+    }
+    return super.createResponseEntity(body, headers, statusCode, request);
+}
+```
+
+**設計權衡**
+
+| 決策 | 選了 | 被否決 |
+|---|---|---|
+| 擋 Jackson 2 | ArchUnit 規則 | 靠啟動失敗（抓不到自己 `new` 的）；從 compile classpath 排除（沒驗證、難懂） |
+| `type` 不見 | 自己補回 `about:blank`（契約不變） | 接受省略（README、測試、client 都要跟著變——那是另一個決定） |
+
+**常見誤解**
+- ❌ 誤解：編譯通過就代表遷移完成。
+- ✅ 正解：Jackson 2 仍在 classpath 上，用到它的程式碼編譯得過、啟動才失敗；Spring 7 的 `type` 改變編譯也看不到——要靠測試。
+- ❌ 誤解：例外變成 unchecked，`catch` 就可以全拿掉。
+- ✅ 正解：「讀不懂就當沒命中」這種 `catch` 是行為，不是編譯器的要求；拿掉會變 500。
+
+**一句話記憶法**
+> checked 變 unchecked 之後，編譯器不再提醒你——留下來的 `catch` 要靠測試守。
+
+**驗收（3i）：** 本機 compose 用舊的 postgres volume 重 build → Flyway 12.4 `Successfully validated 5 migrations`、`Schema "public" is up to date`；`scripts/smoke.sh` 10/10。這行 log 也證明了 Step 1 的 starter 有效：Flyway 真的在啟動時執行了。
 
 ---
