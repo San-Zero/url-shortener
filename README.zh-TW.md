@@ -4,9 +4,9 @@
 
 **線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。線上版暫時關閉註冊；想試完整的 API，請照[快速開始](#快速開始docker-compose)在本機跑。
 
-一個用 **Java 21 / Spring Boot 3.5** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查，再對完整的 Compose stack 跑一遍主要流程。
+一個用 **Java 21 / Spring Boot 4.1** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查，再對完整的 Compose stack 跑一遍主要流程。
 
-**技術棧：** Java 21 · Spring Boot 3.5（Web、Security、Data JPA、Data Redis、Validation、Actuator）· PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5、Mockito、Testcontainers、ArchUnit · Gradle（Kotlin DSL）、Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
+**技術棧：** Java 21 · Spring Boot 4.1（Web、Security、Data JPA、Data Redis、Validation、Actuator）· PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5、Mockito、Testcontainers、ArchUnit · Gradle（Kotlin DSL）、Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
 
 ## 功能
 
