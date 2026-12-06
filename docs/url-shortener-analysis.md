@@ -332,9 +332,9 @@ src/main/java/com/urlshortener/
 
 ### 🗄️ Backlog — post-Phase-4 electives (B-01…B-06 from the 2026-07-08 review)
 
-> Suggested order (arranged 2026-11-11 by job-search value: skills that backend job postings commonly ask for and this project cannot show yet). Finish Phase 4.5 first, then:
-> **Must:** B-19 (anonymous links — a basic feature of a shortener, and with registration closed in production it is the only way a visitor can try the live site; needs P4.5-03 first) → B-04 (pagination) → B-01 (refresh token) → B-05 (load test). **Worth doing:** B-20 (metrics) → B-08 → B-02 (Redis failure handling, shared state across instances) → B-03 (purge job: B-19's 24-hour links pile up as expired rows). **If time allows:** B-15 (automated deploys) → B-07 (OAuth).
-> Optional after that: B-23, B-10, B-11, B-21. Low job-search value, do only out of interest: B-06, B-09, B-12, B-13, B-14, B-18, B-22.
+> Suggested order (arranged 2026-11-11 by job-search value: skills that backend job postings commonly ask for and this project cannot show yet; updated 2026-12-06). Done so far: B-01, B-16, B-17, B-21.
+> **Next:** B-19 (anonymous links — a basic feature of a shortener, and with registration closed in production it is the only way a visitor can try the live site) → B-04 (pagination; the frontend's "my links" page lists through it) → **frontend** (not a B- task; needs the CORS allow-list from §7 Security Design) → B-03 (purge job: B-19's 24-hour links pile up as expired rows; decide first why rows are deleted — deleting a `urls` row releases its code and cascades its clicks, so design it together with B-23). **Then:** B-05 (load test). **Worth doing:** B-20 (metrics) → B-08 → B-02 (Redis failure handling, shared state across instances). **If time allows:** B-15 (automated deploys) → B-25 (before registration reopens or B-07) → B-07 (OAuth).
+> Optional after that: B-23, B-10, B-11, B-24, B-26. Low job-search value, do only out of interest: B-06, B-09, B-12, B-13, B-14, B-18, B-22.
 > Message queues, requirements analysis and ADRs are not in this backlog — they belong to project two (vault `30_Resources/Backend/roadmap-backend-engineer.md`, Stage 2).
 
 - [x] **B-01** Refresh token flow (access 15 min + refresh 7 d) — `LoginResponse.refreshToken` is currently a stub. Blocking an account must also revoke all of its refresh tokens, or a blocked user keeps minting access tokens for up to 7 days without a password: add that step to `docs/deploy.md` *Disable an account* (P4.6-01; learner decision 2026-11-18)
