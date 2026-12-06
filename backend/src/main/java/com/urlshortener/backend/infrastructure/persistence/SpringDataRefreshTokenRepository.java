@@ -18,8 +18,14 @@ public interface SpringDataRefreshTokenRepository extends JpaRepository<RefreshT
             + " AND t.usedAt IS NULL  AND t.revokedAt IS NULL AND t.expiresAt > :now")
     int markUsed(@Param("tokenHash") String tokenHash, @Param("now") ZonedDateTime now);
 
+    // 只撤銷還能用的 token：用過的不改，所以它的 revoked_at 可能留 NULL。
+    // 欄位意義：used_at = 已換過新；revoked_at = 沒換過新、被強制作廢。
+    // 能不能用要看三個條件（同 markUsed 的 WHERE），單看 revoked_at 會判斷錯。
+    // 不要拿掉 used_at IS NULL：同一張 token 並發重放時，等過鎖的 markUsed 雖然回 0 列，
+    // 仍鎖著那張用過的列；這裡再去鎖它就會和那個交易互等（deadlock）。
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE  RefreshTokenEntity t SET t.revokedAt = :now WHERE t.familyId = :familyId AND t.revokedAt IS NULL")
+    @Query("UPDATE  RefreshTokenEntity t SET t.revokedAt = :now WHERE t.familyId = :familyId"
+            + " AND t.usedAt IS NULL AND t.revokedAt IS NULL")
     int revokeFamily(@Param("familyId") UUID familyId, @Param("now") ZonedDateTime now);
 
     Optional<RefreshTokenEntity> findByTokenHash(String tokenHash);

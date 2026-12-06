@@ -1,6 +1,7 @@
 package com.urlshortener.backend.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -12,16 +13,19 @@ import com.jayway.jsonpath.JsonPath;
 import com.urlshortener.backend.application.dto.TokenPair;
 import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
+import com.urlshortener.backend.domain.port.RefreshTokenRepository;
 import com.urlshortener.backend.infrastructure.persistence.SpringDataUserRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -49,6 +53,9 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
 
     @Autowired
     SpringDataUserRepository userRepo;
+
+    @Autowired
+    RefreshTokenRepository refreshTokenRepository;
 
     @Autowired
     JdbcTemplate jdbcTemplate;
@@ -241,14 +248,15 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
         expectInvalidRefreshToken(refresh(oldRefresh)); // 已換過的 token 再用一次
         expectInvalidRefreshToken(refresh(newRefresh)); // 同一個 family 裡的新 token 也跟著失效
 
-        Integer stillActive = jdbcTemplate.queryForObject(
+        // 「還能用」要三個條件同時成立：oldRefresh 已用過，撤銷後 revoked_at 仍是 NULL
+        Integer stillUsable = jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM refresh_tokens"
                         + " WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = ?)"
-                        + " AND revoked_at IS NULL",
+                        + " AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()",
                 Integer.class,
                 sha256Hex(oldRefresh));
 
-        assertThat(stillActive).isZero();
+        assertThat(stillUsable).isZero();
 
         List<String> warnings = reuseWarnings(output);
         assertThat(warnings).hasSize(1); // 第二次用 newRefresh：已撤銷但沒換過 → 不記
@@ -342,6 +350,87 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
         expectInvalidRefreshToken(refresh(issuedByConcurrentRefresh));
     }
 
+    // 同一張 token 被三個請求重放，依固定順序走完，確認不會 deadlock：
+    //   1. winner 換新成功、插入新 token，在 commit 前停住（握著 replayed 那一列的鎖）。
+    //   2. queued 的 markUsed 開始，排隊等 winner 的鎖。
+    //   3. winner commit。queued 的 markUsed 醒來重新檢查 WHERE，回 0，但已經鎖住 replayed 那一列，直到交易結束。
+    //   4. late 開始。replayed 在它的快照裡已經用過，markUsed 不鎖任何列、直接回 0；
+    //      接著 reuse 偵測：lockValidTokens 鎖住新 token，再撤銷 family。
+    //   5. queued 進入 reuse 偵測，lockValidTokens 要鎖新 token。
+    // 撤銷的 UPDATE 如果也去改已用過的 replayed 那一列，late 會等 queued、queued 等 late → deadlock，
+    // PostgreSQL 中止其中一個交易（CannotAcquireLockException，API 回 500）。
+    // 讓很多執行緒隨機同時呼叫 refresh 幾乎撞不到這個順序（400 次約 2 次），所以用 latch 一步步放行。
+    @Test
+    void refresh_shouldReturn401ToEveryReplay_whenOneWaitsForTheWinnerAndOneArrivesAfterItCommits() throws Exception {
+        String replayed = loginAndGetRefreshToken();
+        String replayedHash = sha256Hex(replayed); // 在 lambda 外算：sha256Hex 會丟 checked exception
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        // 每個 latch 都是一條執行緒 countDown、另一條 await：
+        CountDownLatch winnerInserted = new CountDownLatch(1); // winner → 測試：新 token 已插入、還沒 commit
+        CountDownLatch releaseWinner = new CountDownLatch(1); // 測試 → winner：可以 commit 了
+        CountDownLatch queuedHoldLock = new CountDownLatch(1); // queued → 測試：markUsed 已回 0、握著鎖
+        CountDownLatch releaseQueued = new CountDownLatch(1); // 測試 → queued：可以進 reuse 偵測了
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
+            // winner：外層交易讓 refresh 的鎖和新 token 留到 lambda 回傳才 commit（同 refreshWhileHeldOpen）
+            Future<TokenPair> winner = pool.submit(() -> tx.execute(status -> {
+                TokenPair pair = authService.refresh(replayed);
+                winnerInserted.countDown();
+                waitFor(releaseWinner);
+                return pair;
+            }));
+            assertThat(winnerInserted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // queued：先單獨呼叫 markUsed，停住，再在同一個交易裡呼叫 refresh
+            // （refresh 的 @Transactional 是 REQUIRED，會加入這個交易）。
+            // 兩者要在同一個交易裡：中間 commit 一次，replayed 那一列的鎖就放掉了，順序重現不了。
+            // refresh 裡的 markUsed 會再跑一次：鎖本來就在自己手上，不會等，照樣回 0。
+            Future<?> queued = pool.submit(() -> tx.executeWithoutResult(status -> {
+                // 等 winner commit 後回 0，但仍握著 replayed 那一列的鎖
+                refreshTokenRepository.markUsed(replayedHash, ZonedDateTime.now());
+                queuedHoldLock.countDown();
+                waitFor(releaseQueued);
+                authService.refresh(replayed);
+            }));
+
+            // 確認 queued 已經在等 winner 的鎖才放行 winner；
+            // 太早放行，queued 的 markUsed 會在 winner commit 後才開始、不鎖任何列，順序就重現不了
+            await().atMost(Duration.ofSeconds(5)).until(this::isWaitingForRefreshTokenLock);
+            releaseWinner.countDown();
+            winner.get(5, TimeUnit.SECONDS);
+
+            waitFor(queuedHoldLock);
+
+            // late：在 winner commit 後才開始，markUsed 不鎖任何列；
+            // reuse 偵測先鎖住新 token，撤銷時若去改 replayed 那一列，就會等 queued 的鎖
+            Future<?> late = pool.submit(() -> authService.refresh(replayed));
+            // late 卡在鎖上（撤銷會改到用過的列時）或已經結束（撤銷只改還有效的列時），才放行 queued；
+            // 只等「卡在鎖上」的話，不會卡住的那種實作會在這裡逾時
+            await().atMost(Duration.ofSeconds(5)).until(() -> late.isDone() || isWaitingForRefreshTokenLock());
+
+            releaseQueued.countDown();
+
+            // 兩個重放都只該得到 401。Future.get 把執行緒裡的例外包成 ExecutionException，所以檢查 cause；
+            // deadlock 被中止的那個（先等滿 deadlock_timeout 的，通常是 late）會是 CannotAcquireLockException
+            assertThatThrownBy(() -> queued.get(10, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(InvalidRefreshTokenException.class);
+            assertThatThrownBy(() -> late.get(10, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(InvalidRefreshTokenException.class);
+        }
+
+        // reuse 偵測仍要作廢整個 family。「還能用」要三個條件同時成立：
+        // 用過的 token 撤銷後 revoked_at 可能仍是 NULL，只看 revoked_at IS NULL 會數錯
+        Integer stillUsable = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM refresh_tokens"
+                        + " WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = ?)"
+                        + " AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()",
+                Integer.class,
+                replayedHash);
+        assertThat(stillUsable).isZero();
+    }
+
     private String loginAndGetRefreshToken() throws Exception {
         String body = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -394,12 +483,7 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
             Future<?> t2 = pool.submit(competitor);
             // 太早放行 → competitor 的撤銷在 commit 之後才開始、看得到新 token → 修之前也會綠。
             // 只有 PostgreSQL 知道它是否已卡在鎖上；限定 refresh_tokens，別的連線等不相干的鎖時才不會提早放行。
-            await().atMost(Duration.ofSeconds(5))
-                    .until(() -> jdbcTemplate.queryForObject(
-                                    "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-                                            + " AND query ILIKE '%refresh_token%' AND datname = CURRENT_DATABASE()",
-                                    Integer.class)
-                            > 0);
+            await().atMost(Duration.ofSeconds(5)).until(this::isWaitingForRefreshTokenLock);
 
             release.countDown();
             String issued = t1.get(5, TimeUnit.SECONDS).refreshToken();
@@ -407,6 +491,29 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
 
             return issued;
         }
+    }
+
+    // 在 lambda 裡等 latch：InterruptedException 是 checked exception，lambda 不能直接丟。
+    // 有逾時：測試寫錯、沒人 countDown 時最多卡 10 秒就失敗，不會讓整個測試套件掛住。
+    private static void waitFor(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("latch was never released");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // 是否有連線卡在 refresh_tokens 的列鎖上。只有 PostgreSQL 知道；
+    // 呼叫前的 countDown 只能證明「快要呼叫」，不能證明已經在等鎖。
+    private boolean isWaitingForRefreshTokenLock() {
+        return jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                                + " AND query ILIKE '%refresh_token%' AND datname = CURRENT_DATABASE()",
+                        Integer.class)
+                > 0;
     }
 
     private static void expectInvalidRefreshToken(ResultActions result) throws Exception {
