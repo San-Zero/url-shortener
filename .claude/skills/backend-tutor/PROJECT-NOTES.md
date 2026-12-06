@@ -188,7 +188,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 | xhigh | B-23 | rollup 之後 `allTimeClicks` 和 UTC 日桶都不能變；刪除與 rollup 的交易邊界 |
 | xhigh | B-15 | SSH key 放進 secret、port 22 開給 GitHub runner、digest pin 不能退回只用 tag |
 | xhigh | B-19 | 整個任務就是防濫用的設計 |
-| xhigh | P4.7-05 | 鎖的順序與 deadlock；改錯會重新打開 P4.7-02 的 race，而且兩種錯都只在並發時才出現 |
+| xhigh | B-26 | 一把鎖管一次登入：每條路徑都要先拿，漏一條不報錯、只會把死結帶回來；也牽動 P4.7-02、P4.7-05 的撤銷語意 |
 | high | B-04、B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20 | 有取捨但不容易藏著靜默漏洞；B-13 的風險在版本與產品事實，要查文件，想更久幫助不大 |
 | medium | B-09 | 純 refactor，JSON key 已被 `jsonPath` 測試釘住，改錯直接紅燈 |
 
