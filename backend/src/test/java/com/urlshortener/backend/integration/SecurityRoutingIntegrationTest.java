@@ -1,5 +1,6 @@
 package com.urlshortener.backend.integration;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -164,6 +165,17 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
         mockMvc.perform(get("/api/urls/b/stats"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string("WWW-Authenticate", "Bearer"));
+    }
+
+    @Test
+    void createUrl_shouldReturn401AndSaveNothing_whenNoJwtAndAnonymousLinksDisabled() throws Exception {
+        mockMvc.perform(post("/api/urls")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"originalUrl\": \"https://example.com\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"));
+
+        assertThat(urlRepo.count()).isZero();
     }
 
     @Test

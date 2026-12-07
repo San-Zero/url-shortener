@@ -6,6 +6,7 @@ import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
+import com.urlshortener.backend.domain.exception.LoginRequiredException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
@@ -127,6 +128,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(RegistrationClosedException.class)
     public ProblemDetail handleRegistrationClosed(RegistrationClosedException ex) {
         return problem(HttpStatus.FORBIDDEN, "registration-closed", "Registration Closed", ex.getMessage());
+    }
+
+    // 匿名請求要用登入才有的功能（自訂 alias）：登入後重送就會成功，所以是 401 而不是 403。
+    // RFC 9110 規定 401 必須帶 WWW-Authenticate，problem(...) 只產生 body，header 由 ResponseEntity 加上。
+    // 不用 problemWriter.unauthorized：那是和 token 過期一樣的 about:blank，這裡要自己的 type 讓 client 分辨。
+    @ExceptionHandler(LoginRequiredException.class)
+    public ResponseEntity<ProblemDetail> handleLoginRequired(LoginRequiredException ex) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+                .body(problem(HttpStatus.UNAUTHORIZED, "login-required", "Login Required", ex.getMessage()));
     }
 
     @ExceptionHandler(Exception.class)

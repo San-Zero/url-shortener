@@ -1,9 +1,11 @@
 package com.urlshortener.backend.application.service;
 
+import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.LoginRequiredException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
@@ -13,6 +15,7 @@ import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
+import java.time.Clock;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.Set;
@@ -26,6 +29,8 @@ public class UrlService {
     private final UrlRepository urlRepository;
     private final UserService userService;
     private final UrlCache urlCache;
+    private final Clock clock;
+    private final AnonymousLinkProperties anonymousLinkProperties;
     private static final Set<String> RESERVED = Set.of(
             "error",
             "actuator",
@@ -44,20 +49,33 @@ public class UrlService {
             "assets",
             "docs");
 
-    public UrlService(UrlRepository urlRepository, UserService userService, UrlCache urlCache) {
+    public UrlService(
+            UrlRepository urlRepository,
+            UserService userService,
+            UrlCache urlCache,
+            Clock clock,
+            AnonymousLinkProperties anonymousLinkProperties) {
         this.urlRepository = urlRepository;
         this.userService = userService;
         this.urlCache = urlCache;
+        this.clock = clock;
+        this.anonymousLinkProperties = anonymousLinkProperties;
     }
 
     @Transactional
     public CreateUrlResponse generateShortUrl(CreateUrlRequest request, String email) {
-        Long userId = userService.getAuthenticatedUser(email).getId();
+        boolean isAnonymous = email == null;
+        Long userId =
+                isAnonymous ? null : userService.getAuthenticatedUser(email).getId();
 
         String alias =
                 (request.getCustomAlias() == null || request.getCustomAlias().isBlank())
                         ? null
                         : request.getCustomAlias();
+
+        if (isAnonymous && alias != null) {
+            throw new LoginRequiredException("Custom alias requires login. Please log in to create a custom alias.");
+        }
 
         if (alias != null && RESERVED.contains(alias)) {
             throw new InvalidAliasException("Alias " + alias + " is reserved and cannot be used");
@@ -85,13 +103,14 @@ public class UrlService {
             shortCode = Base62Encoder.encode(id);
         }
 
+        ZonedDateTime now = ZonedDateTime.now(clock);
         Url url = Url.builder()
                 .id(id)
                 .originalUrl(request.getOriginalUrl())
                 .customAlias(alias)
                 .userId(userId)
-                .createdAt(ZonedDateTime.now())
-                .expiresAt(request.getExpiresAt())
+                .createdAt(now)
+                .expiresAt(isAnonymous ? anonymousExpiresAt(now, request.getExpiresAt()) : request.getExpiresAt())
                 .shortCode(shortCode)
                 .build();
 
@@ -157,5 +176,14 @@ public class UrlService {
 
     private boolean isTaken(String code) {
         return RESERVED.contains(code) || urlRepository.existsByCustomAlias(code);
+    }
+
+    private ZonedDateTime anonymousExpiresAt(ZonedDateTime now, ZonedDateTime requested) {
+        ZonedDateTime latestAllowed = now.plus(anonymousLinkProperties.ttl());
+        if (requested == null || requested.isAfter(latestAllowed)) {
+            return latestAllowed;
+        } else {
+            return requested;
+        }
     }
 }

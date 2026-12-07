@@ -47,7 +47,7 @@ public class UrlController {
                             schema = @Schema(implementation = ProblemSchema.class)))
     @PostMapping
     public CreateUrlResponse createShortUrl(@Valid @RequestBody CreateUrlRequest request, Principal principal) {
-        String email = principal.getName();
+        String email = principal == null ? null : principal.getName();
 
         return urlService.generateShortUrl(request, email);
     }

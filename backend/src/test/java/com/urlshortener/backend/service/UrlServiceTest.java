@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
@@ -17,6 +18,7 @@ import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.LoginRequiredException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
@@ -24,12 +26,19 @@ import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -50,12 +59,25 @@ public class UrlServiceTest {
     @Mock
     UrlCache mockUrlCache;
 
+    Clock clock;
+
     UrlService service;
+
+    private static final Duration TTL = Duration.ofHours(2);
+
+    static Stream<Arguments> anonymousExpiresAtCases() {
+        return Stream.of(
+                Arguments.of(Duration.ofHours(1), Duration.ofHours(1)), // 比上限短：照存
+                Arguments.of(Duration.ofDays(30), TTL), // 比上限長：改成上限
+                Arguments.of(TTL, TTL) // 剛好等於上限：不變
+                );
+    }
 
     @BeforeEach
     void setUp() {
         // 每個測試前都重新建立 → 測試之間不共享狀態
-        service = new UrlService(mockUrlRepo, mockUserService, mockUrlCache);
+        clock = Clock.fixed(Instant.parse("2026-12-07T00:00:00Z"), ZoneOffset.UTC);
+        service = new UrlService(mockUrlRepo, mockUserService, mockUrlCache, clock, new AnonymousLinkProperties(TTL));
     }
 
     /**
@@ -228,6 +250,68 @@ public class UrlServiceTest {
                         new CreateUrlRequest("https://example.com", null, null), "ghost@example.com"))
                 .isInstanceOf(AuthenticatedUserNotFoundException.class);
         verifyNoInteractions(mockUrlRepo); // 沒取序號、沒寫入（序號一旦取走就退不回去）
+    }
+
+    @Test
+    void generateShortUrl_shouldExpireAtNowPlusTtl_whenAnonymousSendsNoExpiresAt() {
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
+        when(mockUrlRepo.nextId()).thenReturn(1L);
+        when(mockUrlRepo.save(any(Url.class))).thenReturn(new Url());
+
+        service.generateShortUrl(request, null); // email 是 null：匿名
+
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockUrlRepo).save(captor.capture());
+        Url built = captor.getValue();
+
+        assertThat(built.getExpiresAt().toInstant())
+                .isEqualTo(ZonedDateTime.now(clock).plus(TTL).toInstant());
+        assertThat(built.getUserId()).isNull();
+        verifyNoInteractions(mockUserService);
+    }
+
+    @ParameterizedTest(name = "sent now+{0} -> stored now+{1}")
+    @MethodSource("anonymousExpiresAtCases")
+    void generateShortUrl_shouldCapExpiresAtToNowPlusTtl_whenAnonymousSendsExpiresAt(Duration sent, Duration expected) {
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, now.plus(sent));
+        when(mockUrlRepo.nextId()).thenReturn(1L);
+        when(mockUrlRepo.save(any(Url.class))).thenReturn(new Url());
+
+        service.generateShortUrl(request, null);
+
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockUrlRepo).save(captor.capture());
+        assertThat(captor.getValue().getExpiresAt().toInstant())
+                .isEqualTo(now.plus(expected).toInstant());
+    }
+
+    @Test
+    void generateShortUrl_shouldThrowLoginRequired_whenAnonymousSendsAlias() {
+        assertThatThrownBy(() ->
+                        service.generateShortUrl(new CreateUrlRequest("https://example.com", "my-alias", null), null))
+                .isInstanceOf(LoginRequiredException.class);
+        verifyNoInteractions(mockUrlRepo); // 連 alias 是否已存在都沒查：匿名的檢查排在查詢之前
+    }
+
+    @Test
+    void generateShortUrl_shouldKeepExpiresAt_whenLoggedInUserSendsBeyondTtl() {
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, now.plusDays(30));
+        User user = User.builder().id(99L).email("test@test.com").build();
+
+        when(mockUrlRepo.nextId()).thenReturn(1L);
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
+        when(mockUrlRepo.save(any(Url.class)))
+                .thenReturn(Url.builder().id(1L).shortCode("b").build());
+
+        service.generateShortUrl(request, "test@test.com");
+
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockUrlRepo).save(captor.capture());
+
+        Url built = captor.getValue();
+        assertThat(built.getExpiresAt().toInstant()).isEqualTo(now.plusDays(30).toInstant());
     }
 
     /**
