@@ -15,6 +15,7 @@ public record RateLimitProperties(
         @Valid @DefaultValue Register register,
         @Valid @DefaultValue Refresh refresh,
         @Valid @DefaultValue Logout logout,
+        @Valid @DefaultValue AnonymousCreate anonymousCreate,
         @Valid @DefaultValue GenerateShortCode generateShortCode,
         @Valid @DefaultValue Redirect redirect,
         @Valid @DefaultValue ClickRecording clickRecording) {
@@ -50,6 +51,12 @@ public record RateLimitProperties(
             @Positive @DefaultValue("10") long capacity,
             @Positive @DefaultValue("1") long refillToken,
             @DurationMin(millis = 1) @DefaultValue("1m") Duration refillPeriod)
+            implements Limit {}
+
+    public record AnonymousCreate(
+            @Positive @DefaultValue("5") long capacity,
+            @Positive @DefaultValue("1") long refillToken,
+            @DurationMin(millis = 1) @DefaultValue("1h") Duration refillPeriod)
             implements Limit {}
 
     public record GenerateShortCode(

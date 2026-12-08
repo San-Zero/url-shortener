@@ -24,10 +24,12 @@ import tools.jackson.databind.json.JsonMapper;
 public class RateLimitFilterTest {
 
     private static final int LOGIN_CAPACITY = 5;
-    private static final int REDIRECT_CAPACITY = 60;
-    private static final int CLICK_RECORDING_CAPACITY = 1000;
     private static final int REFRESH_CAPACITY = 20;
     private static final int LOGOUT_CAPACITY = 10;
+    private static final int ANONYMOUS_CREATE_CAPACITY = 3;
+    private static final int GENERATE_SHORT_CODE_CAPACITY = 10;
+    private static final int REDIRECT_CAPACITY = 60;
+    private static final int CLICK_RECORDING_CAPACITY = 1000;
 
     private static final String TEST_IP = "1.1.1.1";
 
@@ -48,7 +50,8 @@ public class RateLimitFilterTest {
                     new RateLimitProperties.Register(30, 1, Duration.ofMinutes(10)),
                     new RateLimitProperties.Refresh(REFRESH_CAPACITY, 5, Duration.ofMinutes(1)),
                     new RateLimitProperties.Logout(LOGOUT_CAPACITY, 1, Duration.ofMinutes(1)),
-                    new RateLimitProperties.GenerateShortCode(10, 1, Duration.ofSeconds(6)),
+                    new RateLimitProperties.AnonymousCreate(ANONYMOUS_CREATE_CAPACITY, 1, Duration.ofHours(1)),
+                    new RateLimitProperties.GenerateShortCode(GENERATE_SHORT_CODE_CAPACITY, 1, Duration.ofSeconds(6)),
                     new RateLimitProperties.Redirect(REDIRECT_CAPACITY, 1, Duration.ofSeconds(1)),
                     new RateLimitProperties.ClickRecording(CLICK_RECORDING_CAPACITY, 20, Duration.ofSeconds(1))),
             new ProblemDetailResponseWriter(JsonMapper.builder()
@@ -129,6 +132,20 @@ public class RateLimitFilterTest {
 
         MockFilterChain generateUrlChain = send("/api/urls", TEST_IP, new MockHttpServletResponse());
         assertThat(generateUrlChain.getRequest()).isNotNull();
+    }
+
+    @Test
+    void createUrl_shouldPass_whenAnonymousBucketExhausted() throws ServletException, IOException {
+        for (int i = 0; i < ANONYMOUS_CREATE_CAPACITY; i++) {
+            send("/api/urls", TEST_IP, new MockHttpServletResponse());
+        }
+
+        MockHttpServletResponse anonymousCreateResponse = new MockHttpServletResponse();
+        send("/api/urls", TEST_IP, anonymousCreateResponse);
+        assertThat(anonymousCreateResponse.getStatus()).isEqualTo(429);
+
+        MockFilterChain authorizedChain = sendWithAuthorization("/api/urls", TEST_IP, new MockHttpServletResponse());
+        assertThat(authorizedChain.getRequest()).isNotNull();
     }
 
     @Test
@@ -228,6 +245,36 @@ public class RateLimitFilterTest {
         assertThat(trackedBuckets(buckets)).isEqualTo(100_000);
     }
 
+    @Test
+    void anonymousCreate_shouldReturn429_whenCapacityExhausted() throws ServletException, IOException {
+        for (int i = 0; i < ANONYMOUS_CREATE_CAPACITY; i++) {
+            MockFilterChain anonymousCreateChain = send("/api/urls", TEST_IP, new MockHttpServletResponse());
+            assertThat(anonymousCreateChain.getRequest()).isNotNull();
+        }
+
+        MockHttpServletResponse anonymousCreateResponse = new MockHttpServletResponse();
+        MockFilterChain anonymousCreateChain = send("/api/urls", TEST_IP, anonymousCreateResponse);
+        assertThat(anonymousCreateResponse.getStatus()).isEqualTo(429);
+        assertThat(anonymousCreateChain.getRequest()).isNull(); // 代表沒有往下傳給 controller
+    }
+
+    @Test
+    void anonymousCreate_shouldPass_whenAuthorizedBucketExhausted() throws ServletException, IOException {
+        for (int i = 0; i < GENERATE_SHORT_CODE_CAPACITY; i++) {
+            MockFilterChain authorizedChain =
+                    sendWithAuthorization("/api/urls", TEST_IP, new MockHttpServletResponse());
+            assertThat(authorizedChain.getRequest()).isNotNull();
+        }
+
+        MockHttpServletResponse authorizedResponse = new MockHttpServletResponse();
+        MockFilterChain authorizedChain = sendWithAuthorization("/api/urls", TEST_IP, authorizedResponse);
+        assertThat(authorizedResponse.getStatus()).isEqualTo(429);
+        assertThat(authorizedChain.getRequest()).isNull(); // 代表沒有往下傳給 controller
+
+        MockFilterChain anonymousCreateChain = send("/api/urls", TEST_IP, new MockHttpServletResponse());
+        assertThat(anonymousCreateChain.getRequest()).isNotNull();
+    }
+
     private static MockHttpServletRequest req(String method, String uri) {
         return new MockHttpServletRequest(method, uri);
     }
@@ -241,6 +288,16 @@ public class RateLimitFilterTest {
             throws ServletException, IOException {
         MockHttpServletRequest request = new MockHttpServletRequest(method, uri);
         request.setRemoteAddr(ip);
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        return chain;
+    }
+
+    private MockFilterChain sendWithAuthorization(String uri, String ip, MockHttpServletResponse response)
+            throws ServletException, IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", uri);
+        request.setRemoteAddr(ip);
+        request.addHeader("Authorization", "Bearer any"); // filter 不驗 token，有 header 就好
         MockFilterChain chain = new MockFilterChain();
         filter.doFilter(request, response, chain);
         return chain;

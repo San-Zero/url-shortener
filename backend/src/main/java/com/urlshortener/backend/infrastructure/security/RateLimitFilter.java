@@ -21,6 +21,7 @@ import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -45,6 +46,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final ProblemDetailResponseWriter problemWriter;
 
     public RateLimitFilter(RateLimitProperties rateLimitProperties, ProblemDetailResponseWriter problemWriter) {
+        PathPatternRequestMatcher createUrl =
+                PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls");
+
         this.policies = List.of(
                 new Policy(
                         "login",
@@ -62,10 +66,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         "logout",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/logout"),
                         toConfiguration(rateLimitProperties.logout())),
+                // 匿名＝沒帶 Authorization header，和 SecurityConfig 的授權規則是同一個定義，兩邊要一起改。
+                //   只改一邊（例如授權改成「沒有有效 token 就算匿名」），帶垃圾 header 的請求會用 generate-short-code
+                //   的寬額度，又被當成匿名放行。由 AnonymousRateLimitIntegrationTest 釘住。
+                // 必須排在 generate-short-code 前面：下面用 findFirst 選 policy，排在後面永遠選不到，而且不會報錯。
                 new Policy(
-                        "generate-short-code",
-                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls"),
-                        toConfiguration(rateLimitProperties.generateShortCode())),
+                        "anonymous-create",
+                        request -> createUrl.matches(request) && request.getHeader(HttpHeaders.AUTHORIZATION) == null,
+                        toConfiguration(rateLimitProperties.anonymousCreate())),
+                new Policy("generate-short-code", createUrl, toConfiguration(rateLimitProperties.generateShortCode())),
                 new Policy(
                         "redirect",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/{shortCode}"),
