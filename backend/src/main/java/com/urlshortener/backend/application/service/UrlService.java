@@ -3,6 +3,7 @@ package com.urlshortener.backend.application.service;
 import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
+import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.LoginRequiredException;
@@ -12,6 +13,7 @@ import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
+import com.urlshortener.backend.domain.port.AnonymousLinkQuota;
 import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
@@ -19,10 +21,13 @@ import java.time.Clock;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+@Slf4j
 @Service
 public class UrlService {
 
@@ -31,6 +36,9 @@ public class UrlService {
     private final UrlCache urlCache;
     private final Clock clock;
     private final AnonymousLinkProperties anonymousLinkProperties;
+    private final AnonymousLinkQuota anonymousLinkQuota;
+    private final AtomicLong anonymousQuotaRefusedCount = new AtomicLong();
+
     private static final Set<String> RESERVED = Set.of(
             "error",
             "actuator",
@@ -54,12 +62,14 @@ public class UrlService {
             UserService userService,
             UrlCache urlCache,
             Clock clock,
-            AnonymousLinkProperties anonymousLinkProperties) {
+            AnonymousLinkProperties anonymousLinkProperties,
+            AnonymousLinkQuota anonymousLinkQuota) {
         this.urlRepository = urlRepository;
         this.userService = userService;
         this.urlCache = urlCache;
         this.clock = clock;
         this.anonymousLinkProperties = anonymousLinkProperties;
+        this.anonymousLinkQuota = anonymousLinkQuota;
     }
 
     @Transactional
@@ -83,6 +93,17 @@ public class UrlService {
 
         if (alias != null && (urlRepository.existsByCustomAlias(alias) || urlRepository.existsByShortCode(alias))) {
             throw new DuplicateAliasException("Alias " + alias + " is already taken");
+        }
+
+        // 排在 alias 檢查之後：注定被拒絕的請求不扣額度；排在 nextId 之前：額度用完時被拒絕的請求不碰 DB
+        // 只在第 1 次和每 1000 次 log，否則 log 的量由攻擊者決定
+        if (isAnonymous && !anonymousLinkQuota.tryAcquire()) {
+            long n = anonymousQuotaRefusedCount.incrementAndGet();
+            if (n == 1 || n % 1000 == 0) {
+                log.warn("Anonymous link quota exhausted, refused since startup: {}", n);
+            }
+            throw new AnonymousQuotaExhaustedException(
+                    "Anonymous link creation has reached its limit for now. Please try again later.");
         }
 
         long id = urlRepository.nextId();

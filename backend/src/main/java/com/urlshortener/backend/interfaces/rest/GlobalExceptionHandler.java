@@ -1,5 +1,6 @@
 package com.urlshortener.backend.interfaces.rest;
 
+import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
@@ -138,6 +139,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
                 .body(problem(HttpStatus.UNAUTHORIZED, "login-required", "Login Required", ex.getMessage()));
+    }
+
+    @ExceptionHandler(AnonymousQuotaExhaustedException.class)
+    public ProblemDetail handleAnonymousQuotaExhausted(AnonymousQuotaExhaustedException ex) {
+        return problem(
+                HttpStatus.TOO_MANY_REQUESTS,
+                "anonymous-quota-exhausted",
+                "Anonymous Quota Exhausted",
+                ex.getMessage());
     }
 
     @ExceptionHandler(Exception.class)

@@ -15,6 +15,7 @@ import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.application.service.UserService;
+import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
@@ -24,6 +25,7 @@ import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
+import com.urlshortener.backend.domain.port.AnonymousLinkQuota;
 import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import java.time.Clock;
@@ -59,6 +61,9 @@ public class UrlServiceTest {
     @Mock
     UrlCache mockUrlCache;
 
+    @Mock
+    AnonymousLinkQuota mockAnonymousLinkQuota;
+
     Clock clock;
 
     UrlService service;
@@ -77,7 +82,13 @@ public class UrlServiceTest {
     void setUp() {
         // 每個測試前都重新建立 → 測試之間不共享狀態
         clock = Clock.fixed(Instant.parse("2026-12-07T00:00:00Z"), ZoneOffset.UTC);
-        service = new UrlService(mockUrlRepo, mockUserService, mockUrlCache, clock, new AnonymousLinkProperties(TTL));
+        service = new UrlService(
+                mockUrlRepo,
+                mockUserService,
+                mockUrlCache,
+                clock,
+                new AnonymousLinkProperties(TTL),
+                mockAnonymousLinkQuota);
     }
 
     /**
@@ -257,6 +268,7 @@ public class UrlServiceTest {
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
         when(mockUrlRepo.nextId()).thenReturn(1L);
         when(mockUrlRepo.save(any(Url.class))).thenReturn(new Url());
+        when(mockAnonymousLinkQuota.tryAcquire()).thenReturn(true);
 
         service.generateShortUrl(request, null); // email 是 null：匿名
 
@@ -277,6 +289,7 @@ public class UrlServiceTest {
         CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, now.plus(sent));
         when(mockUrlRepo.nextId()).thenReturn(1L);
         when(mockUrlRepo.save(any(Url.class))).thenReturn(new Url());
+        when(mockAnonymousLinkQuota.tryAcquire()).thenReturn(true);
 
         service.generateShortUrl(request, null);
 
@@ -284,6 +297,37 @@ public class UrlServiceTest {
         verify(mockUrlRepo).save(captor.capture());
         assertThat(captor.getValue().getExpiresAt().toInstant())
                 .isEqualTo(now.plus(expected).toInstant());
+    }
+
+    @Test
+    void generateShortUrl_shouldThrowAndTouchNoRepository_whenAnonymousQuotaIsExhausted() {
+        when(mockAnonymousLinkQuota.tryAcquire()).thenReturn(false);
+
+        assertThatThrownBy(
+                        () -> service.generateShortUrl(new CreateUrlRequest("https://example.com", null, null), null))
+                .isInstanceOf(AnonymousQuotaExhaustedException.class);
+        verifyNoInteractions(mockUrlRepo); // 被拒絕的請求不取序號、不寫入
+    }
+
+    @Test
+    void generateShortUrl_shouldNotSpendAnonymousQuota_whenAnonymousSendsAlias() {
+        assertThatThrownBy(() ->
+                        service.generateShortUrl(new CreateUrlRequest("https://example.com", "my-alias", null), null))
+                .isInstanceOf(LoginRequiredException.class);
+        verifyNoInteractions(mockAnonymousLinkQuota); // 注定被拒絕的請求不扣全站額度
+    }
+
+    @Test
+    void generateShortUrl_shouldNotTouchAnonymousQuota_whenLoggedIn() {
+        User user = User.builder().id(99L).email("test@test.com").build();
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
+        when(mockUrlRepo.nextId()).thenReturn(1L);
+        when(mockUrlRepo.save(any(Url.class)))
+                .thenReturn(Url.builder().id(1L).shortCode("b").build());
+
+        service.generateShortUrl(new CreateUrlRequest("https://example.com", null, null), "test@test.com");
+
+        verifyNoInteractions(mockAnonymousLinkQuota);
     }
 
     @Test
