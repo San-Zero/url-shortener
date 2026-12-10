@@ -8,21 +8,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.urlshortener.backend.infrastructure.persistence.SpringDataUrlRepository;
 import com.urlshortener.backend.infrastructure.persistence.SpringDataUserRepository;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 @AutoConfigureMockMvc
 @TestPropertySource(properties = "app.anonymous-links.enabled=true")
+@ExtendWith(OutputCaptureExtension.class)
 public class AnonymousLinkIntegrationTest extends IntegrationTestBase {
 
     @SuppressWarnings("SpringJavaInjectionPointsAutowiringInspection")
@@ -107,6 +115,37 @@ public class AnonymousLinkIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
+    void create_shouldLogShortCodeWithRequestId_whenAnonymous(CapturedOutput output) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/urls")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"originalUrl\":\"https://example.com/a\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String shortCode = JsonPath.read(result.getResponse().getContentAsString(), "$.shortCode");
+        String requestId = result.getResponse().getHeader("X-Request-ID");
+
+        List<String> lines = anonymousCreatedLines(output);
+        assertThat(lines).hasSize(1);
+
+        // 從 shortCode 查到 requestId，才能對到 nginx log 的 rid=
+        JsonNode line = new ObjectMapper().readTree(lines.getFirst());
+        assertThat(line.path("level").asText()).isEqualTo("INFO");
+        assertThat(line.path("shortCode").asText()).isEqualTo(shortCode);
+        assertThat(line.path("requestId").asText()).isEqualTo(requestId);
+    }
+
+    @Test
+    void create_shouldNotLogAnonymousCreated_whenLoggedIn(CapturedOutput output) throws Exception {
+        mockMvc.perform(post("/api/urls")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"originalUrl\":\"https://example.com/a\"}"))
+                .andExpect(status().isCreated());
+
+        assertThat(anonymousCreatedLines(output)).isEmpty();
+    }
+
+    @Test
     void deactivate_shouldReturn401_whenNoAuthorizationHeader() throws Exception {
         String alias = "test";
         mockMvc.perform(post("/api/urls")
@@ -155,5 +194,12 @@ public class AnonymousLinkIntegrationTest extends IntegrationTestBase {
                 .getResponse()
                 .getContentAsString();
         return JsonPath.read(body, "$.shortCode");
+    }
+
+    private static List<String> anonymousCreatedLines(CapturedOutput output) {
+        return output.getOut()
+                .lines()
+                .filter(line -> line.contains("Anonymous link created"))
+                .toList();
     }
 }

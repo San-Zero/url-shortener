@@ -145,6 +145,15 @@ public class UrlService {
             throw e;
         }
 
+        // 只記匿名：登入者的連結有 user_id。被檢舉時用 shortCode 找到這行的 requestId，再對到 nginx log 的 rid= 取得 IP
+        // 每次都記：走到這裡的匿名請求都已通過 anonymousLinkQuota，總數有上限
+        if (isAnonymous) {
+            log.atInfo()
+                    .setMessage("Anonymous link created")
+                    .addKeyValue("shortCode", result.getShortCode())
+                    .log();
+        }
+
         return CreateUrlResponse.builder()
                 .shortCode(result.getShortCode())
                 .originalUrl(result.getOriginalUrl())
