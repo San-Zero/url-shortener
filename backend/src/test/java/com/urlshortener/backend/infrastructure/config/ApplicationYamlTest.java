@@ -20,4 +20,14 @@ public class ApplicationYamlTest {
         // String.valueOf：false 和 "false" 對 Spring 來說一樣都是關；key 被刪掉 → "null" → 紅
         assertThat(String.valueOf(enabled)).isEqualTo("false");
     }
+
+    @Test
+    void anonymousLinks_shouldBeClosedByDefault() throws IOException {
+        List<PropertySource<?>> sources =
+                new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yaml"));
+
+        Object enabled = sources.getFirst().getProperty("app.anonymous-links.enabled");
+
+        assertThat(String.valueOf(enabled)).isEqualTo("false");
+    }
 }

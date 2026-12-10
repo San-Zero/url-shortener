@@ -86,6 +86,12 @@ rate-limit:
     refill-token: 1
     refill-period: 6s
 
+  anonymous-create:
+    # 沒帶 Authorization header 的 POST /api/urls，每個 IPv4 位址或 IPv6 /64 一份：一天最多 5 + 24 = 29 條
+    capacity: 5
+    refill-token: 1
+    refill-period: 1h
+
   redirect:
     capacity: 60
     refill-token: 1
@@ -96,11 +102,23 @@ rate-limit:
     refill-token: 20
     refill-period: 1s
 
+  anonymous-quota:
+    # 全站所有匿名建立共用一個 bucket：任何 24 小時最多 capacity + refill-token = 120 條
+    capacity: 20
+    refill-token: 100
+    refill-period: 24h
+
 app:
   registration:
     # 預設關（fail closed，B-17）：忘了設定時壞在本機（註冊 403，馬上發現），而不是正式站安靜地開放。
     # 本機用 .env 的 APP_REGISTRATION_ENABLED=true 打開
     enabled: false
+  anonymous-links:
+    # 預設關（fail closed，同 registration）：忘了設定時匿名 POST 是 401，而不是正式站安靜地開放。
+    # 本機用 .env 的 APP_ANONYMOUS_LINKS_ENABLED=true 打開
+    enabled: false
+    # 匿名連結最長存活時間；範圍 1h–24h，由 AnonymousLinkProperties 在啟動時檢查
+    ttl: 24h
   short-code:
     pattern: "[a-zA-Z0-9_-]+"
 

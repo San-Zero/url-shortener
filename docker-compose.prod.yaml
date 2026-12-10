@@ -11,6 +11,7 @@ services:
     image: !reset null   # 版本只寫在 docker-compose.versions.yaml；少了它 compose 會拒絕啟動，不會退回本機的 :dev
     environment:
       APP_REGISTRATION_ENABLED: "false"   # B-17：寫死在 git 裡，不靠 VM 的 .env；要打開之前先看 B-17
+      APP_ANONYMOUS_LINKS_ENABLED: "false"   # B-19：同上，寫死在 git；打開要開 PR，緊急關閉的步驟見 docs/deploy.md
   postgres:
     logging: *logging
     build: !reset null
