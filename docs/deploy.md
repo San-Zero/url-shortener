@@ -102,6 +102,8 @@ Compose reads the whole file before it runs any command, so a `${VAR:?}` missing
 
 Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION_ENABLED: "false"`, so it stays closed whatever the VM's `.env` says (the app's own default is closed too). To reopen it temporarily, change that line, `scp` the file and run `docker compose up -d --wait` — read B-17 first: anyone who can register can create redirects on this domain.
 
+Anonymous link creation is pinned the same way: `docker-compose.prod.yaml` sets `APP_ANONYMOUS_LINKS_ENABLED`, whatever the VM's `.env` says (the app's own default is off). Turning it on is a pull request that changes that line; turning it off in a hurry is [Turn off anonymous links](#turn-off-anonymous-links).
+
 ## Deploy a new version
 
 A deploy is a pull request that changes one line of `docker-compose.versions.yaml`. Once it is merged, `main` says what production runs, and a restore can rebuild production from `main` alone. Before December 2026 the version lived only in the VM's `.env`: the 2026-11-30 rehearsal took the newest image instead, two weeks ahead of production.
@@ -633,9 +635,37 @@ A missing range does not open a hole: requests through it are either refused by 
 | Spring Boot 4.1 (OSS support) | 2027-07-31 | No more free security fixes for the app. Dependabot ignores Boot and springdoc minor versions (`.github/dependabot.yml`) so it never proposes 4.2: remove both `semver-minor` lines and upgrade Boot and springdoc together in one pull request |
 | Healthchecks.io ping URLs | Never | Recreate the check if a URL leaks |
 
+## Turn off anonymous links
+
+When anonymous links are abused faster than they can be taken down one by one (several phishing reports in a day, or the app's `Anonymous link quota exhausted` warning every day), turn anonymous creation off. Production first, then `main`, as in a rollback:
+
+1. On the VM:
+
+```bash
+# VM
+cd ~/url-shortener
+# keep the creation lines first: recreating the app container below discards its logs
+docker compose logs app --no-log-prefix | grep 'Anonymous link created' > ~/anonymous-created-$(date -u +%Y%m%dT%H%MZ).jsonl
+sed -i 's/APP_ANONYMOUS_LINKS_ENABLED: "true"/APP_ANONYMOUS_LINKS_ENABLED: "false"/' docker-compose.prod.yaml
+docker compose config | grep APP_ANONYMOUS_LINKS_ENABLED   # "false"
+docker compose up -d --wait                                 # recreates the app only (~20-30 s of downtime)
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
+  -H 'Content-Type: application/json' -d '{"originalUrl":"https://example.com/"}'   # 401
+```
+
+A `201` means it is still on, and the check itself created a link that expires within 24 hours: take that one down too.
+
+2. The same day, make `main` agree: the same change on `dev` (`fix(config): turn off anonymous links in production`), merged into `main`. Until then `main` says anonymous creation is on, and the next copy of the compose files from `main` — or a restore — turns it back on.
+
+Links created before the switch keep redirecting until they expire (at most 24 hours); take down the reported ones with [Take down a link](#take-down-a-link).
+
+Rehearsed on a throwaway local stack (2026-12-10), with a stand-in for the production line: the `sed` and `config` lines on a copy of `docker-compose.prod.yaml`; `up` recreated only the app; the anonymous `POST` went from `201` to `401`, and a link created before the switch still returned `302`. The app's own log was empty after the recreate; the saved file still held the creation lines.
+
 ## Take down a link
 
 There is no admin API: only a link's owner can deactivate it. To take down someone else's link (a phishing report, for example), deactivate it in the database **and** delete its cache keys. A link that is already cached keeps redirecting until its cache entry expires (up to 12 hours) even after the row is deactivated.
+
+Anonymous links follow the same procedure: they have no owner, so nobody can deactivate them through the API. Don't wait for one to expire; that can take 24 hours.
 
 **First add a line to the takedown log** in the password manager: the UTC time, the code, the reason and this section's name. Mark it `done` when the last check passes. Write the line before you start: a takedown that was done but never written is lost when the database is restored to an earlier point, while one written but not finished is completed by the replay ([Restore production](#restore-production), step 6).
 
@@ -659,6 +689,30 @@ curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/CODE        # 41
 ```
 
 The row stays and the code is never reused (soft delete, P4-04). Rehearsed on the local stack: after the `UPDATE` alone both codes still returned `302` from the cache; after the `DEL`, `410`.
+
+### Anonymous links: list them, find who created one
+
+```sql
+-- live anonymous links, newest first (user_id IS NULL also means "owner deleted", but there is no account deletion yet)
+SELECT short_code, original_url, created_at, expires_at
+FROM urls
+WHERE user_id IS NULL AND is_active AND expires_at > now()
+ORDER BY created_at DESC
+LIMIT 50;
+```
+
+The app logs one `Anonymous link created` line per anonymous link, with its `shortCode` and `requestId`; nginx logs the same request with the client IP first and `rid=<requestId>`:
+
+```bash
+# VM, ~/url-shortener
+docker compose logs app --no-log-prefix | grep 'Anonymous link created' | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}'
+jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' ~/anonymous-created-*.jsonl   # lines saved by Turn off anonymous links
+docker compose logs nginx --no-log-prefix | grep 'rid=REQUEST_ID'                                     # the first field is the client IP
+```
+
+The trail goes back only to the last time each container was recreated (see [Logs](#logs)): a link created before the last deploy can be traced only from a saved file. A link that cannot be traced can still be taken down.
+
+Rehearsed on a throwaway local stack (2026-12-10): the query listed the three anonymous links; `jq` found the `requestId` both in the live log and in a saved file, and each led to its nginx line; the takedown above turned an anonymous link from `302` to `410`.
 
 ## Disable an account
 
@@ -723,7 +777,7 @@ docker compose logs nginx --tail 20     # access log: client IP, status, rid=<re
 docker compose logs app --tail 50       # JSON lines; search by requestId
 ```
 
-`rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered. Every container keeps at most three 10 MB log files.
+`rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered. Every container keeps at most three 10 MB log files, and loses them when it is recreated: every deploy recreates the app, and every nginx change recreates nginx.
 
 **Refresh token reuse (a login revoked because a used token came back).** nginx logs every failed refresh as the same `401`; the app writes one WARN line only when a used token is presented again and its whole family is revoked — a stolen token or a client that retried. Expired and unknown tokens log nothing, so a `401` whose `rid` has no app line was one of those.
 
@@ -745,5 +799,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **Simple retention:** 7 daily full backups and 14 days of vault copies; nothing older (no weekly or monthly tiers).
 - **Manual deploys:** a pull request for `docker-compose.versions.yaml`, then `scp` and `up` by hand (B-15).
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
-- **No destination screening:** links are not checked against threat intelligence (B-11). Registration is temporarily closed, so today only the admin's account can create links.
+- **No destination screening:** links are not checked against threat intelligence (B-11). Registration and anonymous creation are both off in production, so today only the admin's account can create links.
+- **Logs stay in the containers:** recreating a container discards its logs, and nothing ships them elsewhere — the app's log starts at the last deploy.
 - **No admin tools:** taking down someone else's link or blocking an account is a manual procedure — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account). There is no suspended state (B-25).

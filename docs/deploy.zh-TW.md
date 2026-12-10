@@ -102,6 +102,8 @@ compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少�
 
 註冊開關不在 `.env` 裡：`docker-compose.prod.yaml` 寫死了 `APP_REGISTRATION_ENABLED: "false"`，所以不管 VM 的 `.env` 寫什麼，註冊都是關的（app 自己的預設也是關）。要暫時重新開放，就改那一行、`scp` 上去，再跑 `docker compose up -d --wait`。改之前先看 B-17：能註冊的人就能在這個網域上建立轉址。
 
+匿名建立也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_ANONYMOUS_LINKS_ENABLED`，不管 VM 的 `.env` 寫什麼（app 自己的預設是關）。要打開，就開一個改那一行的 pull request；要緊急關掉，見[關閉匿名建立](#關閉匿名建立)。
+
 ## 部署新版
 
 部署是一個 pull request，只改 `docker-compose.versions.yaml` 的一行。合併之後，`main` 就寫著正式環境在跑什麼，還原時只靠 `main` 就能重建正式環境。2026 年 12 月以前，版本只存在 VM 的 `.env` 裡：2026-11-30 的演練因此拿了最新的 image，比正式環境新了兩週。
@@ -633,9 +635,37 @@ aws ec2 get-managed-prefix-list-entries --prefix-list-id pl-051a9337dff8b52a4 --
 | Spring Boot 4.1（OSS 支援） | 2027-07-31 | app 不再有免費的安全修補。Dependabot 忽略 Boot 和 springdoc 的 minor（`.github/dependabot.yml`），所以永遠不會提議 4.2：拿掉那兩行 `semver-minor`，在同一個 pull request 裡一起升 Boot 和 springdoc |
 | Healthchecks.io 的 ping URL | 不會到期 | URL 外洩時重新建立那個 check |
 
+## 關閉匿名建立
+
+匿名連結被濫用的速度快過一條一條下架時（一天內好幾筆釣魚檢舉，或 app 每天都出現 `Anonymous link quota exhausted` 警告），就關掉匿名建立。跟退版一樣，先救正式環境，再讓 `main` 跟上：
+
+1. 在 VM 上：
+
+```bash
+# VM
+cd ~/url-shortener
+# 先把建立紀錄存下來：下面重建 app 容器時，它的 log 會一起被丟掉
+docker compose logs app --no-log-prefix | grep 'Anonymous link created' > ~/anonymous-created-$(date -u +%Y%m%dT%H%MZ).jsonl
+sed -i 's/APP_ANONYMOUS_LINKS_ENABLED: "true"/APP_ANONYMOUS_LINKS_ENABLED: "false"/' docker-compose.prod.yaml
+docker compose config | grep APP_ANONYMOUS_LINKS_ENABLED   # "false"
+docker compose up -d --wait                                 # 只會重建 app（約 20–30 秒中斷）
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
+  -H 'Content-Type: application/json' -d '{"originalUrl":"https://example.com/"}'   # 401
+```
+
+回 `201` 代表還開著，而且這個檢查本身就建了一條連結（24 小時內過期）：把它也下架。
+
+2. 當天就讓 `main` 跟上：在 `dev` 做同樣的修改（`fix(config): turn off anonymous links in production`），合併進 `main`。在那之前，`main` 記錄的是「匿名建立開著」，下一次從 `main` 複製 compose 檔——或做一次還原——就會把它打開。
+
+關閉之前建立的連結，會繼續轉址直到過期（最多 24 小時）；被檢舉的那些，用[下架一條連結](#下架一條連結)處理。
+
+已在本機的拋棄式 stack 演練過（2026-12-10），用一個替身檔代替正式站那一行：`sed` 和 `config` 兩行跑在 `docker-compose.prod.yaml` 的副本上；`up` 只重建了 app；匿名 `POST` 從 `201` 變成 `401`，關閉前建立的連結仍然回 `302`。重建之後 app 自己的 log 是空的；先存下來的檔案裡，建立紀錄都還在。
+
 ## 下架一條連結
 
 沒有管理員 API：只有連結的擁有者能停用它。要下架別人的連結（例如收到釣魚檢舉），要在資料庫停用它，**而且**刪掉它的快取 key。已經被快取的連結，就算資料列停用了，也會繼續轉址，直到快取過期（最多 12 小時）。
+
+匿名連結也照這個程序：它沒有擁有者，所以沒有人能透過 API 停用它。不要等它自己過期，那可能要 24 小時。
 
 **先在密碼管理器的下架紀錄寫一行**：UTC 時間、code、原因、這一節的名稱。最後一項檢查通過後標上 `done`。動手之前就要先寫：做了但沒寫下來的下架，資料庫還原到更早的時間點時就會遺失；寫了但沒做完的，會在還原的重放步驟補完（[還原正式環境](#還原正式環境)第 6 步）。
 
@@ -659,6 +689,30 @@ curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/CODE        # 41
 ```
 
 資料列會留著，code 也永遠不會再被使用（soft delete，P4-04）。已經在本機演練過：只跑 `UPDATE` 時，兩個 code 都還是從快取回 `302`；跑完 `DEL` 之後變成 `410`。
+
+### 匿名連結：列出來、找出建立者
+
+```sql
+-- 還有效的匿名連結，新的在前（user_id IS NULL 也可能是「擁有者被刪了」，但目前沒有刪除帳號的功能）
+SELECT short_code, original_url, created_at, expires_at
+FROM urls
+WHERE user_id IS NULL AND is_active AND expires_at > now()
+ORDER BY created_at DESC
+LIMIT 50;
+```
+
+每建立一條匿名連結，app 就記一行 `Anonymous link created`，帶它的 `shortCode` 和 `requestId`；nginx 也記了同一個請求，開頭是 client IP，後面有 `rid=<requestId>`：
+
+```bash
+# VM，~/url-shortener
+docker compose logs app --no-log-prefix | grep 'Anonymous link created' | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}'
+jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' ~/anonymous-created-*.jsonl   # 〈關閉匿名建立〉存下來的紀錄
+docker compose logs nginx --no-log-prefix | grep 'rid=REQUEST_ID'                                     # 第一個欄位就是 client IP
+```
+
+能追溯的範圍，只到每個容器上一次被重建為止（見 [Log](#log)）：上一次部署之前建立的連結，只能從存下來的檔案追。追不到建立者的連結，照樣可以下架。
+
+已在本機的拋棄式 stack 演練過（2026-12-10）：查詢列出了三條匿名連結；`jq` 在即時的 log 和存下來的檔案裡都找到了 `requestId`，各自對到 nginx 的那一行；上面的下架步驟讓一條匿名連結從 `302` 變成 `410`。
 
 ## 停用帳號
 
@@ -723,7 +777,7 @@ docker compose logs nginx --tail 20     # access log：client IP、狀態碼、r
 docker compose logs app --tail 50       # 每行一個 JSON；用 requestId 搜尋
 ```
 
-nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請求可以從 Cloudflare（Ray ID）一路追到 nginx，再追到 app。`rid=-` 表示 app 根本沒有回應。每個容器最多保留 3 個 10 MB 的 log 檔。
+nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請求可以從 Cloudflare（Ray ID）一路追到 nginx，再追到 app。`rid=-` 表示 app 根本沒有回應。每個容器最多保留 3 個 10 MB 的 log 檔，而且容器一重建就全部消失：每次部署都會重建 app，每次改 nginx 都會重建 nginx。
 
 ## 目前的缺口
 
@@ -732,5 +786,6 @@ nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請�
 - **保留策略很簡單：** 7 份每天的完整備份，加上 14 天的 vault 副本；更舊的都沒有（沒有每週、每月的分層）。
 - **手動部署：** 開一個改 `docker-compose.versions.yaml` 的 pull request，再手動 `scp` 和 `up`（B-15）。
 - **只有一個 instance：** 每次部署、重開機都會短暫中斷；限流額度存在記憶體裡（B-02）。
-- **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。註冊暫時關閉，所以目前只有管理者自己的帳號能建立連結。
+- **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。正式站的註冊和匿名建立都是關的，所以目前只有管理者自己的帳號能建立連結。
+- **log 只存在容器裡：** 容器重建時，它的 log 就跟著消失，也沒有把 log 送到別處——app 的 log 從上一次部署才開始。
 - **沒有管理工具：** 下架別人的連結、封鎖帳號都只能手動操作——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。還沒有停權狀態（B-25）。
