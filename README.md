@@ -10,14 +10,15 @@ A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise back
 
 ## Features
 
-- **Short links**: signed-in users turn a long `http`/`https` URL into a Base62 short code.
-- **Custom aliases**: optionally choose your own alias; the generated short code still works.
+- **Short links**: turn a long `http`/`https` URL into a Base62 short code — signed in, or anonymously when the server allows it.
+- **Anonymous links**: off by default (`app.anonymous-links.enabled`). A request with no `Authorization` header (an invalid or expired token is a `401`, never anonymous) creates a link that expires within 24 hours and cannot take a custom alias. It has no owner, so nobody can see its stats or deactivate it through the API. The whole site creates at most 120 anonymous links in any 24 hours.
+- **Custom aliases**: signed-in users can choose their own alias; the generated short code still works.
 - **Redirect**: anyone can open `/{code}` — short code or alias — and gets a `302` to the original URL.
 - **Accounts**: register and log in with email and password; API calls carry a 15-minute JWT access token, and a refresh token renews it for up to 7 days without the password. Logging out ends that login.
 - **Click analytics**: owners see all-time clicks and daily clicks for the last 7 days (UTC).
-- **Expiration**: a link can carry an `expiresAt` (at most one year ahead; omit it for a link that never expires); after that its redirect returns `410 Gone`.
+- **Expiration**: a link can carry an `expiresAt` (at most one year ahead; a signed-in user can omit it for a link that never expires); after that its redirect returns `410 Gone`.
 - **Deactivation**: owners can deactivate a link; its redirect then returns `410 Gone`, while its click history and its code are kept.
-- **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`).
+- **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`); anonymous creation has its own, stricter limit.
 
 ## Architecture
 
@@ -80,7 +81,7 @@ flowchart LR
 
 - Cloudflare terminates TLS for browsers; the instance's firewall accepts port 443 only from Cloudflare's IP ranges, so nobody can bypass it.
 - nginx takes the client IP from Cloudflare's header only when the connection really comes from Cloudflare, and passes a single trusted value on to the app ([details](#client-ip-behind-the-proxy)).
-- Merging into `main` builds an arm64 image and pushes it to GHCR tagged with the commit; the VM pins that tag in its `.env`.
+- Merging into `main` builds an arm64 image and pushes it to GHCR tagged with the commit; a deploy is a pull request that pins that tag and its digest in `docker-compose.versions.yaml`.
 
 Deploy, rollback and maintenance steps: [`docs/deploy.md`](docs/deploy.md).
 
@@ -175,7 +176,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token and a refresh token (rate-limited) |
 | `POST` | `/api/auth/refresh` | — | `200` | Trade a refresh token for a new pair; the old one stops working, and presenting it again ends that login (rate-limited) |
 | `POST` | `/api/auth/logout` | — | `204` | End the login a refresh token belongs to; also `204` for unknown or already revoked tokens (rate-limited) |
-| `POST` | `/api/urls` | Bearer | `201` | Create a short link; optional `customAlias` and `expiresAt` (at most one year ahead; rate-limited) |
+| `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited) |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated |
 | `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
 | `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again |
@@ -190,13 +191,14 @@ Every error is an RFC 9457 problem detail (`application/problem+json`). Errors w
 | Status | `type` |
 |---|---|
 | `400` | `/problems/validation-error` (adds `errors: [{"field", "detail"}]`), `/problems/unreadable-body`, `/problems/invalid-alias` |
-| `401` | `/problems/invalid-credentials`, `/problems/invalid-refresh-token` (unknown, expired, revoked or reused — one type on purpose) |
+| `401` | `/problems/invalid-credentials`, `/problems/invalid-refresh-token` (unknown, expired, revoked or reused — one type on purpose), `/problems/login-required` (a `customAlias` without signing in) |
 | `403` | `/problems/access-denied`, `/problems/registration-closed` |
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`, `/problems/duplicate-email` |
 | `410` | `/problems/url-expired`, `/problems/url-deactivated` |
+| `429` | `/problems/anonymous-quota-exhausted` (the site-wide anonymous quota is used up; signed-in users are not affected) |
 
-Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), rate limiting (`429`), and `500` — uses `type: about:blank`. `401` keeps its `WWW-Authenticate` header and `429` its `Retry-After` header.
+Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), per-IP rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/anonymous-quota-exhausted` has no `Retry-After` — try again later, or sign in.
 
 ## Design notes
 
@@ -268,11 +270,13 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 
 ## Scope and known limitations
 
-- **Open redirect**: anyone who can register can create links. Registration is off by default (`app.registration.enabled`) and temporarily closed on the live site; destinations are restricted to `http`/`https`, but they are not screened for malicious sites (no blocklist, no warning page). That is out of scope for this project; the likely next step is checking each new destination against a threat-intelligence service such as Google Safe Browsing.
-- **Single instance**: rate-limit buckets live in memory, so limits are per instance.
-- **Operations**: one VM, manual deploys, no database backups and no monitoring yet ([`docs/deploy.md`](docs/deploy.md#known-gaps)).
+- **Open redirect**: anyone who can register can create links, and so can anyone at all while anonymous creation is enabled. Both are off by default (`app.registration.enabled`, `app.anonymous-links.enabled`) and closed on the live site. Destinations are restricted to `http`/`https` but not screened for malicious sites (no blocklist, no warning page). Anonymous abuse is bounded rather than prevented: a link lives at most 24 hours, one IP (an IPv6 /64) can create at most 29 a day and the whole site 120, and a reported link is taken down by hand ([`docs/deploy.md`](docs/deploy.md#take-down-a-link)). Checking each new destination against a threat-intelligence service such as Google Safe Browsing is the likely next step.
+- **Shared domain**: short links live on a subdomain of a personal domain. If an anonymous link is used for phishing and a blocklist flags the domain, other services on it may be flagged too. A domain used only for short links would contain that; but moving means the old links must keep working on the old domain, so the move waits until the domain is first flagged.
+- **Single instance**: rate-limit buckets and the site-wide anonymous quota live in memory, so limits are per instance — a second instance would double them.
+- **Operations**: one VM and manual deploys; backups (continuous WAL archiving plus a daily full backup) and alerts exist, but no metrics or dashboards ([`docs/deploy.md`](docs/deploy.md#known-gaps)).
 - **Redis is required** for redirects: if it is down, redirects fail instead of falling back to the database.
 - **Access tokens cannot be revoked**: they are checked by signature and expiry only, so one keeps working for up to 15 minutes after logout or after an account is locked.
 - **Refresh tokens travel in the JSON body**: fine for API clients; a browser front end would normally keep them in an `HttpOnly` cookie, which brings CSRF protection back into scope (it is off today).
 - **No CORS configuration**: browser apps on another origin cannot call the API yet.
+- **Anonymous links have no marker of their own**: `user_id IS NULL` means either an anonymous link or a link whose owner was deleted (`ON DELETE SET NULL`). There is no account deletion yet, so today it always means anonymous; account deletion, or counting anonymous links in the database, will need a column of their own.
 - Not yet built: purging expired links, listing your own links, logging out every device, non-enumerable short codes.

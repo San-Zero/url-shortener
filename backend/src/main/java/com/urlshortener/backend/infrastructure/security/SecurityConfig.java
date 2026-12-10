@@ -1,5 +1,6 @@
 package com.urlshortener.backend.infrastructure.security;
 
+import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.config.RefreshTokenProperties;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.endpoint.web.WebServerNamespace;
@@ -7,17 +8,26 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 @Configuration
-@EnableConfigurationProperties({RateLimitProperties.class, JwtProperties.class, RefreshTokenProperties.class})
+@EnableConfigurationProperties({
+    RateLimitProperties.class,
+    JwtProperties.class,
+    RefreshTokenProperties.class,
+    AnonymousLinkProperties.class
+})
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -30,6 +40,10 @@ public class SecurityConfig {
     // 預設 false：yaml 少了這行時 fail closed（springdoc 自己的預設是開，兩者刻意不同）
     @Value("${springdoc.api-docs.enabled:false}")
     private boolean apiDocsEnabled;
+
+    // 預設 false：yaml 少了這行時 fail closed
+    @Value("${app.anonymous-links.enabled:false}")
+    private boolean anonymousLinksEnabled;
 
     public SecurityConfig(
             JwtTokenProvider jwtTokenProvider,
@@ -59,6 +73,13 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.GET, "/{shortCode:" + shortCodePattern + "}")
                             .permitAll();
                     auth.requestMatchers(HttpMethod.POST, "/api/auth/**").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/urls").access((authentication, context) -> {
+                        Authentication a = authentication.get();
+                        boolean loggedIn = !(a instanceof AnonymousAuthenticationToken) && a.isAuthenticated();
+                        boolean anonymousAllowed = anonymousLinksEnabled
+                                && context.getRequest().getHeader(HttpHeaders.AUTHORIZATION) == null;
+                        return new AuthorizationDecision(loggedIn || anonymousAllowed);
+                    });
                     auth.anyRequest().authenticated();
                 })
                 .exceptionHandling(

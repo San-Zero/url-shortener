@@ -1,31 +1,44 @@
 package com.urlshortener.backend.application.service;
 
+import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
+import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
+import com.urlshortener.backend.domain.exception.LoginRequiredException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
+import com.urlshortener.backend.domain.port.AnonymousLinkQuota;
 import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
+import java.time.Clock;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+@Slf4j
 @Service
 public class UrlService {
 
     private final UrlRepository urlRepository;
     private final UserService userService;
     private final UrlCache urlCache;
+    private final Clock clock;
+    private final AnonymousLinkProperties anonymousLinkProperties;
+    private final AnonymousLinkQuota anonymousLinkQuota;
+    private final AtomicLong anonymousQuotaRefusedCount = new AtomicLong();
+
     private static final Set<String> RESERVED = Set.of(
             "error",
             "actuator",
@@ -44,20 +57,35 @@ public class UrlService {
             "assets",
             "docs");
 
-    public UrlService(UrlRepository urlRepository, UserService userService, UrlCache urlCache) {
+    public UrlService(
+            UrlRepository urlRepository,
+            UserService userService,
+            UrlCache urlCache,
+            Clock clock,
+            AnonymousLinkProperties anonymousLinkProperties,
+            AnonymousLinkQuota anonymousLinkQuota) {
         this.urlRepository = urlRepository;
         this.userService = userService;
         this.urlCache = urlCache;
+        this.clock = clock;
+        this.anonymousLinkProperties = anonymousLinkProperties;
+        this.anonymousLinkQuota = anonymousLinkQuota;
     }
 
     @Transactional
     public CreateUrlResponse generateShortUrl(CreateUrlRequest request, String email) {
-        Long userId = userService.getAuthenticatedUser(email).getId();
+        boolean isAnonymous = email == null;
+        Long userId =
+                isAnonymous ? null : userService.getAuthenticatedUser(email).getId();
 
         String alias =
                 (request.getCustomAlias() == null || request.getCustomAlias().isBlank())
                         ? null
                         : request.getCustomAlias();
+
+        if (isAnonymous && alias != null) {
+            throw new LoginRequiredException("Custom alias requires login. Please log in to create a custom alias.");
+        }
 
         if (alias != null && RESERVED.contains(alias)) {
             throw new InvalidAliasException("Alias " + alias + " is reserved and cannot be used");
@@ -65,6 +93,17 @@ public class UrlService {
 
         if (alias != null && (urlRepository.existsByCustomAlias(alias) || urlRepository.existsByShortCode(alias))) {
             throw new DuplicateAliasException("Alias " + alias + " is already taken");
+        }
+
+        // 排在 alias 檢查之後：注定被拒絕的請求不扣額度；排在 nextId 之前：額度用完時被拒絕的請求不碰 DB
+        // 只在第 1 次和每 1000 次 log，否則 log 的量由攻擊者決定
+        if (isAnonymous && !anonymousLinkQuota.tryAcquire()) {
+            long n = anonymousQuotaRefusedCount.incrementAndGet();
+            if (n == 1 || n % 1000 == 0) {
+                log.warn("Anonymous link quota exhausted, refused since startup: {}", n);
+            }
+            throw new AnonymousQuotaExhaustedException(
+                    "Anonymous link creation has reached its limit for now. Please try again later.");
         }
 
         long id = urlRepository.nextId();
@@ -85,13 +124,14 @@ public class UrlService {
             shortCode = Base62Encoder.encode(id);
         }
 
+        ZonedDateTime now = ZonedDateTime.now(clock);
         Url url = Url.builder()
                 .id(id)
                 .originalUrl(request.getOriginalUrl())
                 .customAlias(alias)
                 .userId(userId)
-                .createdAt(ZonedDateTime.now())
-                .expiresAt(request.getExpiresAt())
+                .createdAt(now)
+                .expiresAt(isAnonymous ? anonymousExpiresAt(now, request.getExpiresAt()) : request.getExpiresAt())
                 .shortCode(shortCode)
                 .build();
 
@@ -103,6 +143,15 @@ public class UrlService {
                 throw new DuplicateAliasException("Alias " + alias + " is already taken", e);
             }
             throw e;
+        }
+
+        // 只記匿名：登入者的連結有 user_id。被檢舉時用 shortCode 找到這行的 requestId，再對到 nginx log 的 rid= 取得 IP
+        // 每次都記：走到這裡的匿名請求都已通過 anonymousLinkQuota，總數有上限
+        if (isAnonymous) {
+            log.atInfo()
+                    .setMessage("Anonymous link created")
+                    .addKeyValue("shortCode", result.getShortCode())
+                    .log();
         }
 
         return CreateUrlResponse.builder()
@@ -157,5 +206,14 @@ public class UrlService {
 
     private boolean isTaken(String code) {
         return RESERVED.contains(code) || urlRepository.existsByCustomAlias(code);
+    }
+
+    private ZonedDateTime anonymousExpiresAt(ZonedDateTime now, ZonedDateTime requested) {
+        ZonedDateTime latestAllowed = now.plus(anonymousLinkProperties.ttl());
+        if (requested == null || requested.isAfter(latestAllowed)) {
+            return latestAllowed;
+        } else {
+            return requested;
+        }
     }
 }

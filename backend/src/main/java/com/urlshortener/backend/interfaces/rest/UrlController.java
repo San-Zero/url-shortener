@@ -30,6 +30,26 @@ public class UrlController {
     }
 
     @ResponseStatus(HttpStatus.CREATED)
+    @Operation(
+            summary = "建立短網址",
+            description = "登入可有可無。不帶 Authorization 是匿名建立：要伺服器打開 app.anonymous-links.enabled，"
+                    + "連結最長存活 24 小時（expiresAt 送得更晚會被縮短），不能用 customAlias。")
+    @ApiResponse(
+            responseCode = "401",
+            description = "沒有有效的身分，都帶 WWW-Authenticate: Bearer：Authorization 的 token 無效或過期、"
+                    + "匿名建立沒有打開（about:blank）；匿名送了 customAlias（/problems/login-required）",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "429",
+            description = "建立太頻繁：同一個來源超過限流（about:blank，帶 Retry-After 秒數）；"
+                    + "全站的匿名額度用完（/problems/anonymous-quota-exhausted，沒有 Retry-After，登入後建立不受影響）",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @ApiResponse(
             responseCode = "400",
             description = "請求無效，以 type 區分：/problems/validation-error（欄位驗證失敗，見 errors）、"
@@ -47,7 +67,7 @@ public class UrlController {
                             schema = @Schema(implementation = ProblemSchema.class)))
     @PostMapping
     public CreateUrlResponse createShortUrl(@Valid @RequestBody CreateUrlRequest request, Principal principal) {
-        String email = principal.getName();
+        String email = principal == null ? null : principal.getName();
 
         return urlService.generateShortUrl(request, email);
     }

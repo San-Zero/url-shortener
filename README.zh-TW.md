@@ -10,14 +10,15 @@
 
 ## 功能
 
-- **短網址**：登入的使用者可以把 `http`/`https` 長網址轉成 Base62 的 short code。
-- **自訂 alias**：可以自己取一個 alias；系統產生的 short code 仍然可以用。
+- **短網址**：把 `http`/`https` 長網址轉成 Base62 的 short code——登入後建立，或在伺服器允許時匿名建立。
+- **匿名連結**：預設關閉（`app.anonymous-links.enabled`）。沒帶 `Authorization` header 的請求（token 無效或過期是 `401`，絕不會被當成匿名）建立的連結最多 24 小時就過期，也不能自訂 alias。它沒有擁有者，所以沒有人能透過 API 看它的統計或停用它。全站任何 24 小時內最多建立 120 條匿名連結。
+- **自訂 alias**：登入的使用者可以自己取一個 alias；系統產生的 short code 仍然可以用。
 - **轉址**：任何人打開 `/{code}`（short code 或 alias 皆可）都會收到 `302`，轉到原始網址。
 - **帳號**：用 email 和密碼註冊、登入；呼叫 API 時帶上 15 分鐘有效的 JWT access token，並可用 refresh token 換新，最多 7 天不必重新輸入密碼。登出會結束該次登入。
 - **點擊統計**：擁有者可以看到總點擊數，以及近 7 天每天的點擊數（以 UTC 切天）。
-- **到期**：連結可以設定 `expiresAt`（最多 1 年後；不填就永不過期）；過期後轉址回 `410 Gone`。
+- **到期**：連結可以設定 `expiresAt`（最多 1 年後；登入的使用者不填就永不過期）；過期後轉址回 `410 Gone`。
 - **停用**：擁有者可以停用連結；之後轉址回 `410 Gone`，但點擊紀錄和 code 都會保留。
-- **限流**：依 IP 限制建立連結、登入、註冊、換新 token 和登出的頻率（超過回 `429` 並附 `Retry-After`）。
+- **限流**：依 IP 限制建立連結、登入、註冊、換新 token 和登出的頻率（超過回 `429` 並附 `Retry-After`）；匿名建立有自己的、更嚴格的限制。
 
 ## 架構
 
@@ -80,7 +81,7 @@ flowchart LR
 
 - 瀏覽器的 TLS 由 Cloudflare 處理；機器的防火牆只讓 Cloudflare 的 IP 範圍連 443，所以沒有人能繞過它。
 - nginx 只有在連線真的來自 Cloudflare 時，才採用 Cloudflare header 裡的 client IP，再把這一個可信的值交給 app（[細節](#proxy-後面的-client-ip)）。
-- merge 進 `main` 會 build arm64 的 image，以 commit 為 tag 推到 GHCR；VM 在 `.env` 裡指定要跑哪個 tag。
+- merge 進 `main` 會 build arm64 的 image，以 commit 為 tag 推到 GHCR；部署是一個 pull request，在 `docker-compose.versions.yaml` 裡釘住那個 tag 和它的 digest。
 
 部署、退版與維運步驟：[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md)。
 
@@ -175,7 +176,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token 和一個 refresh token（有限流） |
 | `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token 換一組新的；舊的從此失效，再拿出來用會結束該次登入（有限流） |
 | `POST` | `/api/auth/logout` | — | `204` | 結束 refresh token 所屬的那次登入；不存在或已作廢的 token 也回 `204`（有限流） |
-| `POST` | `/api/urls` | Bearer | `201` | 建立短網址；可選 `customAlias` 與 `expiresAt`（最多 1 年後；有限流） |
+| `POST` | `/api/urls` | Bearer，可省略 | `201` | 建立短網址；可選 `customAlias`（限登入）與 `expiresAt`（最多 1 年後；匿名連結最多 24 小時就過期，`expiresAt` 更晚會被縮短到 24 小時）。不帶 token 只在匿名建立開啟時可用（有限流） |
 | `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410` |
 | `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
 | `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204` |
@@ -190,13 +191,14 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | 狀態碼 | `type` |
 |---|---|
 | `400` | `/problems/validation-error`（另含 `errors: [{"field", "detail"}]`）、`/problems/unreadable-body`、`/problems/invalid-alias` |
-| `401` | `/problems/invalid-credentials`、`/problems/invalid-refresh-token`（不存在、過期、已作廢、重複使用——刻意只用一種） |
+| `401` | `/problems/invalid-credentials`、`/problems/invalid-refresh-token`（不存在、過期、已作廢、重複使用——刻意只用一種）、`/problems/login-required`（沒登入卻帶了 `customAlias`） |
 | `403` | `/problems/access-denied`、`/problems/registration-closed` |
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`、`/problems/duplicate-email` |
 | `410` | `/problems/url-expired`、`/problems/url-deactivated` |
+| `429` | `/problems/anonymous-quota-exhausted`（全站的匿名額度用完了；登入的使用者不受影響） |
 
-其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、限流（`429`）、以及 `500`——都用 `type: about:blank`。`401` 保留 `WWW-Authenticate` header，`429` 保留 `Retry-After` header。
+其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、依 IP 的限流（`429`）、以及 `500`——都用 `type: about:blank`。這種 `401` 保留 `WWW-Authenticate` header，這種 `429` 保留 `Retry-After` header。`/problems/login-required` 也帶 `WWW-Authenticate: Bearer`；`/problems/anonymous-quota-exhausted` 沒有 `Retry-After`——稍後再試，或登入後建立。
 
 ## 設計筆記
 
@@ -268,11 +270,13 @@ user ──► Cloudflare ──► nginx ────────────�
 
 ## 範圍與已知限制
 
-- **Open redirect**：能註冊的人就能建立連結。註冊預設關閉（`app.registration.enabled`），線上版暫時不開放；目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。這超出本專案範圍；可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
-- **只支援單一 instance**：限流的 bucket 存在記憶體裡，所以限制是以 instance 為單位。
-- **維運**：只有一台 VM、手動部署，目前沒有資料庫備份，也沒有監控（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
+- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`），線上版也都沒開。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
+- **共用網域**：短網址放在個人網域的子網域上。如果有人拿匿名連結釣魚、網域被黑名單標記，同一個網域上的其他服務也可能一起被標記。只給短網址用的專用網域可以把影響關在裡面；但搬過去之後，舊的連結還得在舊網域上繼續能用，所以等網域第一次被標記時再搬。
+- **只支援單一 instance**：限流的 bucket 和全站的匿名額度都存在記憶體裡，所以限制是以 instance 為單位——多一台 instance，限制就變成兩倍。
+- **維運**：只有一台 VM、手動部署；有備份（持續的 WAL 歸檔加上每日完整備份）和告警，但沒有 metrics 和儀表板（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
 - **轉址必須有 Redis**：Redis 掛掉時，轉址會失敗，不會退回查資料庫。
 - **access token 無法作廢**：驗證只看簽章和到期時間，所以登出或帳號被鎖之後，最多還能用 15 分鐘。
 - **refresh token 放在 JSON body 傳遞**：對 API client 沒問題；瀏覽器前端通常會改放在 `HttpOnly` cookie，那時就要處理 CSRF（目前是關閉的）。
 - **沒有 CORS 設定**：其他來源（origin）上的瀏覽器應用程式目前無法呼叫這個 API。
+- **匿名連結沒有自己的標記**：`user_id IS NULL` 可能是匿名連結，也可能是擁有者被刪掉的連結（`ON DELETE SET NULL`）。目前沒有刪除帳號的功能，所以現在一律代表匿名；要做刪除帳號，或改在資料庫裡計算匿名連結數量時，得先加一個專用的欄位。
 - 尚未實作：清除過期連結、列出自己的連結、登出所有裝置、不可列舉的 short code。

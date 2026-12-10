@@ -31,7 +31,23 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
                 // 規則還在：全域要求 bearerAuth
                 .andExpect(jsonPath("$.security[0].bearerAuth").exists())
                 // 受保護的 endpoint 沒有自己蓋掉規則（全域＋排除：只有公開的才標）
-                .andExpect(jsonPath("$.paths['/api/urls'].post.security").doesNotExist());
+                .andExpect(jsonPath("$.paths['/api/urls/{code}/stats'].get.security")
+                        .doesNotExist());
+    }
+
+    @Test
+    void createShortUrl_shouldDocumentLoginAsOptional() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                // {}：不認證也可以；bearerAuth：帶 token 也可以——滿足其中一個就行
+                .andExpect(
+                        jsonPath("$.paths['/api/urls'].post.security.length()").value(2))
+                .andExpect(jsonPath("$.paths['/api/urls'].post.security[0]").isEmpty())
+                .andExpect(jsonPath("$.paths['/api/urls'].post.security[1].bearerAuth")
+                        .exists())
+                .andExpect(
+                        jsonPath("$.paths['/api/urls'].post.responses['401']").exists())
+                .andExpect(
+                        jsonPath("$.paths['/api/urls'].post.responses['429']").exists());
     }
 
     @ParameterizedTest
@@ -50,6 +66,7 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
 
     @ParameterizedTest
     @CsvSource({
+        "/api/urls, post, 201",
         "/api/auth/login, post, 200",
         "/api/urls/{code}/stats, get, 200",
         "/api/auth/refresh, post, 200",
