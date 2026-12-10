@@ -139,7 +139,10 @@ cd ~/url-shortener
 docker compose config --images | grep ghcr       # docker-compose.versions.yaml 裡 app 和 postgres 那兩行
 docker compose pull app
 docker compose up -d --wait                       # 只會重建 app（約 20–30 秒中斷）
+docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep app   # 第 2 步那一行 image，(healthy)
 ```
+
+最後一行看的是正在跑的 image，不是檔案裡寫的那個。新版本對第 5 步各項檢查的回應和舊版一樣時，第 5 步分不出兩者：2026 年 12 月有一次在部署 PR 合併之前就從 `main` 複製了檔案，app 用舊 image 重建，第 5 步的檢查照樣全部通過。
 
 如果這次合併也改了 `docker/nginx/`、`ops/backup/` 底下的檔案或其他 compose 檔，也要一起複製：見〈改了 nginx、compose 或 ops 檔〉。
 
@@ -583,6 +586,7 @@ sudo systemctl start url-shortener-backup.service                      # 先做�
 docker compose config --images | grep postgres                         # 新的那一行
 docker compose pull postgres
 docker compose up -d --wait postgres                                   # 重啟 PostgreSQL：幾秒鐘的錯誤
+docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep postgres   # 新的那一行 image，(healthy)
 docker compose exec -u postgres postgres pgbackrest check
 ```
 

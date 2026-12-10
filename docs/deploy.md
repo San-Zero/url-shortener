@@ -139,7 +139,10 @@ cd ~/url-shortener
 docker compose config --images | grep ghcr       # the app and postgres lines of docker-compose.versions.yaml
 docker compose pull app
 docker compose up -d --wait                       # recreates the app only (~20-30 s of downtime)
+docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep app   # the image line from step 2, (healthy)
 ```
+
+The last line shows the image that is running, not the one the files name. Step 5 cannot tell the two apart whenever the new version answers its checks the same way as the old one: in December 2026 the files were copied from `main` before the deploy pull request was merged, the app was recreated on the old image, and every check in step 5 still passed.
 
 If the merge also changed files under `docker/nginx/` or `ops/backup/`, or another compose file, copy them too: [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files).
 
@@ -583,6 +586,7 @@ sudo systemctl start url-shortener-backup.service                      # a fresh
 docker compose config --images | grep postgres                         # the new line
 docker compose pull postgres
 docker compose up -d --wait postgres                                   # restarts PostgreSQL: a few seconds of errors
+docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep postgres   # the new image line, (healthy)
 docker compose exec -u postgres postgres pgbackrest check
 ```
 
