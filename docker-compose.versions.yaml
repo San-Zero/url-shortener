@@ -7,6 +7,6 @@ services:
   app:
     image: ghcr.io/san-zero/url-shortener:sha-5028e1b@sha256:768c3b0d64ce5bf1b538b980de5f56e25a77e27ad461c8f6c54c5a096797dc57
   postgres:
-    image: ghcr.io/san-zero/url-shortener-postgres:sha-6432984@sha256:0c11a7c786b073cdbedc64aed7455f600c54365066d5c5cf3f6040acebe07c2d
+    image: ghcr.io/san-zero/url-shortener-postgres:sha-6060a5e@sha256:51a6d59f6c261d89f32465f49ac42d8bd4fd29fa2c16a4acfe12becee523d765
   vault-copy:
     image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
