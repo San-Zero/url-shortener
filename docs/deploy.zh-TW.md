@@ -150,9 +150,13 @@ curl -sS https://url.sanzero.me/readyz                                    # {"st
 curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/hello     # 302
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth/register \
   -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
+  -H 'Content-Type: application/json' -d '{"originalUrl":"https://example.com/deploy-check"}'           # 401
 ```
 
 要用 GET，不要用 `curl -I`：安全規則對短碼只放行 GET，HEAD 請求會拿到 `401`（B-18）。如果註冊那條回 `201`，代表註冊是開著的，而且剛剛建立了一個帳號——先查出原因，再到 psql 刪掉它（怎麼連線見[下架一條連結](#下架一條連結)）：`DELETE FROM users WHERE email = 'deploy-check@example.com';`。
+
+最後一條是同樣的檢查，對象換成匿名連結：正式站的匿名建立是關的（B-19）。回 `201` 代表匿名建立是開著的——VM 上的檔案和 `main` 寫的不一樣了，而且這條檢查剛剛建了一條連結。先照[關閉匿名建立](#關閉匿名建立)的第 1 步關掉（它會在重建 app 之前先把建立紀錄存下來），再查 VM 為什麼和 `main` 不同；然後下架那條連結（[下架一條連結](#下架一條連結)）：〈匿名連結：列出來、找出建立者〉的查詢會列出它的短碼，它的 `original_url` 是 `https://example.com/deploy-check`。正式站打開匿名建立之後，這條檢查要跟著改：那時回 `201` 會讓每次部署都留下一條連結。
 
 這幾條只檢查 CI 看不到的部分：Cloudflare、origin 憑證、正式環境的 override 和 VM。完整的主要流程已經在 CI 對這個 commit 跑過（`image` 會等 `smoke`），而且不能在這裡跑：正式環境關閉了註冊，`scripts/smoke.sh` 會停在第 1 步、回 `403`；就算註冊開著，每跑一次也會在正式資料庫留下一個帳號和一條連結。
 

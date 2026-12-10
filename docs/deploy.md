@@ -150,9 +150,13 @@ curl -sS https://url.sanzero.me/readyz                                    # {"st
 curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/hello     # 302
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth/register \
   -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
+  -H 'Content-Type: application/json' -d '{"originalUrl":"https://example.com/deploy-check"}'           # 401
 ```
 
 Use GET, not `curl -I`: the security rules permit only GET on short codes, so a HEAD request gets `401` (B-18). If the register check returns `201`, registration is open and an account was just created — find out why, then delete it in psql (see [Take down a link](#take-down-a-link) for how to connect): `DELETE FROM users WHERE email = 'deploy-check@example.com';`.
+
+The last check is the same idea for anonymous links, which are off in production (B-19). A `201` means anonymous creation is on, so the VM's files no longer say what `main` says, and the check has just created a link. Turn it off with step 1 of [Turn off anonymous links](#turn-off-anonymous-links), which saves the creation lines before the app is recreated, and find out why the VM differed. Then take the link down ([Take down a link](#take-down-a-link)): the query in [Anonymous links](#anonymous-links-list-them-find-who-created-one) shows its code, and its `original_url` is `https://example.com/deploy-check`. Once anonymous links are turned on in production, this check must change: a `201` there would leave a link on every deploy.
 
 These checks cover only what CI cannot see: Cloudflare, the origin certificate, the production override and the VM. The full main flow already ran against this commit in CI (`image` waits for `smoke`), and it must not run here: registration is closed in production, so `scripts/smoke.sh` would stop at step 1 with `403` — and even with registration open, every run would leave an account and a link in the production database.
 
