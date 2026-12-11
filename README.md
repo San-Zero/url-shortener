@@ -177,6 +177,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/refresh` | — | `200` | Trade a refresh token for a new pair; the old one stops working, and presenting it again ends that login (rate-limited) |
 | `POST` | `/api/auth/logout` | — | `204` | End the login a refresh token belongs to; also `204` for unknown or already revoked tokens (rate-limited) |
 | `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited) |
+| `GET` | `/api/urls` | Bearer | `200` | List your own links, deactivated and expired ones included: `?page=0&size=20&sort=created&direction=desc` (all optional, defaults shown; `size` 1–100). Returns `{items, page, size, total, totalPages}`; a page past the last one is `200` with empty `items` |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated |
 | `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
 | `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again |
@@ -279,4 +280,4 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 - **Refresh tokens travel in the JSON body**: fine for API clients; a browser front end would normally keep them in an `HttpOnly` cookie, which brings CSRF protection back into scope (it is off today).
 - **No CORS configuration**: browser apps on another origin cannot call the API yet.
 - **Anonymous links have no marker of their own**: `user_id IS NULL` means either an anonymous link or a link whose owner was deleted (`ON DELETE SET NULL`). There is no account deletion yet, so today it always means anonymous; account deletion, or counting anonymous links in the database, will need a column of their own.
-- Not yet built: purging expired links, listing your own links, logging out every device, non-enumerable short codes.
+- Not yet built: purging expired links, logging out every device, non-enumerable short codes.

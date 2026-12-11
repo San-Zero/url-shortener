@@ -177,6 +177,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token 換一組新的；舊的從此失效，再拿出來用會結束該次登入（有限流） |
 | `POST` | `/api/auth/logout` | — | `204` | 結束 refresh token 所屬的那次登入；不存在或已作廢的 token 也回 `204`（有限流） |
 | `POST` | `/api/urls` | Bearer，可省略 | `201` | 建立短網址；可選 `customAlias`（限登入）與 `expiresAt`（最多 1 年後；匿名連結最多 24 小時就過期，`expiresAt` 更晚會被縮短到 24 小時）。不帶 token 只在匿名建立開啟時可用（有限流） |
+| `GET` | `/api/urls` | Bearer | `200` | 列出自己的短網址，停用與過期的也列：`?page=0&size=20&sort=created&direction=desc`（都可省略，寫的是預設值；`size` 1–100）。回 `{items, page, size, total, totalPages}`；超過最後一頁回 `200` 和空的 `items` |
 | `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410` |
 | `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
 | `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204` |
@@ -279,4 +280,4 @@ user ──► Cloudflare ──► nginx ────────────�
 - **refresh token 放在 JSON body 傳遞**：對 API client 沒問題；瀏覽器前端通常會改放在 `HttpOnly` cookie，那時就要處理 CSRF（目前是關閉的）。
 - **沒有 CORS 設定**：其他來源（origin）上的瀏覽器應用程式目前無法呼叫這個 API。
 - **匿名連結沒有自己的標記**：`user_id IS NULL` 可能是匿名連結，也可能是擁有者被刪掉的連結（`ON DELETE SET NULL`）。目前沒有刪除帳號的功能，所以現在一律代表匿名；要做刪除帳號，或改在資料庫裡計算匿名連結數量時，得先加一個專用的欄位。
-- 尚未實作：清除過期連結、列出自己的連結、登出所有裝置、不可列舉的 short code。
+- 尚未實作：清除過期連結、登出所有裝置、不可列舉的 short code。
