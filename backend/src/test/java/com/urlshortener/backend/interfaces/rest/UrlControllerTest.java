@@ -26,6 +26,9 @@ import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWri
 import java.time.ZonedDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -129,6 +132,61 @@ public class UrlControllerTest {
                 .andExpect(jsonPath("$.total").value(21))
                 .andExpect(jsonPath("$.totalPages").value(2))
                 .andExpect(jsonPath("$.length()").value(5));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"asc", "ASC", "Asc"})
+    void listUrls_shouldAcceptDirectionInAnyCase(String direction) throws Exception {
+        mockMvc.perform(get("/api/urls")
+                        .param("sort", "created")
+                        .param("direction", direction)
+                        .principal(() -> "test@example.com"))
+                .andExpect(status().isOk());
+        verify(urlService).listUrls("test@example.com", new PageQuery(0, 20, SortField.CREATED, SortDirection.ASC));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"page, 0", "size, 1", "size, 100"})
+    void listUrls_shouldReturn200_whenParamIsOnTheBoundary(String param, String value) throws Exception {
+        mockMvc.perform(get("/api/urls").param(param, value).principal(() -> "test@example.com"))
+                .andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"page, -1", "size, 0", "size, 101"})
+    void listUrls_shouldReturn400_whenParamIsOutOfRange(String param, String value) throws Exception {
+        mockMvc.perform(get("/api/urls").param(param, value).principal(() -> "test@example.com"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("/problems/validation-error"))
+                .andExpect(jsonPath("$.errors.length()").value(1))
+                .andExpect(jsonPath("$.errors[0].field").value(param));
+    }
+
+    @Test
+    void listUrls_shouldReturnEveryViolation_whenPageAndSizeAreBothOutOfRange() throws Exception {
+        mockMvc.perform(get("/api/urls")
+                        .param("size", "1000")
+                        .param("page", "-1")
+                        .principal(() -> "test@example.com"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.length()").value(2))
+                .andExpect(jsonPath("$.errors[0].field").value("page"))
+                .andExpect(jsonPath("$.errors[0].detail").value("must be greater than or equal to 0"))
+                .andExpect(jsonPath("$.errors[1].field").value("size"))
+                .andExpect(jsonPath("$.errors[1].detail").value("must be less than or equal to 100"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"page, abc", "size, 1.5", "sort, originalUrl", "direction, nope"})
+    void listUrls_shouldReturn400WithoutEchoingTheValue_whenParamHasTheWrongType(String param, String value)
+            throws Exception {
+        mockMvc.perform(get("/api/urls").param(param, value).principal(() -> "test@example.com"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("/problems/validation-error"))
+                .andExpect(jsonPath("$.detail").value("Request validation failed"))
+                .andExpect(jsonPath("$.errors.length()").value(1))
+                .andExpect(jsonPath("$.errors[0].field").value(param))
+                .andExpect(jsonPath("$.errors[0].detail").value("has the wrong type"));
     }
 
     @Test

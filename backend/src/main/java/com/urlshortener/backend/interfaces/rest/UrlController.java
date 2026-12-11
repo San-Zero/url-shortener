@@ -12,6 +12,8 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.security.Principal;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -80,10 +82,12 @@ public class UrlController {
 
     @GetMapping
     public UrlListResponse listUrls(
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @RequestParam(defaultValue = "created") SortField sort,
+            @RequestParam(defaultValue = "desc") SortDirection direction,
             Principal principal) {
-        PageQuery query = new PageQuery(page, size, SortField.CREATED, SortDirection.DESC);
+        PageQuery query = new PageQuery(page, size, sort, direction);
         return urlService.listUrls(principal.getName(), query);
     }
 
