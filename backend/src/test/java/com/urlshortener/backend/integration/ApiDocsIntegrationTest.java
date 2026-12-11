@@ -67,6 +67,7 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
     @ParameterizedTest
     @CsvSource({
         "/api/urls, post, 201",
+        "/api/urls, get, 200",
         "/api/auth/login, post, 200",
         "/api/urls/{code}/stats, get, 200",
         "/api/auth/refresh, post, 200",
@@ -91,6 +92,10 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
                         .exists())
                 .andExpect(jsonPath(
                                 "$.paths['/api/urls'].post.responses['400'].content['application/problem+json'].schema['$ref']")
+                        .value("#/components/schemas/ValidationProblem"))
+                .andExpect(jsonPath(
+                                "$.paths['/api/urls'].get.responses['400'].content['application/problem+json'].schema['$ref']")
                         .value("#/components/schemas/ValidationProblem"));
+        ;
     }
 }

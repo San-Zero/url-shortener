@@ -80,6 +80,16 @@ public class UrlController {
         return urlService.generateShortUrl(request, email);
     }
 
+    @ResponseStatus(HttpStatus.OK) // 執行期本來就是 200；有 @ApiResponse 時不寫，springdoc 會把 200 從文件拿掉
+    @Operation(summary = "列出自己的短網址", description = "分頁，含停用與過期的連結。sort、direction 不分大小寫；超過最後一頁回 200 和空的 items。")
+    @ApiResponse(
+            responseCode = "400",
+            description = "參數不合法（/problems/validation-error，見 errors）：page < 0、size 不在 1–100、"
+                    + "型別錯誤、sort 或 direction 不在允許的值裡",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ValidationProblemSchema.class)))
     @GetMapping
     public UrlListResponse listUrls(
             @RequestParam(defaultValue = "0") @Min(0) int page,
