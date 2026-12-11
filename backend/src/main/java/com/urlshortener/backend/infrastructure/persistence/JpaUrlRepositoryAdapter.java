@@ -1,10 +1,16 @@
 package com.urlshortener.backend.infrastructure.persistence;
 
+import com.urlshortener.backend.domain.model.PageQuery;
+import com.urlshortener.backend.domain.model.PageResult;
+import com.urlshortener.backend.domain.model.SortDirection;
+import com.urlshortener.backend.domain.model.SortField;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.port.UrlRepository;
-import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -37,10 +43,11 @@ public class JpaUrlRepositoryAdapter implements UrlRepository {
     }
 
     @Override
-    public List<Url> findAllByUserId(Long userId) {
-        return springDataUrlRepository.findAllByUserId(userId).stream()
-                .map(this::toDomain)
-                .toList();
+    public PageResult<Url> findByUserId(Long userId, PageQuery query) {
+        Sort sort = Sort.by(toDirection(query.direction()), toProperty(query.sort()));
+        Page<UrlEntity> page =
+                springDataUrlRepository.findByUserId(userId, PageRequest.of(query.page(), query.size(), sort));
+        return new PageResult<>(page.getContent().stream().map(this::toDomain).toList(), page.getTotalElements());
     }
 
     @Override
@@ -77,5 +84,19 @@ public class JpaUrlRepositoryAdapter implements UrlRepository {
                 .expiresAt(entity.getExpiresAt())
                 .isActive(entity.isActive())
                 .build();
+    }
+
+    // 沒有 default：SortField 加了新值，這裡就編譯不過
+    private static String toProperty(SortField field) {
+        return switch (field) {
+            case CREATED -> "id"; // entity 的 Java 欄位名
+        };
+    }
+
+    private static Sort.Direction toDirection(SortDirection direction) {
+        return switch (direction) {
+            case ASC -> Sort.Direction.ASC;
+            case DESC -> Sort.Direction.DESC;
+        };
     }
 }
