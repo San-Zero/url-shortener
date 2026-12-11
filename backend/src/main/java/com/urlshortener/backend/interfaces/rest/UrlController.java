@@ -2,7 +2,11 @@ package com.urlshortener.backend.interfaces.rest;
 
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
+import com.urlshortener.backend.application.dto.UrlListResponse;
 import com.urlshortener.backend.application.service.UrlService;
+import com.urlshortener.backend.domain.model.PageQuery;
+import com.urlshortener.backend.domain.model.SortDirection;
+import com.urlshortener.backend.domain.model.SortField;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -12,10 +16,12 @@ import java.security.Principal;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -70,6 +76,15 @@ public class UrlController {
         String email = principal == null ? null : principal.getName();
 
         return urlService.generateShortUrl(request, email);
+    }
+
+    @GetMapping
+    public UrlListResponse listUrls(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            Principal principal) {
+        PageQuery query = new PageQuery(page, size, SortField.CREATED, SortDirection.DESC);
+        return urlService.listUrls(principal.getName(), query);
     }
 
     @ResponseStatus(HttpStatus.NO_CONTENT)
