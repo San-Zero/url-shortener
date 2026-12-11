@@ -31,4 +31,14 @@ public class MigrationIntegrationTest extends IntegrationTestBase {
         assertThat(result).anySatisfy(def -> assertThat(def).endsWith("USING btree (family_id)"));
         assertThat(result).anySatisfy(def -> assertThat(def).endsWith("USING btree (user_id)"));
     }
+
+    // 守 GET /api/urls 的 WHERE user_id = ? ORDER BY id 與 count(*)，也給外鍵 ON DELETE SET NULL 用
+    // （PostgreSQL 不會替外鍵自動建 index）。比對定義：欄位順序寫反要紅。
+    @Test
+    public void urls_shouldHaveIndexOnUserIdThenId() {
+        String sql = "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'urls'";
+        List<String> result = jdbcTemplate.queryForList(sql, String.class);
+
+        assertThat(result).anySatisfy(def -> assertThat(def).endsWith("USING btree (user_id, id)"));
+    }
 }
