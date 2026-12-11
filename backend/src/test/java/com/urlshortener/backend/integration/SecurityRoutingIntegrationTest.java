@@ -69,8 +69,9 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
 
     /**
      * API 面必須受保護。
-     * 注意：UrlController 目前沒有任何 GET handler，這裡期望 401 而非 404 ——
-     * 因為 SecurityFilterChain 跑在 DispatcherServlet 之前，請求還沒到路由就被攔下。
+     * 注意：/api/urls/anything 沒有對應的 handler，這裡期望 401 而非 404
+     * 因為 SecurityFilterChain 跑在 DispatcherServlet 之前，請求還沒到路由就被攔下；
+     * 沒登入的人因此探測不到哪些路徑存在。存在的端點（GET /api/urls）由 UrlListIntegrationTest 守。
      */
     @Test
     void getApiUrls_shouldReturn401_whenNoJwt() throws Exception {
