@@ -50,6 +50,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     推理過程留給學習筆記。被否決的做法要講具體（意圖＋後果）。學習者會自己檢查註解讀不讀得懂（P3.5-08 起）。
   - 常要求跳過暖身（P3.6-03 起）。
   - 檢查點常只回「檢查，測試都如預期」、不貼輸出（P4.5-03 五次，其中一次 `check` 其實紅在 `spotlessCheck`）→ 導師每次自己重跑／讀 diff 確認，不要只憑回報往下走。
+    B-04 又一次：回「check 都通過」，導師重跑是 347 綠但 `spotlessJavaCheck` FAILED（IDE 重排了 annotation）。檢查點明寫「貼最後兩行」、`EXPLAIN` 寫「直接貼上來」時，學習者會照貼——要輸出就明說要哪幾行。
   - 會在課中插入別的工作（P4.5-03：先 commit 教學以外的變更）→ 做完明說「回到主線」再接原本的題目。
   - repo 根目錄以外、非 `backend/src` 的檔案常請導師代改（P4.5-04：兩個 workflow 的 SHA、6 份文件——後者是導師給 A／B 選項後選 A「導師寫、學習者審」）；範本裡**建議的註解行常不加**（P4.5-04 兩次：compose、dependabot.yml）→ 提一次就好，理由確定有寫在 commit message 或文件裡。
   - 會直接問沒看懂的輸出或結論（「`000` 是什麼意思」「差別在哪裡？」）——好習慣，也抓到過導師檢查點的缺陷。
@@ -188,7 +189,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 | xhigh | B-23 | rollup 之後 `allTimeClicks` 和 UTC 日桶都不能變；刪除與 rollup 的交易邊界 |
 | xhigh | B-15 | SSH key 放進 secret、port 22 開給 GitHub runner、digest pin 不能退回只用 tag |
 | xhigh | B-26 | 一把鎖管一次登入：每條路徑都要先拿，漏一條不報錯、只會把死結帶回來；也牽動 P4.7-02、P4.7-05 的撤銷語意 |
-| high | B-04、B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-27 | 有取捨但不容易藏著靜默漏洞；B-13 的風險在版本與產品事實，要查文件，想更久幫助不大 |
+| high | B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-27 | 有取捨但不容易藏著靜默漏洞；B-13 的風險在版本與產品事實，要查文件，想更久幫助不大 |
 | medium | B-09 | 純 refactor，JSON key 已被 `jsonPath` 測試釘住，改錯直接紅燈 |
 
 ## 交接紀錄
