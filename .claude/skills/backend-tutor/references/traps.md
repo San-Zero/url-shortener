@@ -474,3 +474,4 @@
   每次 push `dev` 經 `synchronize` 被測到。若學習者日後常在沒開 PR 時 push，再提一次改回 A 或 push 加 `dev`
 - **規則：`dev → main` 一律用「Create a merge commit」（已由 ruleset 強制，只允許 Merge）。** squash 與 GitHub 的 rebase merge 都會產生新 SHA →
   `dev` 與 `main` 歷史分岔，下一次 PR 舊 commit 全部重列並衝突。學習者曾描述「PR + squash 合回 dev 或 main」的流程，已說明差別
+- **CORS 的 `CorsConfigurationSource` bean 名字錯了不報錯（P5-01，2026-12-13 scratchpad 實測，Security 7.1.3）：** `http.cors(Customizer.withDefaults())` 只用**名字**找 bean（`corsConfigurationSource`，`CorsConfigurer.getCorsConfigurationSource`）；名字不對 → 退回 MVC 的 `HandlerMappingIntrospector`（沒有任何設定）→ 預檢回 **200 但沒有任何 `Access-Control-*`**，401 也沒有 `Allow-Origin`，瀏覽器全部擋下。只斷言狀態碼的測試會綠——CORS 測試一定要斷言 header。另外：context 裡只要有 `UrlBasedCorsConfigurationSource` 型別的 bean，Security 7.1 會自動 `http.cors()`（`HttpSecurityConfiguration.applyCorsIfAvailable`）。避開兩者：來源寫成 `SecurityConfig` 的 private 方法（不是 bean），用 `http.cors(cors -> cors.configurationSource(...))` 明確傳入（實測行為與 bean 版相同）。

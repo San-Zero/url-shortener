@@ -112,6 +112,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - P4.7-02：決策表把方案和 token 都叫 A／B／C（token A、B、C 是 Step 1–2 的時間表）→ 學習者連兩次「看不懂」，改編號 1／2／3＋逐步追蹤表一次就懂。**選項的代號不要和題目裡的物件同名。**同堂：說「工作區的改動會跟著切到 `dev`」——`dev` 少了改過那兩個檔的 commit → `git switch` 拒絕；改 `git fetch . main:dev`。**涉及切分支的指令，先看 `git log <目標>..HEAD -- <已修改的檔>` 是否為空。**（兩條都未寫進 `SKILL.md`。）
   - P4.6-02：預告「21 個測試」是照抄 scratchpad 裡 Gradle 印的總數（實際 16）；範本只寫「複製 `MaxUrlLength` 改三處」，沒把 `@Target`／`@Retention` 寫進程式碼 → 學習者漏掉、驗證靜默失效；改壞實驗的預測沒發現 UTC 測試的值剛好落在上限上（兩個紅）。**預期數字從原始碼逐案數，不從工具輸出抄；範本要給完整檔案或明列每一行；設計「只測一個原因」的測試時，檢查它的值有沒有同時落在其他邊界上。**（同樣未寫進 `SKILL.md`。）
   - P4.7-03：Step 4 的 log 範本用了已在 MDC 裡的 key `userId` → 請求帶 access token 時整行 WARN 消失；Step 6 實跑文件指令時才發現。scratch compose 沒改 `image:` 名稱 → 覆寫學習者本機的 image 標籤。**給 log 範本前先查 MDC 有哪些 key；scratch compose project 連 `image:` 一起改名。**（未寫進 `SKILL.md`。）
+  - P5-01：口頭驗收題「改成名字錯的 `@Bean` 哪些測試會紅」的選項寫「只有 `preflight_shouldPass`」，實測是 6 紅（被拒來源也回 200）——學習者照提示選了錯的選項；README 用 replace 插入新節時吃掉了 `### Refresh tokens` 標題（`git diff` 抓到）。**出「哪些會紅」的題目前先跑一次改壞的版本；用 replace 插入時新字串要含原本的錨點。**（未寫進 `SKILL.md`。）
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
@@ -179,7 +180,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
-| xhigh | P5-01、P5-02、P5-04 | CORS allow-list 放寬一點、cookie 屬性或 body 漏改、refresh 沒包鎖——都不報錯，只會變成可被偷的 token、跨子網域的 CSRF 或莫名登出 |
+| xhigh | P5-02、P5-04 | cookie 屬性或 body 漏改、自訂 header 沒加進 CORS 的 `allowedHeaders`、refresh 沒包鎖——都不報錯，只會變成可被偷的 token、跨子網域的 CSRF 或莫名登出 |
 | xhigh | P5-06 | CSP 與安全 header 設錯不報錯、只是沒有作用；新網域的憑證與信任鏈 |
 | high | P5-03、P5-05、P5-07 | 骨架與頁面由導師寫、學習者審；P5-07 照 `CLAUDE.md` 列好的清單 |
 | xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
