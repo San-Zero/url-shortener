@@ -104,6 +104,8 @@ Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION
 
 Anonymous link creation is pinned the same way: `docker-compose.prod.yaml` sets `APP_ANONYMOUS_LINKS_ENABLED`, whatever the VM's `.env` says (the app's own default is off). Turning it on is a pull request that changes that line; turning it off in a hurry is [Turn off anonymous links](#turn-off-anonymous-links).
 
+The frontend's origin is pinned the same way: `docker-compose.prod.yaml` sets `APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"` (the app's own default allows no cross-origin requests at all). Change it only with the frontend's address, and only to exact origins: a wildcard or a trailing slash stops the app at startup, and `localhost` must never be listed here.
+
 ## Deploy a new version
 
 A deploy is a pull request that changes one line of `docker-compose.versions.yaml`. Once it is merged, `main` says what production runs, and a restore can rebuild production from `main` alone. Before December 2026 the version lived only in the VM's `.env`: the 2026-11-30 rehearsal took the newest image instead, two weeks ahead of production.

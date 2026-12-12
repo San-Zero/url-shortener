@@ -201,6 +201,8 @@ Every error is an RFC 9457 problem detail (`application/problem+json`). Errors w
 
 Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), per-IP rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/anonymous-quota-exhausted` has no `Retry-After` — try again later, or sign in.
 
+The one exception is a cross-origin request from an origin, method or header that is not allowed: Spring's `CorsFilter` answers it with a plain-text `403 Invalid CORS request` before anything else runs. Only a client that forges its own `Origin` header can read that body — a browser hides any cross-origin response without `Access-Control-Allow-Origin` from the page — so it is left as it is.
+
 ## Design notes
 
 ### Short code generation
@@ -253,6 +255,14 @@ user ──► Cloudflare ──► nginx ────────────�
 - **Nginx** takes the client IP from `CF-Connecting-IP` only when the connection comes from a Cloudflare IP range, then **overwrites** `X-Forwarded-For` with that single value. Appending instead would let a client on a private network forge its IP, because Tomcat skips private addresses while reading the header from right to left.
 - **The app** sets `server.forward-headers-strategy: native`: Tomcat's `RemoteIpValve` replaces `getRemoteAddr()` with the `X-Forwarded-For` value only when the direct peer is a private address. The app's port is not published, so only Nginx can be that peer. `ForwardedHeadersIntegrationTest` pins this on a real Tomcat (MockMvc never runs Tomcat valves).
 - **Request IDs** flow outward: the app generates one per request and returns it in `X-Request-ID`; Nginx writes it, together with Cloudflare's `CF-Ray`, into its access log. A line there leads to the app's logs without trusting any incoming header.
+
+### Cross-origin requests (CORS)
+
+The frontend will live on its own origin, `https://url-app.sanzero.me`, so the browser asks before its API calls (a preflight `OPTIONS` without the token) and lets the page read a response only when the API allows it.
+
+- **Answered before authentication.** Spring Security's `CorsFilter` runs ahead of rate limiting and the JWT check, answers the preflight itself, and adds the CORS headers before any later filter writes a `401` or `429` — so the frontend can read those errors and their `Retry-After`.
+- **Exact origins only**, from `app.cors.allowed-origins`: empty by default (no cross-origin access at all), pinned to the frontend in `docker-compose.prod.yaml`, `http://localhost:5173` locally through `.env`. A wildcard, a missing scheme or a trailing slash stops the app at startup. Credentials are allowed (the refresh-token cookie), so a pattern such as `https://*.sanzero.me` would let any compromised subdomain read the API with the user's cookie.
+- **Only what the frontend uses:** `/api/**`, `GET`/`POST`/`DELETE`, the `Authorization` and `Content-Type` headers; `X-Request-ID` and `Retry-After` are exposed to JavaScript; browsers may cache a preflight for 2 hours.
 
 ### Refresh tokens
 

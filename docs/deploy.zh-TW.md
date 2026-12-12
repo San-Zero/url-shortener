@@ -104,6 +104,8 @@ compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少�
 
 匿名建立也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_ANONYMOUS_LINKS_ENABLED`，不管 VM 的 `.env` 寫什麼（app 自己的預設是關）。要打開，就開一個改那一行的 pull request；要緊急關掉，見[關閉匿名建立](#關閉匿名建立)。
 
+前端的來源也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"`（app 自己的預設是不允許任何跨來源請求）。只有前端換網址時才改它，而且只寫確切來源：萬用字元或結尾的 `/` 會讓 app 啟動失敗，`localhost` 永遠不能出現在這裡。
+
 ## 部署新版
 
 部署是一個 pull request，只改 `docker-compose.versions.yaml` 的一行。合併之後，`main` 就寫著正式環境在跑什麼，還原時只靠 `main` 就能重建正式環境。2026 年 12 月以前，版本只存在 VM 的 `.env` 裡：2026-11-30 的演練因此拿了最新的 image，比正式環境新了兩週。
