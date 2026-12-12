@@ -15,6 +15,7 @@
 
 ### 有任務追蹤
 
+- 🟠 **前端的 refresh 沒有用 Web Locks 包住 → 同時開兩個分頁就被登出**（前端前置 問題 3，2026-12-12 → **P5-04**）：access token 只在記憶體（每個分頁各一份），refresh cookie 所有分頁共用；兩個分頁同時拿 R1 換新 → 後到的是重放 → `revokeFamily` 連剛發的 R2 一起撤銷 → 兩個分頁都登出。不會報錯，只會被回報「莫名登出」。修法（學習者選）：每次 refresh 都包在 `navigator.locks.request('<同一個名字>', …)` 裡，拿到鎖才送、回應（含 `Set-Cookie`）處理完才放。**已接受的剩餘風險**：伺服器已換新、回應在路上遺失（斷網、請求途中關分頁）→ 瀏覽器還拿著用過的 token → 下次換新被登出；升級條件仍是 B-01 的「使用者回報被誤登出」→ 才考慮後端寬限期。
 - ~~🟠 **P4.7-01：nginx、redis、rclone 三個第三方 image 沒有版本紀錄、也沒有人會更新**（§F1@12-01 → **P4.7-01**）~~ → **P4.7-01 已修（2026-12-02，commits `a344304`、`ea64b32`，PR #29；rclone 1.76.0 經 Dependabot PR #30／#31 部署；筆記 `P4.7-01-third-party-image-pinning.md`）。** 仍有效的地雷：別把 tag 改回浮動的（`1.30-alpine@…`，當下測不出來）；`config --images` 要加 `--profile backup`。原文：`nginx:1.30-alpine`、`redis:7-alpine` 是浮動 tag，`rclone/rclone:1.75.2` 可被重新推送；
   `docker-compose.versions.yaml` 只有 `app`、`postgres`，Dependabot 不讀 compose 檔，runbook 只 `pull app`／`pull postgres`。compose 預設 `pull_policy: missing` → VM 上的 nginx 停在第一次拉下來的版本（對外終結 TLS，卻收不到修補）；
   不帶服務名的 `docker compose pull` 會讓下一次 app 部署順便重建 nginx／redis，舊 digest 沒記、退不回去；CI 的 `smoke` 與還原演練每次拉最新的 → 「`main` 就是正式站」對這三個不成立。

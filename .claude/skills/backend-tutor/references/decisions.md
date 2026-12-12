@@ -519,3 +519,18 @@
   ⑥ **V6 `idx_urls_user_id_id (user_id, id)`**：列表兩個方向、`count(*)`、外鍵 `ON DELETE SET NULL` 共用；普通 `CREATE INDEX`（表小；升級觸發：大到建 index 要好幾秒 → `CONCURRENTLY`，要處理 Flyway 的交易）。學習者自己跑過前後兩輪 `EXPLAIN`。
   ⑦ **`smoke.sh` 不加列表**（B；導師補：smoke 只放 `check` 看不到的；升級觸發：前端「我的連結」頁上線）。README 兩份由導師寫（分工 B）、學習者審。
 
+- **前端放在哪個網址（前端前置 問題 1，2026-12-12 課中定案，學習者拍板；任務編號待問題 4 登記）：** 前端放在獨立子網域 **`url-app.sanzero.me`**；短連結與 API 留在 `url.sanzero.me`（已發出的短連結是公開承諾，不能搬）。
+  - 否決「同網域＋前綴 `/app/...`」與「同網域＋保留字」：nginx 不連資料庫，只能靠路徑字串分辨頁面與短碼；「先問 app、404 才給頁面」擋不住先註冊的 alias（302 原樣轉回 → 釣魚）。保留字還要擋**產生的**短碼：Base62 序號遲早拼出單字（`login` = id 165,899,861，`stats` = 270,503,476；以 `a` 開頭的永遠不會產生，`a` 是 0、前導 0 不寫——B-06 若改成固定長度補位，這條就不成立）。
+  - 否決「前端 `url.sanzero.me`、後端 `url.be.sanzero.me`」：舊短連結要嘛斷、要嘛前端轉單段路徑 → 撞名回來。否決 `url.app.sanzero.me`：第二層子網域不在 Cloudflare 免費 Universal SSL（只涵蓋 `sanzero.me` 與 `*.sanzero.me`），要付費 ACM。選 `url-app`：免費且看得出是哪個專案（學習者理由）。
+  - 代價（接受）：跨來源 → 要 CORS。`SecurityConfig` 現況下預檢 `OPTIONS` 落到 `anyRequest().authenticated()` → 401，真正的請求不會送出；所以預檢要在驗證之前回答，來源用 allow-list（只有 `https://url-app.sanzero.me`＋本機開發來源），`exposedHeaders` 至少 `X-Request-ID`、`Retry-After`。`RateLimitFilter` 的規則都綁方法，`OPTIONS` 不被限流。VM 的 Origin CA 憑證只發給 `url.sanzero.me`：前端若也放這台 nginx，要再發一張（免費）。前端放 VM 還是 Cloudflare Pages 留到拆任務時決定。
+- **token 存放（前端前置 問題 2，2026-12-12 課中定案，學習者拍板「localStorage 太危險，BFF 太重」）：** access token 只放前端的 JavaScript 變數（記憶體）；refresh token 改用 `HttpOnly; Secure; SameSite=Strict; Path=/api/auth` 的 cookie。重新整理頁面時前端先呼叫 refresh 拿新的 access token。
+  - 成立條件（實作時守住）：login 與 refresh 的回應 body **不再帶 `refreshToken`**——留著的話 XSS 從回應就讀得到，HttpOnly 白做；這是 JSON 契約的 breaking change，`scripts/smoke.sh` 改用 curl 的 cookie 檔，README／OpenAPI 一起改。refresh 與 logout 從 cookie 讀 token，並要求一個自訂 header（沒帶 → 401）：HTML 表單送不出自訂 header，`fetch` 帶了就會觸發預檢，而 CORS allow-list 只有 `https://url-app.sanzero.me`——這一道擋同 site 子網域（`blog.sanzero.me` 之類）的 CSRF，`SameSite=Strict` 只擋跨 site。CORS 要允許帶 cookie（allow-credentials＋精確來源，不能 `*`）。Spring Security 的 CSRF token 維持關閉，改用自訂 header 防禦。
+  - 解決與沒解決（學習者追問「2 有確實解決嗎」時列的表）：✅ XSS 帶走 refresh token 離線用 7 天；❌ XSS 讀走記憶體裡的 access token（15 分鐘，只有 BFF 能消掉）；❌ XSS 在分頁開著時借瀏覽器動手——三個選項都擋不住，靠輸出跳脫、套件管理、CSP（前端與 nginx 的任務）；多分頁同時換新是問題 3。
+  - 否決：body＋localStorage（XSS 帶走一次 7 天的登入，關分頁也沒用；OWASP 不建議）；BFF（多一個伺服器元件與 session 儲存，比 2 多得到的只有「15 分鐘 access token 不會被帶走」）。
+  - 實作時再定：cookie 的 `Max-Age`（不設＝關瀏覽器就登出；設成 family 剩餘效期）、logout 清掉 cookie（`Max-Age=0`）、自訂 header 的名稱、cookie 名稱前綴（`__Host-` 要求 `Path=/`，和 `Path=/api/auth` 衝突；同 site 子網域可以替 `.sanzero.me` 寫 cookie）。
+- **多分頁同時換新（前端前置 問題 3，2026-12-12 課中定案，學習者拍板選「前端排隊」，要求記下原因與代價；理由為導師提出的判準，學習者同意）：** 前端用 **Web Locks API** 包住每一次 refresh（所有分頁共用同名的鎖，一次一個；拿到鎖才送，回應的 `Set-Cookie` 處理完才放），後端 **不加寬限期**，B-01「用過的 token 再出現 → 撤銷整個 family」維持原樣。
+  - 為什麼要做：問題 2 之後 access token 在記憶體、每個分頁各一份，每開一個分頁就要 refresh 一次；cookie 共用 → 兩個分頁同時拿同一顆 → 後到的被當重放 → 撤銷會連剛發給前一個分頁的新 token 一起撤（它還有效）→ 兩個分頁都登出。
+  - 原因：誤登出的根源是客戶端同時發送，就在客戶端修；後端的安全不變式（重放即撤銷、沒有寬限期）不為前端問題放寬；寬限期還會讓 N 秒內小偷的重放偵測不到，並且要重驗 P4.7-02、P4.7-05 的鎖與交易時序、改釘住 B-01 的測試。
+  - 代價（接受）：伺服器已換新、回應卻在路上遺失（斷網、請求途中關分頁）→ 瀏覽器還拿著用過的 token → 下次換新被登出。少見；升級條件沿用 B-01：使用者回報被誤登出 → 再考慮後端寬限期（業界：Auth0 Reuse Interval 預設 0 秒、Okta grace period 預設 30 秒）。另一個代價是前端每次 refresh 都多一層鎖，漏包一處不會報錯（見 `traps.md`）。
+  - 否決：後端寬限期（上述代價）；兩個都做（寬限期的代價全收）。
+- **前端分工與任務（前端前置 問題 4，2026-12-12 課中定案，學習者拍板選 C；理由為導師提出的判準，學習者同意）：** 學習者寫 `backend/src` 的一切（鐵律）**和前端的交界層**（P5-04：API client、access token 放記憶體、refresh＋Web Locks、依 problem `type` 分流、`Retry-After`）；導師寫 UI（P5-03 骨架、P5-05 頁面），學習者逐段審；`frontend/` 以外的檔案（CI、nginx、runbook、`smoke.sh`）照 Quality Contract 1 在各任務開課時再問。理由：今天三個決定（cookie、自訂 header、Web Locks）全落在交界層，最值得親手寫；UI 和後端能力無關。否決：A 全部自己寫（時間花在框架與樣式）；B 全由導師寫（交界層沒親手做過）。任務登記為 `analysis.md` 的 **Phase 5 — Frontend**（P5-01～P5-07，放在 Backlog 之前），Backlog 的 Suggested order 改指向它。

@@ -179,6 +179,9 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
+| xhigh | P5-01、P5-02、P5-04 | CORS allow-list 放寬一點、cookie 屬性或 body 漏改、refresh 沒包鎖——都不報錯，只會變成可被偷的 token、跨子網域的 CSRF 或莫名登出 |
+| xhigh | P5-06 | CSP 與安全 header 設錯不報錯、只是沒有作用；新網域的憑證與信任鏈 |
+| high | P5-03、P5-05、P5-07 | 骨架與頁面由導師寫、學習者審；P5-07 照 `CLAUDE.md` 列好的清單 |
 | xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
 | xhigh | B-06 | 要證明 Feistel 是雙射；產出的 code 可能撞到既有 alias（兩者共用命名空間）；已發出的 code 不能變 |
 | xhigh | B-02 | 多台機器下的原子性、Redis 掛掉時 fail open 還是 closed、bucket 的 TTL、退回 Caffeine |
