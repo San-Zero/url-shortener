@@ -2,6 +2,8 @@ package com.urlshortener.backend.infrastructure.security;
 
 import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.config.RefreshTokenProperties;
+import java.time.Duration;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.endpoint.web.WebServerNamespace;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -20,19 +22,24 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @EnableConfigurationProperties({
     RateLimitProperties.class,
     JwtProperties.class,
     RefreshTokenProperties.class,
-    AnonymousLinkProperties.class
+    AnonymousLinkProperties.class,
+    CorsProperties.class
 })
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final RateLimitFilter rateLimitFilter;
     private final ProblemDetailResponseWriter problemWriter;
+    private final CorsProperties corsProperties;
 
     @Value("${app.short-code.pattern}")
     private String shortCodePattern;
@@ -48,8 +55,10 @@ public class SecurityConfig {
     public SecurityConfig(
             JwtTokenProvider jwtTokenProvider,
             RateLimitProperties rateLimitProperties,
-            ProblemDetailResponseWriter problemWriter) {
+            ProblemDetailResponseWriter problemWriter,
+            CorsProperties corsProperties) {
         this.problemWriter = problemWriter;
+        this.corsProperties = corsProperties;
         this.jwtAuthenticationFilter = new JwtAuthenticationFilter(jwtTokenProvider);
         this.rateLimitFilter = new RateLimitFilter(rateLimitProperties, problemWriter);
     }
@@ -61,7 +70,8 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http.csrf(AbstractHttpConfigurer::disable)
+        http.cors(cors -> cors.configurationSource(corsConfigurationSource()))
+                .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> {
                     if (apiDocsEnabled) {
                         auth.requestMatchers(HttpMethod.GET, "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
@@ -89,5 +99,21 @@ public class SecurityConfig {
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
+    }
+
+    // 不是 @Bean：http.cors(withDefaults()) 只用名字找 bean，改了方法名不會報錯、CORS 卻靜靜失效
+    private CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration config = new CorsConfiguration();
+        // 只放確切來源（CorsProperties 在啟動時檢查）；allowCredentials 為 true，不能改用 * 或 allowedOriginPatterns
+        config.setAllowedOrigins(corsProperties.allowedOrigins());
+        config.setAllowedMethods(List.of("GET", "POST", "DELETE"));
+        config.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE));
+        // 沒列在這裡的回應 header，前端 headers.get() 只會拿到 null
+        config.setExposedHeaders(List.of("X-Request-ID", HttpHeaders.RETRY_AFTER));
+        config.setAllowCredentials(true); // P5-02 的 refresh token cookie
+        config.setMaxAge(Duration.ofHours(2)); // Chromium 的上限；更長也只用 2 小時
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", config);
+        return source;
     }
 }
