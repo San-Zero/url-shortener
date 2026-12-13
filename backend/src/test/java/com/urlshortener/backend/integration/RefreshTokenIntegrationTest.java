@@ -15,6 +15,7 @@ import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.port.RefreshTokenRepository;
 import com.urlshortener.backend.infrastructure.persistence.SpringDataUserRepository;
+import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -33,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -40,6 +43,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -48,6 +52,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @AutoConfigureMockMvc
 public class RefreshTokenIntegrationTest extends IntegrationTestBase {
 
+    @SuppressWarnings("SpringJavaInjectionPointsAutowiringInspection")
     @Autowired
     MockMvc mockMvc;
 
@@ -68,6 +73,7 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
 
     private static final String EMAIL = "test@example.com";
     private static final String PASSWORD = "password"; // RegisterRequest 要求至少 8 字元、至多 72 UTF-8 bytes
+    private static final String REFRESH_COOKIE = "__Host-refresh_token";
 
     @BeforeEach
     void setUp() throws Exception {
@@ -83,15 +89,7 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     @Test
     void login_shouldStoreOnlyTheHashOfTheRefreshToken() throws Exception {
         // 先登入取得 refresh token
-        String loginResponse = mockMvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
-                .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-
-        String refreshToken = JsonPath.read(loginResponse, "$.refreshToken");
+        String refreshToken = refreshCookieOf(login());
 
         String sql = "SELECT count(*) FROM refresh_tokens WHERE token_hash = ?";
         assertThat(jdbcTemplate.queryForObject(sql, Integer.class, sha256Hex(refreshToken)))
@@ -103,12 +101,8 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     @Test
     void logout_shouldEndTheWholeLogin_evenWhenAnOlderTokenIsPresented() throws Exception {
         String oldRefresh = loginAndGetRefreshToken();
-        String body = refresh(oldRefresh)
-                .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-        String currentRefresh = JsonPath.read(body, "$.refreshToken");
+        MvcResult refreshed = refresh(oldRefresh).andExpect(status().isOk()).andReturn();
+        String currentRefresh = refreshCookieOf(refreshed);
 
         logout(currentRefresh).andExpect(status().isNoContent()); // an already-used token of the same login
 
@@ -139,13 +133,9 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     void refresh_shouldIssueWorkingAccessToken_andRotateWithinTheSameFamily_withoutReuseWarning(CapturedOutput output)
             throws Exception {
         String oldRefresh = loginAndGetRefreshToken();
-        String body = refresh(oldRefresh)
-                .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-        String newAccess = JsonPath.read(body, "$.accessToken");
-        String newRefresh = JsonPath.read(body, "$.refreshToken");
+        MvcResult refreshed = refresh(oldRefresh).andExpect(status().isOk()).andReturn();
+        String newAccess = JsonPath.read(refreshed.getResponse().getContentAsString(), "$.accessToken");
+        String newRefresh = refreshCookieOf(refreshed);
         assertThat(newRefresh).isNotEqualTo(oldRefresh);
 
         // 新的 access token 真的能用：拿它去建一個短網址
@@ -238,12 +228,8 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     void refresh_shouldRevokeTheWholeFamily_andLogOneWarning_whenUsedTokenIsReplayed(CapturedOutput output)
             throws Exception {
         String oldRefresh = loginAndGetRefreshToken();
-        String body = refresh(oldRefresh)
-                .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-        String newRefresh = JsonPath.read(body, "$.refreshToken");
+        MvcResult refreshed = refresh(oldRefresh).andExpect(status().isOk()).andReturn();
+        String newRefresh = refreshCookieOf(refreshed);
 
         expectInvalidRefreshToken(refresh(oldRefresh)); // 已換過的 token 再用一次
         expectInvalidRefreshToken(refresh(newRefresh)); // 同一個 family 裡的新 token 也跟著失效
@@ -276,22 +262,15 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
 
     @Test
     void refresh_shouldLogOneWarning_whenReplayCarriesAnAccessToken(CapturedOutput output) throws Exception {
-        String body = mockMvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
-                .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-
-        String access = JsonPath.read(body, "$.accessToken");
-        String oldRefresh = JsonPath.read(body, "$.refreshToken");
+        MvcResult login = login();
+        String access = JsonPath.read(login.getResponse().getContentAsString(), "$.accessToken");
+        String oldRefresh = refreshCookieOf(login);
         refresh(oldRefresh).andExpect(status().isOk());
         // 帶 access token → JwtAuthenticationFilter 會把 userId 放進 MDC
         expectInvalidRefreshToken(mockMvc.perform(post("/api/auth/refresh")
                 .header("Authorization", "Bearer " + access)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"refreshToken\":\"" + oldRefresh + "\"}")));
+                .header("X-CSRF-Protection", 1)
+                .cookie(new Cookie(REFRESH_COOKIE, oldRefresh))));
 
         List<String> warnings = reuseWarnings(output);
         assertThat(warnings).hasSize(1);
@@ -312,13 +291,8 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     @Test
     void logout_shouldRevokeTheTokenIssuedByAConcurrentRefresh_whenAnOlderTokenIsPresented() throws Exception {
         String older = loginAndGetRefreshToken();
-        String current = JsonPath.read(
-                refresh(older)
-                        .andExpect(status().isOk())
-                        .andReturn()
-                        .getResponse()
-                        .getContentAsString(),
-                "$.refreshToken");
+        String current =
+                refreshCookieOf(refresh(older).andExpect(status().isOk()).andReturn());
 
         String issuedByConcurrentRefresh =
                 refreshWhileHeldOpen(current, () -> authService.logout(older)); // T1 換新 current，T2 拿舊的 older 登出
@@ -329,13 +303,8 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     @Test
     void refresh_shouldRevokeTheTokenIssuedByAConcurrentRefresh_whenAnOlderTokenIsReplayed() throws Exception {
         String older = loginAndGetRefreshToken();
-        String current = JsonPath.read(
-                refresh(older)
-                        .andExpect(status().isOk())
-                        .andReturn()
-                        .getResponse()
-                        .getContentAsString(),
-                "$.refreshToken");
+        String current =
+                refreshCookieOf(refresh(older).andExpect(status().isOk()).andReturn());
 
         String issuedByConcurrentRefresh = refreshWhileHeldOpen(
                 current,
@@ -431,28 +400,46 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
         assertThat(stillUsable).isZero();
     }
 
-    private String loginAndGetRefreshToken() throws Exception {
-        String body = mockMvc.perform(post("/api/auth/login")
+    // 沒有規則時三個端點都會成功（200／200／204）：帶有效的帳密與 cookie，401 才證明是 header 規則擋下的
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/auth/login", "/api/auth/refresh", "/api/auth/logout"})
+    void refreshCookieEndpoints_shouldReturn401_whenCsrfHeaderIsMissing(String path) throws Exception {
+        String refreshToken = loginAndGetRefreshToken();
+
+        mockMvc.perform(post(path)
+                        .cookie(new Cookie(REFRESH_COOKIE, refreshToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private MvcResult login() throws Exception {
+        return mockMvc.perform(post("/api/auth/login")
+                        .header("X-CSRF-Protection", 1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
+                .andReturn();
+    }
 
-        return JsonPath.read(body, "$.refreshToken");
+    private String loginAndGetRefreshToken() throws Exception {
+        return refreshCookieOf(login());
+    }
+
+    private static String refreshCookieOf(MvcResult result) {
+        return result.getResponse().getCookie(REFRESH_COOKIE).getValue();
     }
 
     private ResultActions logout(String refreshToken) throws Exception {
         return mockMvc.perform(post("/api/auth/logout")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"refreshToken\":\"" + refreshToken + "\"}"));
+                .header("X-CSRF-Protection", 1)
+                .cookie(new Cookie(REFRESH_COOKIE, refreshToken)));
     }
 
     private ResultActions refresh(String refreshToken) throws Exception {
         return mockMvc.perform(post("/api/auth/refresh")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"refreshToken\":\"" + refreshToken + "\"}"));
+                .header("X-CSRF-Protection", 1)
+                .cookie(new Cookie(REFRESH_COOKIE, refreshToken)));
     }
 
     // 讓 refresh(token) 停在「新 token 已插入、還沒 commit」，這段期間執行 competitor，

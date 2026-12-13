@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 public class PasswordNormalizationIntegrationTest extends IntegrationTestBase {
 
+    @SuppressWarnings("SpringJavaInjectionPointsAutowiringInspection")
     @Autowired
     MockMvc mockMvc;
 
@@ -31,6 +32,7 @@ public class PasswordNormalizationIntegrationTest extends IntegrationTestBase {
                 .andExpect(status().isCreated());
 
         mockMvc.perform(post("/api/auth/login")
+                        .header("X-CSRF-Protection", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                                  {"email":"normalization@example.com","password":"%s"}

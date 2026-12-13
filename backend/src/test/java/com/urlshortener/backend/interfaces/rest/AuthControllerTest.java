@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -15,8 +16,11 @@ import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
 import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
+import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -54,7 +58,7 @@ public class AuthControllerTest {
     }
 
     @Test
-    void login_shouldReturnAccessAndRefreshToken() throws Exception {
+    void login_shouldReturnAccessTokenInBody_andRefreshTokenOnlyInSecureCookie() throws Exception {
         when(authService.login(any())).thenReturn(new TokenPair("access-jwt", "refresh-raw", Duration.ofMinutes(1)));
 
         mockMvc.perform(post("/api/auth/login")
@@ -62,52 +66,75 @@ public class AuthControllerTest {
                         .content("{\"email\":\"user@example.com\",\"password\":\"password123\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").value("access-jwt"))
-                .andExpect(jsonPath("$.refreshToken").value("refresh-raw"));
+                // 留在 body 的話，XSS 從回應就讀得到，HttpOnly 白做
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andExpect(cookie().value("__Host-refresh_token", "refresh-raw"))
+                .andExpect(cookie().httpOnly("__Host-refresh_token", true))
+                .andExpect(cookie().secure("__Host-refresh_token", true))
+                .andExpect(cookie().sameSite("__Host-refresh_token", "Strict"))
+                // __Host- 前綴：瀏覽器只收 Path=/ 且沒有 Domain 的，少一個就整個丟掉
+                .andExpect(cookie().path("__Host-refresh_token", "/"))
+                .andExpect(cookie().domain("__Host-refresh_token", (String) null))
+                .andExpect(cookie().maxAge("__Host-refresh_token", 60)); // = stub 的 Duration.ofMinutes(1)
     }
 
     @Test
-    void logout_shouldReturn204WithoutBody() throws Exception {
-        mockMvc.perform(post("/api/auth/logout")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"current-refresh\"}"))
+    void logout_shouldRevokeTheCookiesToken_andClearTheCookie() throws Exception {
+        mockMvc.perform(post("/api/auth/logout").cookie(new Cookie("__Host-refresh_token", "current-refresh")))
                 .andExpect(status().isNoContent())
-                .andExpect(content().string(""));
+                .andExpect(content().string(""))
+                .andExpect(cookie().value("__Host-refresh_token", ""))
+                .andExpect(cookie().maxAge("__Host-refresh_token", 0))
+                // 清除用的 Set-Cookie 也要合乎 __Host- 規則，否則瀏覽器不理它，cookie 會留著
+                .andExpect(cookie().path("__Host-refresh_token", "/"))
+                .andExpect(cookie().secure("__Host-refresh_token", true));
 
         verify(authService).logout("current-refresh");
     }
 
-    @Test
-    void logout_shouldReturn400_whenTokenIsBlank() throws Exception {
-        mockMvc.perform(post("/api/auth/logout")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\" \"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.errors[0].field").value("refreshToken"));
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void logout_shouldReturn204AndClearTheCookie_withoutCallingTheService_whenCookieIsBlank(String value)
+            throws Exception {
+        mockMvc.perform(post("/api/auth/logout").cookie(new Cookie("__Host-refresh_token", value)))
+                .andExpect(status().isNoContent())
+                .andExpect(cookie().maxAge("__Host-refresh_token", 0));
 
         verifyNoInteractions(authService);
     }
 
     @Test
-    void refresh_shouldReturnNewTokenPair() throws Exception {
+    void logout_shouldReturn204AndClearTheCookie_whenCookieIsMissing() throws Exception {
+        mockMvc.perform(post("/api/auth/logout"))
+                .andExpect(status().isNoContent())
+                .andExpect(cookie().maxAge("__Host-refresh_token", 0));
+
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void refresh_shouldReturnNewAccessTokenInBody_andNewRefreshTokenOnlyInSecureCookie() throws Exception {
         when(authService.refresh("old-refresh"))
                 .thenReturn(new TokenPair("new-access", "new-refresh", Duration.ofMinutes(1)));
 
-        mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"old-refresh\"}"))
+        mockMvc.perform(post("/api/auth/refresh").cookie(new Cookie("__Host-refresh_token", "old-refresh")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").value("new-access"))
-                .andExpect(jsonPath("$.refreshToken").value("new-refresh"));
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andExpect(cookie().value("__Host-refresh_token", "new-refresh"))
+                .andExpect(cookie().httpOnly("__Host-refresh_token", true))
+                .andExpect(cookie().secure("__Host-refresh_token", true))
+                .andExpect(cookie().sameSite("__Host-refresh_token", "Strict"))
+                .andExpect(cookie().path("__Host-refresh_token", "/"))
+                .andExpect(cookie().domain("__Host-refresh_token", (String) null))
+                .andExpect(cookie().maxAge("__Host-refresh_token", 60));
     }
 
     @Test
     void refresh_shouldReturn401InvalidRefreshToken_whenTokenIsRejected() throws Exception {
         when(authService.refresh(any())).thenThrow(new InvalidRefreshTokenException());
 
-        mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"bad-refresh\"}"))
+        mockMvc.perform(post("/api/auth/refresh").cookie(new Cookie("__Host-refresh_token", "bad-refresh")))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.type").value("/problems/invalid-refresh-token"))
@@ -116,13 +143,10 @@ public class AuthControllerTest {
     }
 
     @Test
-    void refresh_shouldReturn400_whenTokenIsBlank() throws Exception {
-        mockMvc.perform(post("/api/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\" \"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.errors[0].field").value("refreshToken"));
+    void refresh_shouldReturn401InvalidRefreshToken_withoutCallingTheService_whenCookieIsMissing() throws Exception {
+        mockMvc.perform(post("/api/auth/refresh"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.type").value("/problems/invalid-refresh-token"));
 
         verifyNoInteractions(authService);
     }

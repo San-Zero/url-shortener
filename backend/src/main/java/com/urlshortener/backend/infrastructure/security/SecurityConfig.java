@@ -36,6 +36,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 })
 public class SecurityConfig {
 
+    private static final String CSRF_HEADER = "X-CSRF-Protection";
+
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final RateLimitFilter rateLimitFilter;
     private final ProblemDetailResponseWriter problemWriter;
@@ -82,6 +84,11 @@ public class SecurityConfig {
                             .permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/{shortCode:" + shortCodePattern + "}")
                             .permitAll();
+                    // 讀或寫 refresh cookie 的端點都要列在這裡（CSRF：表單送不出自訂 header）
+                    // 必須在下一行 permitAll 之前，否則永遠比對不到
+                    auth.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    context.getRequest().getHeader(CSRF_HEADER) != null));
                     auth.requestMatchers(HttpMethod.POST, "/api/auth/**").permitAll();
                     auth.requestMatchers(HttpMethod.POST, "/api/urls").access((authentication, context) -> {
                         Authentication a = authentication.get();
@@ -107,7 +114,7 @@ public class SecurityConfig {
         // 只放確切來源（CorsProperties 在啟動時檢查）；allowCredentials 為 true，不能改用 * 或 allowedOriginPatterns
         config.setAllowedOrigins(corsProperties.allowedOrigins());
         config.setAllowedMethods(List.of("GET", "POST", "DELETE"));
-        config.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE));
+        config.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, CSRF_HEADER));
         // 沒列在這裡的回應 header，前端 headers.get() 只會拿到 null
         config.setExposedHeaders(List.of("X-Request-ID", HttpHeaders.RETRY_AFTER));
         config.setAllowCredentials(true); // P5-02 的 refresh token cookie

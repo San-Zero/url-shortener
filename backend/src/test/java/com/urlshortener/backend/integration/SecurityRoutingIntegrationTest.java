@@ -57,6 +57,7 @@ public class SecurityRoutingIntegrationTest extends IntegrationTestBase {
         // ⚠️ 失敗歸因：因為這裡依賴登入，登入本身必須另有測試，
         //    否則登入壞掉時這裡的紅燈會誤導你去查 redirect
         String body = mockMvc.perform(post("/api/auth/login")
+                        .header("X-CSRF-Protection", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isOk())
