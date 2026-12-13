@@ -79,6 +79,7 @@ public class AuthServiceTest {
 
         assertThat(tokenPair.accessToken()).isEqualTo("access_token");
         assertThat(tokenPair.refreshToken()).matches("^[A-Za-z0-9_-]{43}$");
+        assertThat(tokenPair.refreshTokenExpiresIn()).isEqualTo(Duration.ofDays(7));
     }
 
     @Test
@@ -173,6 +174,7 @@ public class AuthServiceTest {
 
         assertThat(pair.accessToken()).isEqualTo("new-access");
         assertThat(pair.refreshToken()).isNotEqualTo(oldRaw).matches("^[A-Za-z0-9_-]{43}$");
+        assertThat(pair.refreshTokenExpiresIn()).isEqualTo(Duration.ofDays(3).plusMinutes(30)); // original expiry - now
 
         ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
         verify(mockRefreshTokenRepository).save(captor.capture());

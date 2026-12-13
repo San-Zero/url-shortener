@@ -15,6 +15,7 @@ import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
 import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -54,7 +55,7 @@ public class AuthControllerTest {
 
     @Test
     void login_shouldReturnAccessAndRefreshToken() throws Exception {
-        when(authService.login(any())).thenReturn(new TokenPair("access-jwt", "refresh-raw"));
+        when(authService.login(any())).thenReturn(new TokenPair("access-jwt", "refresh-raw", Duration.ofMinutes(1)));
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -89,7 +90,8 @@ public class AuthControllerTest {
 
     @Test
     void refresh_shouldReturnNewTokenPair() throws Exception {
-        when(authService.refresh("old-refresh")).thenReturn(new TokenPair("new-access", "new-refresh"));
+        when(authService.refresh("old-refresh"))
+                .thenReturn(new TokenPair("new-access", "new-refresh", Duration.ofMinutes(1)));
 
         mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)

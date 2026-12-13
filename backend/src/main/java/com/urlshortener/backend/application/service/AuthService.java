@@ -13,6 +13,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -119,7 +120,7 @@ public class AuthService {
 
         refreshTokenRepository.save(refreshToken);
 
-        return new TokenPair(accessToken, raw);
+        return new TokenPair(accessToken, raw, Duration.between(now, expiresAt));
     }
 
     // revokeFamily 只改得到語句開始時已 commit 的列，看不到同時進行的 refresh 剛插入的新 token（READ COMMITTED）。
