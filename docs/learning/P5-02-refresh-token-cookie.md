@@ -1,7 +1,7 @@
 # 📚 學習筆記：把 refresh token 搬進 cookie
 
-> **學習日期：** 2026-12-13 – 2026-12-14
-> **涵蓋主題：** P5-02：Set-Cookie 在哪一層組、cookie 的名字與前綴、`Max-Age`、自訂 header 擋 CSRF（名字、放哪、哪些端點）、沒帶 cookie 時的回應、`ResponseCookie`／`@CookieValue`、OpenAPI 描述 header 與 cookie、smoke 腳本改用 cookie 檔
+> **學習日期：** 2026-12-13 – 2026-12-14（§7 為 2026-12-15 追問補充）
+> **涵蓋主題：** P5-02：Set-Cookie 在哪一層組、cookie 的名字與前綴、`Max-Age`、自訂 header 擋 CSRF（名字、放哪、哪些端點）、沒帶 cookie 時的回應、`ResponseCookie`／`@CookieValue`、OpenAPI 描述 header 與 cookie、smoke 腳本改用 cookie 檔；補充：瀏覽器、網頁、cookie、JavaScript 的分工，三種攻擊各從哪裡插手，CSRF 的三道關卡在程式裡的位置
 > **學習者程度：** Intermediate（cookie 的瀏覽器端規則是第一次接觸）
 > **狀態：** ✅ 完成（commits `15246b1`、`e047a21`、`d94996e`、`07387ba`、`5d148b7`、`0ad889c`、`1e9bc56`）
 
@@ -14,8 +14,9 @@
 4. [Step 4：讀 cookie、header 規則與整合測試](#4-step-4讀-cookieheader-規則與整合測試)
 5. [Step 5：OpenAPI 文件跟上新行為](#5-step-5openapi-文件跟上新行為)
 6. [Step 6：smoke 腳本、README 與驗收](#6-step-6smoke-腳本readme-與驗收)
-7. [主題關聯圖](#7-主題關聯圖)
-8. [建議的下一步](#8-建議的下一步)
+7. [補充：瀏覽器、網頁、cookie、JavaScript 怎麼一起工作](#7-補充瀏覽器網頁cookiejavascript-怎麼一起工作)
+8. [主題關聯圖](#8-主題關聯圖)
+9. [建議的下一步](#9-建議的下一步)
 
 ---
 
@@ -46,6 +47,12 @@
 | `@Parameter` | swagger-annotations | 在文件裡描述一個請求參數；放在方法上＝新增一個參數，放在參數上＝描述那個參數 | §5 |
 | `@Header` | swagger-annotations | 寫在 `@ApiResponse(headers = …)` 裡，描述回應會帶的 header | §5 |
 | JsonPath filter | `[?(…)]` | 從陣列裡挑出符合條件的元素，結果永遠是陣列；見 `P3.6-01-password-length-units.md` | §5 |
+| `fetch` | — | 網頁的 JavaScript 請瀏覽器送 HTTP 請求的函式 | §7 |
+| cookie store | — | 瀏覽器存 cookie 的地方；所有分頁共用，有 `Max-Age` 的關掉重開還在 | §7 |
+| `Origin` header | — | 瀏覽器在跨網址請求上自動加的 header，寫明請求從哪個網址發出；網頁的 JavaScript 改不掉 | §7 |
+| `CorsFilter` | Spring Web | 執行 CORS 規則的 filter：回答預檢，也拒絕 `Origin` 不在允許清單上的實際請求（403） | §7 |
+| localStorage | — | 瀏覽器給網頁的永久儲存區，同一個網站的 JavaScript 都讀得到 | §7 |
+| CSP | Content Security Policy，內容安全政策 | 伺服器告訴瀏覽器「這個網頁只准執行哪些來源的 JavaScript」（P5-06） | §7 |
 
 ---
 
@@ -60,6 +67,8 @@ refresh token 離開 JSON body、改放 `HttpOnly` cookie 後，瀏覽器會**�
 - **兩個同名 cookie 時伺服器讀哪個**：瀏覽器把 Path 較長的排前面；Spring 的 `@CookieValue` 拿第一個名字相符的（`WebUtils.getCookie`）。所以被攻破的 `blog.sanzero.me` 寫 `refresh_token=X; Domain=sanzero.me; Path=/api/auth/refresh`，伺服器就讀到 X。`SameSite=Strict` 不擋：`url-app` 和 `url` 同屬 `sanzero.me`，是同一個 site。
 - **`__Secure-` vs `__Host-`**：`__Secure-` 只要求 `Secure`＋從 https 寫入——blog 也是 https，照樣過。`__Host-` 再加上「不准 `Domain`、`Path` 必須是 `/`」→ blog 寫的不是被丟掉，就是只送回 blog；一台主機同名只有一個 cookie。
 - **CSRF**：改完後 refresh／logout 沒有 JSON body，沒東西逼出預檢；blog 的自動表單就能讓瀏覽器帶著 cookie 送出（`__Host-` 管「誰能寫」，不管「誰能讓瀏覽器送」）。blog 讀不到回應，但副作用（換新撞上前端 → 重放 → 整個登入撤銷；logout → 直接登出）已經發生。自訂 header：表單送不出，`fetch` 帶了就先預檢 → 被 allow-list 擋。
+- **更正（2026-12-15 實測）**：上一點「副作用已經發生」在我們的程式不成立。瀏覽器會把請求送出去，但跨來源的 POST 一定帶 `Origin` header，Spring 的 `CorsFilter` 連實際請求也檢查它：blog 不在名單 → `403 Invalid CORS request`，請求到不了 controller。所以擋 blog 的有兩道：`CorsFilter` 看 `Origin`（隱性：靠瀏覽器附 `Origin`、靠 Spring 剛好會拒絕，沒有測試釘住），和自訂 header（明確，有測試）。理由和下一點 login 的 415 一樣。
+- **`HttpOnly` 在我們的架構是多一層**（2026-12-15 補）：前端在 `url-app.sanzero.me`，cookie 屬於 `url.sanzero.me`，前端的 JS 本來就看不到別台主機的 cookie。`HttpOnly` 防的是 `url.sanzero.me` 自己哪天出現會跑 JS 的頁面（例如正式站打開 Swagger UI，目前只在 dev 開）。
 - **login 現在就沒被 CSRF**：login 只收 JSON——表單的三種 Content-Type 都是 415，`application/json` 的 `fetch` 先預檢 → 403、真正的請求沒送出。但這是隱性防線，所以改成明確檢查 header。
 
 **實際應用（改完後的契約）**
@@ -332,7 +341,220 @@ README 兩份同步：功能清單、smoke 步驟表、API 表、Errors（沒帶
 
 ---
 
-## 7. 主題關聯圖
+## 7. 補充：瀏覽器、網頁、cookie、JavaScript 怎麼一起工作
+
+> 2026-12-15 追問時補的全貌。§1–§6 講「我們改了什麼」，這一節講「這些東西在瀏覽器裡怎麼互動」。
+
+---
+
+**核心概念**
+JavaScript 不直接上網：它請瀏覽器送請求，帶哪些 cookie、回應能不能給 JavaScript 看，都由瀏覽器決定。refresh token 從頭到尾只在瀏覽器和伺服器之間來回。
+
+**運作原理**
+
+| 角色 | 是什麼 | 東西存在哪 |
+|---|---|---|
+| 瀏覽器 | 守門員：送請求、管 cookie、執行 CORS 規則 | cookie store：所有分頁共用，有 `Max-Age` 的關掉重開還在 |
+| 網頁 | 從 `url-app.sanzero.me` 下載的 HTML 和 JavaScript（P5-03 起） | 開在一個分頁裡 |
+| JavaScript | 網頁裡的程式，用 `fetch` 請瀏覽器送 HTTP 請求 | 變數在記憶體，重新整理就清空 |
+| cookie | 伺服器用 `Set-Cookie` 叫瀏覽器存的 `名字=值` | cookie store，記在**寫它的伺服器**名下 |
+
+```
++------------------ Browser ------------------+
+|  Tab: https://url-app.sanzero.me            |
+|  +-------------------------------+          |
+|  | Page: HTML + JavaScript       |          |
+|  |   accessToken = "eyJ..."      |          |
+|  +---------------+---------------+          |
+|                  | fetch()                  |
+|  +---------------v---------------+  +------+|
+|  | Network layer                 |<-|Cookie||
+|  | (CORS + cookie rules)         |->|store ||
+|  +---------------+---------------+  +------+|
++------------------|--------------------------+
+                   | HTTPS
+                   v
+        url.sanzero.me (nginx -> Spring app)
+```
+
+比方：JavaScript 是員工，瀏覽器是收發室。員工把信交給收發室（`fetch`）；收發室看信寄到哪家公司，就從保險櫃拿那家公司發的通行證夾進去（cookie），員工看不到這一步。回信夾了新通行證（`Set-Cookie`），收發室直接收進保險櫃，只把信的內容交給員工。
+
+一次完整的使用（每一列是同一個步驟的兩半，不是兩種做法）：
+
+| 步驟 | JavaScript 做什麼 | 瀏覽器做什麼 |
+|---|---|---|
+| 1 打開網頁 | 開始執行，記憶體是空的 | 下載 HTML 和 JS |
+| 2 登入 | `fetch` login，帶 `X-CSRF-Protection` | 跨網址＋自訂 header → 先預檢；准了才送 POST |
+| 2 收到回應 | body 裡的 access token 存進變數 | `Set-Cookie` 存進 cookie store（記在 `url.sanzero.me` 名下）；這一行 header 永遠不給 JS 看 |
+| 3 建短網址 | 自己把 access token 放進 `Authorization` header | 照送 |
+| 4 重新整理 | 變數清空 → 打 refresh | cookie store 不受影響；請求送往 `url.sanzero.me`，自動附上 cookie |
+| 5 登出 | 丟掉變數 | 收到 `Max-Age=0`，刪掉 cookie |
+
+第 4 步的時序圖：
+
+```
+JavaScript               Browser                      url.sanzero.me
+    |                       |                               |
+    |-- fetch(refresh) ---->|                               |
+    |                       | look up cookie store:         |
+    |                       | any cookie for url.sanzero.me?|
+    |                       |-- POST + Cookie: __Host-... ->|
+    |                       |<-- 200, body + Set-Cookie ----|
+    |                       | save new cookie to store      |
+    |<-- body only ---------|                               |
+    | accessToken = ...     |                               |
+```
+
+`__Host-` 不用背規則，從名字推：
+
+> 伺服器只看得到 cookie 的名字，所以讓名字本身保證它是誰寫的。`__Host-`＝只屬於這台 **Host**（`__Secure-` 只保證 **Secure**，不管 Host）。
+
+```
+只屬於這台主機   → 不能帶 Domain（帶了就會分給其他子網域）
+只走安全連線     → 要 Secure，而且從 https 寫入
+這台主機只有一個 → Path 必須是 /（不同 Path 會讓同名的 cookie 並存）
+```
+
+Domain 寫哪個網域，就送到那個網域加上它底下全部；帶了只會變寬，不會變窄：
+
+| 誰寫的 | 寫法 | 會送到哪 |
+|---|---|---|
+| `url.sanzero.me` | 沒帶 Domain | 只有 `url.sanzero.me` |
+| `url.sanzero.me` | `Domain=url.sanzero.me` | 它，加上 `x.url.sanzero.me` 這類子網域 |
+| `blog.sanzero.me` | `Domain=sanzero.me` | `sanzero.me` 和所有子網域：`url`、`blog`、`url-app`…… |
+| `blog.sanzero.me` | `Domain=url.sanzero.me` | 瀏覽器不收：只能寫自己或上層，不能寫兄弟 |
+
+**實際應用：三種攻擊各從圖上哪裡插手**
+
+| 攻擊 | 攻擊者的程式在哪 | 碰圖上哪一塊 | 擋法 |
+|---|---|---|---|
+| XSS | 我們的網頁裡 | Page：讀變數、叫瀏覽器 `fetch` | cookie 做法只限制損失；P5-06 的 CSP 讓它跑不起來 |
+| cookie tossing | 兄弟子網域的伺服器 | Cookie store：寫假的進去 | `__Host-` |
+| CSRF | 別的網頁（兄弟子網域或其他網站） | Network layer：叫瀏覽器送，cookie 自動附上 | `SameSite`、`Origin` 允許清單、自訂 header |
+
+XSS：混進來的程式和我們的 JavaScript 能做的事一樣。
+
+```
+XSS code (inside our page)   Browser                   Servers
+    |                           |                          |
+ 1  | read variable accessToken |                          |
+    |-- fetch(attacker, token)->|-- send token ----------->| attacker.example
+    |                           |                          |
+ 2  |-- fetch(refresh) -------->|-- POST + Cookie -------->| url.sanzero.me
+    |<-- body: new accessToken -|<-- body + Set-Cookie ----|
+    |                           |                          |
+ 3  | refresh token itself?     |                          |
+    |   never handed to JS      |                          |
+```
+
+「擋不住做壞事、只限制損失」要和另一種做法對照才看得出來：
+
+```
+            tab open                  tab closed (user leaves)
+         |<--------------------->|-------------------------------->
+cookie   | steal access token    | stolen access token expires
+         | call API as you       | within 15 min -> attack over
+         |                       |
+local-   | steal access token    | attacker refreshes from his own
+Storage  | + refresh token       | machine, up to 7 days
+         | call API as you       |
+```
+
+（localStorage 那條：你回來 refresh 時送出攻擊者已用過的 token → 重放偵測撤銷整個登入。但前提是你先回來。）
+
+cookie tossing：攻擊者不碰我們的網頁，從別的網站把手伸進共用的 cookie store；寫入時你的分頁不必開著，假 cookie 會一直等著。
+
+```
+blog.sanzero.me        Browser                 our JS    url.sanzero.me
+(hacked server)        (cookie store)
+    |                      |                      |             |
+ 1  |-- Set-Cookie: ------>| store XXX for        |             |
+    |   refresh_token=XXX  | all *.sanzero.me     |             |
+    |   Domain=sanzero.me  |                      |             |
+    |   Path=/api/auth/refresh                    |             |
+    |                      |                      |             |
+ 2  |                      |<-- fetch(refresh) ---|             |
+    |                      |-- Cookie: refresh_token=XXX; ----->|
+    |                      |           refresh_token=AAA        |
+    |                      |                      |  reads XXX  |
+```
+
+加了 `__Host-`：第 1 步帶 `Domain` → 瀏覽器丟掉，第 2 步只送真的那一個。
+
+CSRF：一路上有三道關卡。
+
+```
+blog page (hacked)   Browser                         url.sanzero.me
+    |                   |                                   |
+    |-- form POST ----->| (a) SameSite: blog is same site   |
+    |   /logout         |     -> attach cookie anyway       |
+    |                   |-- POST /api/auth/logout --------->|
+    |                   |   Origin: https://blog.sanzero.me | (b) CorsFilter:
+    |                   |   Cookie: __Host-refresh_token=...|  origin not in list
+    |                   |<-- 403 Invalid CORS request ------|  -> stop
+    |                   |                                   | (c) header rule
+    |                   |                                   |  (never reached)
+```
+
+- (a) 瀏覽器的 `SameSite=Strict`：其他網站（`evil.com`）的請求連 cookie 都不附；兄弟子網域是同一個 site，照樣附。
+- (b) 伺服器的 `CorsFilter`：`Origin` 不在允許清單 → 403，到不了 controller。隱性：靠瀏覽器附 `Origin`、靠 Spring 剛好會拒絕實際請求，沒有測試釘住。
+- (c) 伺服器的 `X-CSRF-Protection` 規則：沒帶 → 401；帶了 → 瀏覽器先預檢 → 清單外的網址被拒，真正的 POST 不會送出。明確、有測試——理由和 login 的 415 一樣（§1）。
+
+三道關卡在程式裡的位置（行號見附錄）：
+
+| 關卡 | 位置 | 任務 |
+|---|---|---|
+| (a) | `AuthController` 的 `refreshTokenCookie`：`.sameSite("Strict")` | P5-02 |
+| (b) | 允許清單，路徑見下圖 | P5-01 |
+| (c) | `SecurityConfig` 的 `.access(…)` 規則，在 `POST /api/auth/**` 的 `permitAll` 之前 | P5-02 |
+
+```
+docker-compose.prod.yaml      APP_CORS_ALLOWED_ORIGINS="https://url-app.sanzero.me"
+.env.example                  APP_CORS_ALLOWED_ORIGINS=http://localhost:5173
+        |
+        v
+application.yaml              app.cors.allowed-origins (default: [])
+        |
+        v
+CorsProperties                checked at startup: exact origins only
+        |
+        v
+SecurityConfig                corsConfigurationSource(): setAllowedOrigins(...),
+                              registered for /api/**; http.cors(...) adds CorsFilter
+        |
+        v
+CorsFilter                    every /api/** request: Origin in list?
+                              no -> 403 Invalid CORS request
+```
+
+同一份清單做兩件事：讓 `url-app` 的 JS 讀得到回應（P5-01 講的用途），也拒絕清單外網址送來的請求（CSRF 的 (b)）。`SecurityConfig` 裡的 `.csrf(AbstractHttpConfigurer::disable)` 關掉的是 Spring Security 內建的秘密 token 做法，不是關掉防護。
+
+**設計權衡**
+
+| 擋法 | 擋得住 | 擋不住 |
+|---|---|---|
+| `SameSite=Strict` | 其他網站的 CSRF | 兄弟子網域（同一個 site） |
+| `__Host-` | 兄弟子網域寫假 cookie | 讓瀏覽器送出真 cookie（CSRF） |
+| `CorsFilter` 看 `Origin` | 清單外網址送來的請求 | 沒附 `Origin` 的請求；換掉 CORS 實作就可能消失 |
+| `X-CSRF-Protection` | 表單、不帶 header 的 `fetch`、清單外網址的預檢 | XSS：它就在允許的網頁裡，能自己加 header |
+| refresh token 放 cookie | XSS 帶走 7 天的登入 | 分頁開著時 XSS 用你的身分呼叫 API |
+
+**常見誤解**
+- ❌ 誤解：CORS 只擋讀回應，所以伺服器一定會執行跨網址送來的請求。
+- ✅ 正解：瀏覽器確實會送出；但伺服器可以看 `Origin` 拒絕，Spring 的 `CorsFilter` 就會（403）。
+- ❌ 誤解：`SecurityConfig` 寫著 `.csrf(...disable)`，所以沒有 CSRF 防護。
+- ✅ 正解：關掉的是 Spring Security 內建的秘密 token 做法；防護是允許清單和自訂 header。
+- ❌ 誤解：`HttpOnly` 能擋 XSS。
+- ✅ 正解：只限制損失：分頁開著時 XSS 照樣用你的身分呼叫 API，只是帶不走 refresh token。在我們的架構，前端在 `url-app`、cookie 屬於 `url`，JS 本來就看不到它，`HttpOnly` 是多一層。
+- ❌ 誤解：`Domain=url.sanzero.me` 等於只送給自己。
+- ✅ 正解：帶了 Domain 只會變寬：`api.url.sanzero.me` 這類子網域也收得到；只送自己要不帶 Domain。
+
+**一句話記憶法**
+> JavaScript 下指令，瀏覽器去送；`__Host-` 管誰能寫 cookie，`Origin` 和自訂 header 管誰能讓瀏覽器送。
+
+---
+
+## 8. 主題關聯圖
 
 ```
               login ──Set-Cookie──► browser cookie store (HttpOnly, __Host-)
@@ -344,7 +566,8 @@ README 兩份同步：功能清單、smoke 步驟表、API 表、Errors（沒帶
                               AuthService (B-01: rotation, reuse detection,
                                           family revoke, P4.7-02 lock)
 
-   P5-01 CORS allow-list ──► the only origin that passes the header's preflight
+   P5-01 CORS allow-list ──► CorsFilter refuses other origins (403), and
+                             the only origin that passes the header's preflight
    P5-02 (this note)     ──► P5-04: fetch(credentials: 'include') + header,
                              refresh on page load, one refresh at a time
 ```
@@ -359,7 +582,7 @@ flowchart LR
 
 ---
 
-## 8. 建議的下一步
+## 9. 建議的下一步
 
 1. **實作（下一個 P-task）：** P5-03 前端骨架（`frontend/`：框架與建置工具、CI job、Dependabot `npm`）——導師寫、你審。真正用到這張 cookie 的是 P5-04：`fetch` 要 `credentials: 'include'`、每次 refresh／logout 帶 `X-CSRF-Protection`、頁面載入先 refresh。
 2. **閱讀：** OWASP Cross-Site Request Forgery Prevention Cheat Sheet〈Employing Custom Request Headers for AJAX/API〉；MDN〈Set-Cookie〉的 Cookie prefixes 一節。
@@ -375,6 +598,8 @@ flowchart LR
   - curl 8.24 對 `http://127.0.0.1`、`http://localhost` 也接受並送回 `__Host-`／`Secure` cookie（scratchpad 實測），所以 smoke 走 http 不受影響。
   - `ResponseCookie.from("a","b").path("/").maxAge(Duration.ofMillis(400))` → `a=b; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`（單檔 Java 實跑）。
   - smoke 新版先在另取名的 compose project（port 8089、獨立 volume 與 image 名）跑 10/10；經過 nginx：沒帶 header 的 login → 401，Set-Cookie 屬性完整（`Path=/; Max-Age=604800; Expires=…; Secure; HttpOnly; SameSite=Strict`），沒登出時明送 token 的 refresh → 200。
+  - 跨來源的實際請求（2026-12-15，scratchpad 複本的整合測試，名單只有 `url-app`）：`POST /api/auth/logout`＋cookie——blog 不帶 header → 403 `Invalid CORS request`、blog 帶 header → 403、`Origin: null` → 403、沒有 `Origin`＋header → 204、`url-app`＋header → 204、沒有 `Origin` 也沒 header → 401；blog 用表單 Content-Type 打 refresh → 403。原因：`DefaultCorsProcessor.handleInternal` 對不允許的來源 `rejectRequest`，`CorsFilter` 在 `!isValid` 時不往下呼叫 chain。
+  - §7 的位置（2026-12-15）：`SecurityConfig.java` 75（`http.cors`）、76（`.csrf(…disable)`）、89–91（header 規則）、115（`setAllowedOrigins`）、123（`/api/**`）；`AuthController.java` 186（`.sameSite`）；`application.yaml` 125；`docker-compose.prod.yaml` 15；`.env.example` 19。
 - **學習者實測：** 本機 `docker compose up -d --build --wait` 後 `scripts/smoke.sh` 10/10；各 Step 的紅燈實驗（見 §2–§5）。導師重跑 `./gradlew check`：374 綠。
 
 ---
