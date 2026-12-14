@@ -201,6 +201,8 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 
 其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、依 IP 的限流（`429`）、以及 `500`——都用 `type: about:blank`。這種 `401` 保留 `WWW-Authenticate` header，這種 `429` 保留 `Retry-After` header。`/problems/login-required` 也帶 `WWW-Authenticate: Bearer`；`/problems/anonymous-quota-exhausted` 沒有 `Retry-After`——稍後再試，或登入後建立。
 
+唯一的例外是來源、方法或 header 不被允許的跨來源請求：Spring 的 `CorsFilter` 在其他任何處理之前，就用純文字回 `403 Invalid CORS request`。只有自己偽造 `Origin` header 的 client 讀得到這個 body——瀏覽器會把沒有 `Access-Control-Allow-Origin` 的跨來源回應藏起來，頁面看不到——所以維持原樣。
+
 ## 設計筆記
 
 ### Short code 產生方式
@@ -253,6 +255,14 @@ user ──► Cloudflare ──► nginx ────────────�
 - **Nginx** 只有在連線來自 Cloudflare 的 IP 範圍時，才從 `CF-Connecting-IP` 取出 client IP，然後用這一個值**覆蓋** `X-Forwarded-For`。如果改成附加，私有網段上的 client 就能偽造自己的 IP，因為 Tomcat 由右往左讀這個 header 時會跳過私有位址。
 - **app** 設定 `server.forward-headers-strategy: native`：只有在直接連進來的是私有位址時，Tomcat 的 `RemoteIpValve` 才會用 `X-Forwarded-For` 的值取代 `getRemoteAddr()`。app 的 port 不對外，所以這個「直接連進來的」只可能是 Nginx。`ForwardedHeadersIntegrationTest` 在真的 Tomcat 上釘住這件事（MockMvc 不會執行 Tomcat 的 valve）。
 - **Request ID 往外傳**：app 替每個請求產生一個 id，放在回應的 `X-Request-ID`；Nginx 把它和 Cloudflare 的 `CF-Ray` 一起寫進 access log。從那一行就能找到 app 的 log，而且不必信任任何傳進來的 header。
+
+### 跨來源請求（CORS）
+
+前端會放在自己的來源（origin）`https://url-app.sanzero.me`，所以瀏覽器在呼叫 API 之前會先問一次（預檢，preflight：一個不帶 token 的 `OPTIONS`），只有 API 允許時才讓頁面讀到回應。
+
+- **在驗證之前回答。** Spring Security 的 `CorsFilter` 排在限流和 JWT 檢查前面，自己回答預檢，並在後面的 filter 寫出 `401` 或 `429` 之前就加上 CORS header——所以前端讀得到這些錯誤和它們的 `Retry-After`。
+- **只接受完全相符的來源**，來自 `app.cors.allowed-origins`：預設是空的（完全不允許跨來源），`docker-compose.prod.yaml` 釘成前端的來源，本機透過 `.env` 設成 `http://localhost:5173`。萬用字元、少了 scheme 或結尾多了斜線，app 在啟動時就會停下來。允許帶憑證（refresh token 的 cookie），所以像 `https://*.sanzero.me` 這樣的樣式，會讓任何一個被攻破的子網域帶著使用者的 cookie 讀取 API。
+- **只開前端用得到的：** `/api/**`、`GET`/`POST`/`DELETE`、`Authorization` 與 `Content-Type` 兩個 header；`X-Request-ID` 和 `Retry-After` 開放給 JavaScript 讀；瀏覽器最多快取預檢結果 2 小時。
 
 ### Refresh token
 
