@@ -14,7 +14,7 @@
 - **匿名連結**：預設關閉（`app.anonymous-links.enabled`）。沒帶 `Authorization` header 的請求（token 無效或過期是 `401`，絕不會被當成匿名）建立的連結最多 24 小時就過期，也不能自訂 alias。它沒有擁有者，所以沒有人能透過 API 看它的統計或停用它。全站任何 24 小時內最多建立 120 條匿名連結。
 - **自訂 alias**：登入的使用者可以自己取一個 alias；系統產生的 short code 仍然可以用。
 - **轉址**：任何人打開 `/{code}`（short code 或 alias 皆可）都會收到 `302`，轉到原始網址。
-- **帳號**：用 email 和密碼註冊、登入；呼叫 API 時帶上 15 分鐘有效的 JWT access token，並可用 refresh token 換新，最多 7 天不必重新輸入密碼。登出會結束該次登入。
+- **帳號**：用 email 和密碼註冊、登入；呼叫 API 時帶上 15 分鐘有效的 JWT access token，並可用放在 `HttpOnly` cookie 裡的 refresh token 換新，最多 7 天不必重新輸入密碼。登出會結束該次登入。
 - **點擊統計**：擁有者可以看到總點擊數，以及近 7 天每天的點擊數（以 UTC 切天）。
 - **到期**：連結可以設定 `expiresAt`（最多 1 年後；登入的使用者不填就永不過期）；過期後轉址回 `410 Gone`。
 - **停用**：擁有者可以停用連結；之後轉址回 `410 Gone`，但點擊紀錄和 code 都會保留。
@@ -108,15 +108,17 @@ scripts/smoke.sh                        # 預設打 http://127.0.0.1；第一個
 | 步驟 | 請求 | 預期 |
 |---|---|---|
 | 1 | `POST /api/auth/register` | `201` |
-| 2 | `POST /api/auth/login`（回傳 `accessToken` 和 `refreshToken`） | `200` |
-| 3 | `POST /api/auth/refresh`（回傳新的一組；後面的步驟改用新的 access token） | `200` |
+| 2 | `POST /api/auth/login`（回傳 `accessToken`；refresh token 以 cookie 送回，curl 把它存在 cookie 檔） | `200` |
+| 3 | `POST /api/auth/refresh`，帶 cookie（回傳新的 access token 並換掉 cookie；後面的步驟改用新的 access token） | `200` |
 | 4 | `POST /api/urls`，帶 `customAlias` | `201` |
 | 5 | `GET /{alias}` | `302` |
 | 6 | `GET /api/urls/{alias}/stats` | `200` |
 | 7 | `DELETE /api/urls/{alias}` | `204` |
 | 8 | 再一次 `GET /{alias}` | `410` |
-| 9 | `POST /api/auth/logout`，帶新的 refresh token | `204` |
-| 10 | 再拿同一個 token 打 `POST /api/auth/refresh` | `401` |
+| 9 | `POST /api/auth/logout`，帶 cookie（並清掉它） | `204` |
+| 10 | 再拿同一個 token 打 `POST /api/auth/refresh`；cookie 檔已經空了，所以明確送出這個 token | `401` |
+
+第 2、3、9、10 步也會送 `X-CSRF-Protection` header（[原因](#refresh-token)）。
 
 每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用）。不要拿它打線上版：那裡關閉了註冊，第 1 步會回 `403`。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
 
@@ -173,15 +175,17 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | Method | Path | 認證 | 成功 | 用途 |
 |---|---|---|---|---|
 | `POST` | `/api/auth/register` | — | `201` | 建立帳號（有限流）；註冊關閉時回 `403`，線上版目前暫時是這樣 |
-| `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token 和一個 refresh token（有限流） |
-| `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token 換一組新的；舊的從此失效，再拿出來用會結束該次登入（有限流） |
-| `POST` | `/api/auth/logout` | — | `204` | 結束 refresh token 所屬的那次登入；不存在或已作廢的 token 也回 `204`（有限流） |
+| `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token；refresh token 以 `HttpOnly` cookie 送回（有限流） |
+| `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token cookie 換新的 access token 和新的 cookie；舊 token 從此失效，再拿出來用會結束該次登入（有限流） |
+| `POST` | `/api/auth/logout` | — | `204` | 結束 cookie 所屬的那次登入並清掉 cookie；沒帶 cookie、不存在或已作廢的 token 也回 `204`（有限流） |
 | `POST` | `/api/urls` | Bearer，可省略 | `201` | 建立短網址；可選 `customAlias`（限登入）與 `expiresAt`（最多 1 年後；匿名連結最多 24 小時就過期，`expiresAt` 更晚會被縮短到 24 小時）。不帶 token 只在匿名建立開啟時可用（有限流） |
 | `GET` | `/api/urls` | Bearer | `200` | 列出自己的短網址，停用與過期的也列：`?page=0&size=20&sort=created&direction=desc`（都可省略，寫的是預設值；`size` 1–100）。回 `{items, page, size, total, totalPages}`；超過最後一頁回 `200` 和空的 `items` |
 | `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410` |
 | `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
 | `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204` |
 | `GET` | `/livez`、`/readyz` | — | `200` | Liveness 與 readiness 探測 |
+
+login、refresh、logout 還要帶 `X-CSRF-Protection` header（值不限；沒帶回 `401`），見 [Refresh token](#refresh-token)。
 
 欄位層級的細節（request body、驗證規則、每一種回應）在 Swagger UI。它預設關閉，由 `dev` profile 開啟：用 `--spring.profiles.active=dev` 啟動 app（見[本機開發](#本機開發)），再打開 <http://localhost:8080/swagger-ui.html>。
 
@@ -199,7 +203,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `410` | `/problems/url-expired`、`/problems/url-deactivated` |
 | `429` | `/problems/anonymous-quota-exhausted`（全站的匿名額度用完了；登入的使用者不受影響） |
 
-其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、依 IP 的限流（`429`）、以及 `500`——都用 `type: about:blank`。這種 `401` 保留 `WWW-Authenticate` header，這種 `429` 保留 `Retry-After` header。`/problems/login-required` 也帶 `WWW-Authenticate: Bearer`；`/problems/anonymous-quota-exhausted` 沒有 `Retry-After`——稍後再試，或登入後建立。
+其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、缺少 `X-CSRF-Protection` header（`401`；請求帶著有效的 access token 時是 `403`）、依 IP 的限流（`429`）、以及 `500`——都用 `type: about:blank`。這種 `401` 保留 `WWW-Authenticate` header，這種 `429` 保留 `Retry-After` header。`/problems/login-required` 也帶 `WWW-Authenticate: Bearer`；`/problems/anonymous-quota-exhausted` 沒有 `Retry-After`——稍後再試，或登入後建立。
 
 唯一的例外是來源、方法或 header 不被允許的跨來源請求：Spring 的 `CorsFilter` 在其他任何處理之前，就用純文字回 `403 Invalid CORS request`。只有自己偽造 `Origin` header 的 client 讀得到這個 body——瀏覽器會把沒有 `Access-Control-Allow-Origin` 的跨來源回應藏起來，頁面看不到——所以維持原樣。
 
@@ -262,17 +266,19 @@ user ──► Cloudflare ──► nginx ────────────�
 
 - **在驗證之前回答。** Spring Security 的 `CorsFilter` 排在限流和 JWT 檢查前面，自己回答預檢，並在後面的 filter 寫出 `401` 或 `429` 之前就加上 CORS header——所以前端讀得到這些錯誤和它們的 `Retry-After`。
 - **只接受完全相符的來源**，來自 `app.cors.allowed-origins`：預設是空的（完全不允許跨來源），`docker-compose.prod.yaml` 釘成前端的來源，本機透過 `.env` 設成 `http://localhost:5173`。萬用字元、少了 scheme 或結尾多了斜線，app 在啟動時就會停下來。允許帶憑證（refresh token 的 cookie），所以像 `https://*.sanzero.me` 這樣的樣式，會讓任何一個被攻破的子網域帶著使用者的 cookie 讀取 API。
-- **只開前端用得到的：** `/api/**`、`GET`/`POST`/`DELETE`、`Authorization` 與 `Content-Type` 兩個 header；`X-Request-ID` 和 `Retry-After` 開放給 JavaScript 讀；瀏覽器最多快取預檢結果 2 小時。
+- **只開前端用得到的：** `/api/**`、`GET`/`POST`/`DELETE`、`Authorization`、`Content-Type` 與 `X-CSRF-Protection` 三個 header；`X-Request-ID` 和 `Retry-After` 開放給 JavaScript 讀；瀏覽器最多快取預檢結果 2 小時。
 
 ### Refresh token
 
-登入會回傳 15 分鐘有效的 access token 和一個 refresh token。`POST /api/auth/refresh` 用 refresh token 換一組新的，client 不必再送密碼就能維持登入。
+登入時，body 回傳 15 分鐘有效的 access token，refresh token 放在 cookie。`POST /api/auth/refresh` 用這個 cookie 換新的 access token 和新的 cookie，client 不必再送密碼就能維持登入。
 
 - **形式與存放**：refresh token 是 32 bytes 的亂數（Base64url）。PostgreSQL 只存它的 SHA-256 hash，資料庫或備份外流時，裡面沒有任何 `/refresh` 會接受的 token。用快速的 hash 就夠，因為 256 bit 的亂數猜不到；BCrypt 每次加的鹽都不同，反而沒辦法用 hash 查到那一列。
 - **輪替**：換新時用一句帶條件的 `UPDATE … WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now()` 把舊 token 標成已使用，再看影響幾列，所以兩個請求同時拿同一張 token 來換，只有一個會成功。新 token 沿用這次登入的 `family_id` 和原本的到期時間：一次登入最多 7 天。
 - **重複使用偵測**：用過的 token 又出現，代表有兩方持有它，而伺服器分不出哪一方是正主，所以這次登入的所有 token 一起作廢（[RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)）。沒有寬限時間：同時換新兩次、或回應在路上遺失的 client 會被登出。
-- **所有失敗都是同一個錯誤**：不存在、過期、已作廢、重複使用，一律回 `401 /problems/invalid-refresh-token`，回應不會透露某張 token 曾經是真的。
-- **登出**作廢這張 token 所屬的那次登入；不存在或已作廢的 token 也回 `204`（[RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)）。access token 沒有存在資料庫裡，所以登出後最多還能用 15 分鐘。
+- **cookie**：`__Host-refresh_token`，`HttpOnly; Secure; SameSite=Strict; Path=/`，`Max-Age` 是這次登入剩下的時間（登入時 7 天，之後每次換新遞減）。任何回應的 body 都不帶 refresh token，所以注入頁面的腳本（XSS）讀不到它。`__Host-` 前綴讓瀏覽器只收 `Secure`、`Path=/`、沒有 `Domain` 的 cookie：`sanzero.me` 的其他子網域無法種下一個同名、而且會被 API 先讀到的 cookie（cookie tossing）。`SameSite` 擋不住這一招，因為 `sanzero.me` 的所有子網域都是同一個 site。
+- **CSRF**：瀏覽器會自動附上 cookie，所以別的頁面可以讓它送出 refresh 或 logout。因此 login、refresh、logout 都要帶 `X-CSRF-Protection` header；只檢查有沒有帶，沒帶就回 `401`。HTML 表單送不出自訂 header，`fetch` 帶了它就會先送預檢（preflight），只有 [CORS 允許的來源](#跨來源請求cors)通得過。login 也在清單裡，別的頁面才無法讓瀏覽器登入攻擊者的帳號。Spring Security 自己的 CSRF token 維持關閉。新增讀寫這個 cookie 的端點時，要把它加進 `SecurityConfig` 的清單。
+- **所有失敗都是同一個錯誤**：沒帶 cookie、不存在、過期、已作廢、重複使用，一律回 `401 /problems/invalid-refresh-token`，回應不會透露某張 token 曾經是真的。
+- **登出**作廢 cookie 所屬的那次登入、清掉 cookie（`Max-Age=0`）；沒帶 cookie、不存在或已作廢的 token 也回 `204`（[RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)）。access token 沒有存在資料庫裡，所以登出後最多還能用 15 分鐘。
 - **清理**：每天一次的排程刪除過期超過 7 天的列。用過但還沒過期的列是重複使用偵測要讀的，所以只看到期時間。
 
 ### 學習筆記
@@ -287,7 +293,5 @@ user ──► Cloudflare ──► nginx ────────────�
 - **維運**：只有一台 VM、手動部署；有備份（持續的 WAL 歸檔加上每日完整備份）和告警，但沒有 metrics 和儀表板（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
 - **轉址必須有 Redis**：Redis 掛掉時，轉址會失敗，不會退回查資料庫。
 - **access token 無法作廢**：驗證只看簽章和到期時間，所以登出或帳號被鎖之後，最多還能用 15 分鐘。
-- **refresh token 放在 JSON body 傳遞**：對 API client 沒問題；瀏覽器前端通常會改放在 `HttpOnly` cookie，那時就要處理 CSRF（目前是關閉的）。
-- **沒有 CORS 設定**：其他來源（origin）上的瀏覽器應用程式目前無法呼叫這個 API。
 - **匿名連結沒有自己的標記**：`user_id IS NULL` 可能是匿名連結，也可能是擁有者被刪掉的連結（`ON DELETE SET NULL`）。目前沒有刪除帳號的功能，所以現在一律代表匿名；要做刪除帳號，或改在資料庫裡計算匿名連結數量時，得先加一個專用的欄位。
 - 尚未實作：清除過期連結、登出所有裝置、不可列舉的 short code。
