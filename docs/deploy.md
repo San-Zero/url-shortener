@@ -789,7 +789,7 @@ docker compose logs app --tail 50       # JSON lines; search by requestId
 
 `rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered. Every container keeps at most three 10 MB log files, and loses them when it is recreated: every deploy recreates the app, and every nginx change recreates nginx.
 
-**Refresh token reuse (a login revoked because a used token came back).** nginx logs every failed refresh as the same `401`; the app writes one WARN line only when a used token is presented again and its whole family is revoked — a stolen token or a client that retried. Expired and unknown tokens log nothing, so a `401` whose `rid` has no app line was one of those.
+**Refresh token reuse (a login revoked because a used token came back).** nginx logs every failed refresh as the same `401`; the app writes one WARN line only when a used token is presented again and its whole family is revoked — a stolen token or a client that retried. Expired and unknown tokens, a request without the refresh cookie and one without the `X-CSRF-Protection` header log nothing, so a `401` whose `rid` has no app line was one of those four.
 
 ```bash
 # every revoked login still in the log files
