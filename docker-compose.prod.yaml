@@ -12,6 +12,7 @@ services:
     environment:
       APP_REGISTRATION_ENABLED: "false"   # B-17：寫死在 git 裡，不靠 VM 的 .env；要打開之前先看 B-17
       APP_ANONYMOUS_LINKS_ENABLED: "false"   # B-19：同上，寫死在 git；打開要開 PR，緊急關閉的步驟見 docs/deploy.md
+      APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"   # P5-01：前端的來源，寫死在 git；只寫確切來源，不要加萬用字元或 localhost
   postgres:
     logging: *logging
     build: !reset null

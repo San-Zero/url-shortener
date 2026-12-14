@@ -1,7 +1,8 @@
 package com.urlshortener.backend.domain.port;
 
+import com.urlshortener.backend.domain.model.PageQuery;
+import com.urlshortener.backend.domain.model.PageResult;
 import com.urlshortener.backend.domain.model.Url;
-import java.util.List;
 import java.util.Optional;
 
 public interface UrlRepository {
@@ -14,7 +15,7 @@ public interface UrlRepository {
 
     Optional<Url> findByCustomAlias(String customAlias);
 
-    List<Url> findAllByUserId(Long userId);
+    PageResult<Url> findByUserId(Long userId, PageQuery query);
 
     boolean existsByShortCode(String shortCode);
 

@@ -50,6 +50,43 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
                         jsonPath("$.paths['/api/urls'].post.responses['429']").exists());
     }
 
+    @Test
+    void login_shouldStillDocumentJsonBody() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(jsonPath(
+                                "$.paths['/api/auth/login'].post.requestBody.content['application/json'].schema['$ref']")
+                        .value("#/components/schemas/LoginRequest"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/api/auth/login", "/api/auth/refresh", "/api/auth/logout"})
+    void refreshCookieEndpoints_shouldDocumentRequiredCsrfHeader(String path) throws Exception {
+        String header = "$.paths['%s'].post.parameters[?(@.name == 'X-CSRF-Protection')]";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(jsonPath(header + ".in", path).value("header"))
+                .andExpect(jsonPath(header + ".required", path).value(true))
+                .andExpect(jsonPath(header + ".schema.type", path).value("string"))
+                .andExpect(jsonPath(header + ".schema.example", path).value("1"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/api/auth/login, 200", "/api/auth/refresh, 200", "/api/auth/logout, 204"})
+    void refreshCookieEndpoints_shouldDocumentSetCookie(String path, String expected) throws Exception {
+        String header = "$.paths['%s'].post.responses['%s'].headers['Set-Cookie']";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(jsonPath(header + ".schema.type", path, expected).value("string"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/api/auth/refresh", "/api/auth/logout"})
+    void cookieOnlyEndpoints_shouldDocumentNoBodyAnd401InsteadOf400(String path) throws Exception {
+        String header = "$.paths['%s'].post";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(jsonPath(header + ".requestBody", path).doesNotExist())
+                .andExpect(jsonPath(header + ".responses['401']", path).exists())
+                .andExpect(jsonPath(header + ".responses['400']", path).doesNotExist());
+    }
+
     @ParameterizedTest
     @CsvSource({
         "/api/auth/register, post",
@@ -67,6 +104,7 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
     @ParameterizedTest
     @CsvSource({
         "/api/urls, post, 201",
+        "/api/urls, get, 200",
         "/api/auth/login, post, 200",
         "/api/urls/{code}/stats, get, 200",
         "/api/auth/refresh, post, 200",
@@ -91,6 +129,10 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
                         .exists())
                 .andExpect(jsonPath(
                                 "$.paths['/api/urls'].post.responses['400'].content['application/problem+json'].schema['$ref']")
+                        .value("#/components/schemas/ValidationProblem"))
+                .andExpect(jsonPath(
+                                "$.paths['/api/urls'].get.responses['400'].content['application/problem+json'].schema['$ref']")
                         .value("#/components/schemas/ValidationProblem"));
+        ;
     }
 }

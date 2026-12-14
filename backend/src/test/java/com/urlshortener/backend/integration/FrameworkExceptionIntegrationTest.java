@@ -13,12 +13,14 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 public class FrameworkExceptionIntegrationTest extends IntegrationTestBase {
 
+    @SuppressWarnings("SpringJavaInjectionPointsAutowiringInspection")
     @Autowired
     MockMvc mockMvc;
 
     @Test
     void login_shouldReturn415_whenContentTypeIsTextPlain() throws Exception {
         mockMvc.perform(post("/api/auth/login")
+                        .header("X-CSRF-Protection", "1")
                         .contentType(MediaType.TEXT_PLAIN)
                         .content("x"))
                 .andExpect(status().isUnsupportedMediaType())

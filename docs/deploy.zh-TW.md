@@ -104,6 +104,8 @@ compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少�
 
 匿名建立也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_ANONYMOUS_LINKS_ENABLED`，不管 VM 的 `.env` 寫什麼（app 自己的預設是關）。要打開，就開一個改那一行的 pull request；要緊急關掉，見[關閉匿名建立](#關閉匿名建立)。
 
+前端的來源也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"`（app 自己的預設是不允許任何跨來源請求）。只有前端換網址時才改它，而且只寫確切來源：萬用字元或結尾的 `/` 會讓 app 啟動失敗，`localhost` 永遠不能出現在這裡。
+
 ## 部署新版
 
 部署是一個 pull request，只改 `docker-compose.versions.yaml` 的一行。合併之後，`main` 就寫著正式環境在跑什麼，還原時只靠 `main` 就能重建正式環境。2026 年 12 月以前，版本只存在 VM 的 `.env` 裡：2026-11-30 的演練因此拿了最新的 image，比正式環境新了兩週。
@@ -786,6 +788,19 @@ docker compose logs app --tail 50       # 每行一個 JSON；用 requestId 搜�
 ```
 
 nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請求可以從 Cloudflare（Ray ID）一路追到 nginx，再追到 app。`rid=-` 表示 app 根本沒有回應。每個容器最多保留 3 個 10 MB 的 log 檔，而且容器一重建就全部消失：每次部署都會重建 app，每次改 nginx 都會重建 nginx。
+
+**refresh token 重複使用（一張用過的 token 又出現，那次登入被整個作廢）。** nginx 把每一次失敗的換新都記成同樣的 `401`；app 只在「用過的 token 又被拿出來、整個 family 被作廢」時寫一行 WARN——可能是 token 被偷，也可能是 client 重送。過期或不存在的 token、沒帶 refresh cookie 的請求、沒帶 `X-CSRF-Protection` header 的請求都不寫 log，所以 `rid` 在 app 找不到對應行的 `401`，就是這四種之一。
+
+```bash
+# log 檔裡還留著的、每一次被作廢的登入
+docker compose logs app --no-log-prefix | grep 'reuse detected' | jq -c '{time: ."@timestamp", requestId, familyId, familyUserId, userId}'
+
+# 從 nginx 的一行 401 追到 app：複製它的 rid=…，再
+docker compose logs nginx --no-log-prefix | grep 'POST /api/auth/refresh .* 401 '
+docker compose logs app --no-log-prefix | grep '<rid>'
+```
+
+`familyId` 指出是哪一次登入（`SELECT * FROM refresh_tokens WHERE family_id = '…'`），`familyUserId` 是那次登入所屬的帳號。`userId` 只在請求同時帶了有效的 access token 時才出現，而且它是**呼叫的人**：和 `familyUserId` 不同，代表有人用自己的帳號登入著，同時重放了另一個帳號的 token。這一行從不包含 token 或它的 hash。能查的範圍只到輪替後還留著的 log 檔：更早的回報沒辦法查。
 
 ## 目前的缺口
 

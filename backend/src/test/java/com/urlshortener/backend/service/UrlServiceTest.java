@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
+import com.urlshortener.backend.application.dto.UrlListResponse;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
@@ -22,7 +23,11 @@ import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.LoginRequiredException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
+import com.urlshortener.backend.domain.model.PageQuery;
+import com.urlshortener.backend.domain.model.PageResult;
 import com.urlshortener.backend.domain.model.RedirectTarget;
+import com.urlshortener.backend.domain.model.SortDirection;
+import com.urlshortener.backend.domain.model.SortField;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.AnonymousLinkQuota;
@@ -33,6 +38,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -519,6 +526,53 @@ public class UrlServiceTest {
         // ── Assert ───────────────────────────────
         assertThat(result).containsSame(stored);
         verifyNoInteractions(mockUrlCache); // cache 不應該被碰到
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 0", "1, 1", "20, 1", "21, 2", "40, 2"})
+    void listUrls_shouldRoundTotalPagesUp(long total, int expectedPages) {
+        PageQuery query = new PageQuery(0, 20, SortField.CREATED, SortDirection.DESC);
+        when(mockUserService.getAuthenticatedUser("owner@test.com"))
+                .thenReturn(User.builder().id(7L).build());
+        when(mockUrlRepo.findByUserId(7L, query)).thenReturn(new PageResult<>(List.of(), total));
+
+        UrlListResponse response = service.listUrls("owner@test.com", query);
+
+        assertThat(response.totalPages()).isEqualTo(expectedPages);
+        assertThat(response.total()).isEqualTo(total);
+    }
+
+    @Test
+    void listUrls_shouldMapEveryField() {
+        PageQuery query = new PageQuery(0, 20, SortField.CREATED, SortDirection.DESC);
+        ZonedDateTime createdAt = ZonedDateTime.parse("2026-12-01T00:00:00Z");
+        ZonedDateTime expiresAt = ZonedDateTime.parse("2026-12-31T00:00:00Z");
+        Url url = Url.builder()
+                .id(1L)
+                .shortCode("b")
+                .originalUrl("https://example.com")
+                .customAlias("my-alias")
+                .userId(7L)
+                .createdAt(createdAt)
+                .expiresAt(expiresAt)
+                .isActive(false) // 和預設值 true 相反：漏對應這個欄位就會紅
+                .build();
+        when(mockUserService.getAuthenticatedUser("owner@test.com"))
+                .thenReturn(User.builder().id(7L).build());
+        when(mockUrlRepo.findByUserId(7L, query)).thenReturn(new PageResult<>(List.of(url), 1));
+
+        UrlListResponse response = service.listUrls("owner@test.com", query);
+
+        assertThat(response.items()).singleElement().satisfies(item -> {
+            assertThat(item.shortCode()).isEqualTo("b");
+            assertThat(item.originalUrl()).isEqualTo("https://example.com");
+            assertThat(item.customAlias()).isEqualTo("my-alias");
+            assertThat(item.createdAt()).isEqualTo(createdAt);
+            assertThat(item.expiresAt()).isEqualTo(expiresAt);
+            assertThat(item.active()).isFalse();
+        });
+        assertThat(response.page()).isZero();
+        assertThat(response.size()).isEqualTo(20);
     }
 
     @Test

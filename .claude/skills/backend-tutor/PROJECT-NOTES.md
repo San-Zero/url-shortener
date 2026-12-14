@@ -42,6 +42,14 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   Quality Contract 第 1–4 條的細則、〈檢查點與實驗〉〈通用流程在本專案的調整〉（2026-11-15）。
   最常見的四個現象：推論出錯時「一行推論＋逐步追蹤表」一次就懂；開放題常答「我不知道」、選項題幾乎全對；理由欄常被跳過；一則兩題只答第一題。
 - **互動偏好（P3-01 起）：**
+  - **範本的完整度（P5-01 結束時學習者要求，2026-12-13；從 P5-02 起適用）：** 不要給完整的程式碼。給：要加哪些測試、每個測試的目標（方法名、輸入值、斷言），
+    專案裡有可參考的檔案就指出來讓學習者照著做（例：「骨架照抄 `AnonymousLinkPropertiesTest`」）。學習者點名的好例子是 P5-01 Step 1 的
+    `CorsPropertiesTest`：一個寫好的方法當示範，其餘三個只留註解大綱（方法名／值／斷言）。production code 同理：說明要改哪個檔、加什麼、參考哪段既有程式碼，
+    不給可以整段貼上的版本；學習者寫完再給回饋。起因：P5-01 範本幾乎完整、決策都選導師推薦、理由多由導師補 → 學習者說「感覺什麼都沒做，沒有 AI 就什麼都不是」。
+  - **決策題的推薦（P5-01 結束時學習者決定，2026-12-13）：** 照舊在選項表後面給推薦；學習者會先看推薦，通常和自己的選擇相近，有疑問會自己提出（「我也不是白痴」）——不要改成先寫理由再揭曉。
+    推薦的判準依序考慮：業界最佳實踐、目前專案改動最少、最快能完成。三者和安全或正確性衝突時（xhigh 級任務常見），明講衝突在哪、推薦哪個。
+  - **學習者自述的最大阻礙（2026-12-13）：** 不是概念，而是「Spring Boot 有很多工具，不知道怎麼用、具體程式碼怎麼寫」。以前的人靠官方文件和 Stack Overflow 把模組拼起來——介紹卡要幫他建立這條自己查的路：
+    學習者同意介紹卡多一行「怎麼自己找到它」（規則寫在 `SKILL.md`〈通用流程在本專案的調整〉，從 P5-02 起）。
   - 測試寫完後常**明確要求**導師「在測試加上註解」——只加註解、不改程式碼，並用 formatter 預覽
     （`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）確認格式。也會要求替新測試加 Javadoc、分段 commit、
     補其餘測試案例、「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）。**每次都只授權那一次，不延伸到下一堂課。**
@@ -49,7 +57,9 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - 註解要精簡（P3.5-04 回饋）：每個事實只寫在「有人會在那裡做出危險改動」的那一處，只寫「為什麼／改了會壞什麼」，一個區塊約 1–3 行；
     推理過程留給學習筆記。被否決的做法要講具體（意圖＋後果）。學習者會自己檢查註解讀不讀得懂（P3.5-08 起）。
   - 常要求跳過暖身（P3.6-03 起）。
+  - 口頭驗收的「用自己的話講解」會要求導師代答（P5-02：「你來回答」）；之後的選擇題照答而且答對。下一次可以把講解拆成選擇題或填空，一題一句，不要一次三句。
   - 檢查點常只回「檢查，測試都如預期」、不貼輸出（P4.5-03 五次，其中一次 `check` 其實紅在 `spotlessCheck`）→ 導師每次自己重跑／讀 diff 確認，不要只憑回報往下走。
+    B-04 又一次：回「check 都通過」，導師重跑是 347 綠但 `spotlessJavaCheck` FAILED（IDE 重排了 annotation）。檢查點明寫「貼最後兩行」、`EXPLAIN` 寫「直接貼上來」時，學習者會照貼——要輸出就明說要哪幾行。
   - 會在課中插入別的工作（P4.5-03：先 commit 教學以外的變更）→ 做完明說「回到主線」再接原本的題目。
   - repo 根目錄以外、非 `backend/src` 的檔案常請導師代改（P4.5-04：兩個 workflow 的 SHA、6 份文件——後者是導師給 A／B 選項後選 A「導師寫、學習者審」）；範本裡**建議的註解行常不加**（P4.5-04 兩次：compose、dependabot.yml）→ 提一次就好，理由確定有寫在 commit message 或文件裡。
   - 會直接問沒看懂的輸出或結論（「`000` 是什麼意思」「差別在哪裡？」）——好習慣，也抓到過導師檢查點的缺陷。
@@ -111,6 +121,9 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - P4.7-02：決策表把方案和 token 都叫 A／B／C（token A、B、C 是 Step 1–2 的時間表）→ 學習者連兩次「看不懂」，改編號 1／2／3＋逐步追蹤表一次就懂。**選項的代號不要和題目裡的物件同名。**同堂：說「工作區的改動會跟著切到 `dev`」——`dev` 少了改過那兩個檔的 commit → `git switch` 拒絕；改 `git fetch . main:dev`。**涉及切分支的指令，先看 `git log <目標>..HEAD -- <已修改的檔>` 是否為空。**（兩條都未寫進 `SKILL.md`。）
   - P4.6-02：預告「21 個測試」是照抄 scratchpad 裡 Gradle 印的總數（實際 16）；範本只寫「複製 `MaxUrlLength` 改三處」，沒把 `@Target`／`@Retention` 寫進程式碼 → 學習者漏掉、驗證靜默失效；改壞實驗的預測沒發現 UTC 測試的值剛好落在上限上（兩個紅）。**預期數字從原始碼逐案數，不從工具輸出抄；範本要給完整檔案或明列每一行；設計「只測一個原因」的測試時，檢查它的值有沒有同時落在其他邊界上。**（同樣未寫進 `SKILL.md`。）
   - P4.7-03：Step 4 的 log 範本用了已在 MDC 裡的 key `userId` → 請求帶 access token 時整行 WARN 消失；Step 6 實跑文件指令時才發現。scratch compose 沒改 `image:` 名稱 → 覆寫學習者本機的 image 標籤。**給 log 範本前先查 MDC 有哪些 key；scratch compose project 連 `image:` 一起改名。**（未寫進 `SKILL.md`。）
+  - P5-01：口頭驗收題「改成名字錯的 `@Bean` 哪些測試會紅」的選項寫「只有 `preflight_shouldPass`」，實測是 6 紅（被拒來源也回 200）——學習者照提示選了錯的選項；README 用 replace 插入新節時吃掉了 `### Refresh tokens` 標題（`git diff` 抓到）。**出「哪些會紅」的題目前先跑一次改壞的版本；用 replace 插入時新字串要含原本的錨點。**（未寫進 `SKILL.md`。）
+  - P5-02：選項表寫「測試約 30 處 login 呼叫要加 header」——grep 字串的次數，不是會經過那條規則的呼叫點（實跑：5 個檔 7 處、紅 39）；學習者追問才發現，推薦因此改變。**P4.6-01 的同一條又犯：選項表裡的『要改幾處』一律先在 scratchpad 改壞、跑完整套件再寫。**（未寫進 `SKILL.md`。）
+  - P5-02：給的 commit 指令把 `feat(auth)!: …` 放在雙引號裡——學習者的 shell 是 zsh，`!` 觸發歷史展開，`!: ` 被吃掉（`feat(auth)move …`）；還沒 push，`--amend` 修好。**含 `!` 的 commit 訊息一律用單引號。**（未寫進 `SKILL.md`。）
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
@@ -178,6 +191,9 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
+| xhigh | P5-04 | 少了 `credentials: 'include'` 或 `X-CSRF-Protection`、兩個分頁同時 refresh（重複使用偵測把整個登入撤銷）、refresh 沒包鎖——都不報錯，只會變成莫名登出或 401 |
+| xhigh | P5-06 | CSP 與安全 header 設錯不報錯、只是沒有作用；新網域的憑證與信任鏈 |
+| high | P5-03、P5-05、P5-07 | 骨架與頁面由導師寫、學習者審；P5-07 照 `CLAUDE.md` 列好的清單 |
 | xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
 | xhigh | B-06 | 要證明 Feistel 是雙射；產出的 code 可能撞到既有 alias（兩者共用命名空間）；已發出的 code 不能變 |
 | xhigh | B-02 | 多台機器下的原子性、Redis 掛掉時 fail open 還是 closed、bucket 的 TTL、退回 Caffeine |
@@ -188,7 +204,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 | xhigh | B-23 | rollup 之後 `allTimeClicks` 和 UTC 日桶都不能變；刪除與 rollup 的交易邊界 |
 | xhigh | B-15 | SSH key 放進 secret、port 22 開給 GitHub runner、digest pin 不能退回只用 tag |
 | xhigh | B-26 | 一把鎖管一次登入：每條路徑都要先拿，漏一條不報錯、只會把死結帶回來；也牽動 P4.7-02、P4.7-05 的撤銷語意 |
-| high | B-04、B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-27 | 有取捨但不容易藏著靜默漏洞；B-13 的風險在版本與產品事實，要查文件，想更久幫助不大 |
+| high | B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-27 | 有取捨但不容易藏著靜默漏洞；B-13 的風險在版本與產品事實，要查文件，想更久幫助不大 |
 | medium | B-09 | 純 refactor，JSON key 已被 `jsonPath` 測試釘住，改錯直接紅燈 |
 
 ## 交接紀錄

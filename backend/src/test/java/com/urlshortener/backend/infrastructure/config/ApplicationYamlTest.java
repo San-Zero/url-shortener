@@ -30,4 +30,14 @@ public class ApplicationYamlTest {
 
         assertThat(String.valueOf(enabled)).isEqualTo("false");
     }
+
+    @Test
+    void cors_shouldAllowNoOriginByDefault() throws IOException {
+        List<PropertySource<?>> sources =
+                new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yaml"));
+
+        Object origins = sources.getFirst().getProperty("app.cors.allowed-origins");
+
+        assertThat(String.valueOf(origins)).isEmpty();
+    }
 }

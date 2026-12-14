@@ -3,6 +3,8 @@ package com.urlshortener.backend.application.service;
 import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
+import com.urlshortener.backend.application.dto.UrlListResponse;
+import com.urlshortener.backend.application.dto.UrlSummary;
 import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
@@ -11,6 +13,8 @@ import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
 import com.urlshortener.backend.domain.exception.UrlNotFoundException;
+import com.urlshortener.backend.domain.model.PageQuery;
+import com.urlshortener.backend.domain.model.PageResult;
 import com.urlshortener.backend.domain.model.RedirectTarget;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.port.AnonymousLinkQuota;
@@ -181,6 +185,19 @@ public class UrlService {
             urlCache.set(code, url);
             return new RedirectTarget(url.getId(), url.getOriginalUrl());
         });
+    }
+
+    @Transactional(readOnly = true)
+    public UrlListResponse listUrls(String email, PageQuery query) {
+        Long userId = userService.getAuthenticatedUser(email).getId();
+        PageResult<Url> result = urlRepository.findByUserId(userId, query);
+
+        return new UrlListResponse(
+                result.items().stream().map(UrlSummary::from).toList(),
+                query.page(),
+                query.size(),
+                result.total(),
+                (int) Math.ceilDiv(result.total(), query.size()));
     }
 
     // 不可加 @Transactional：evict 必須在 commit 之後。commit 之前 evict 的話，同時進來的 redirect

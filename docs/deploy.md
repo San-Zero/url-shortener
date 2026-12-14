@@ -104,6 +104,8 @@ Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION
 
 Anonymous link creation is pinned the same way: `docker-compose.prod.yaml` sets `APP_ANONYMOUS_LINKS_ENABLED`, whatever the VM's `.env` says (the app's own default is off). Turning it on is a pull request that changes that line; turning it off in a hurry is [Turn off anonymous links](#turn-off-anonymous-links).
 
+The frontend's origin is pinned the same way: `docker-compose.prod.yaml` sets `APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"` (the app's own default allows no cross-origin requests at all). Change it only with the frontend's address, and only to exact origins: a wildcard or a trailing slash stops the app at startup, and `localhost` must never be listed here.
+
 ## Deploy a new version
 
 A deploy is a pull request that changes one line of `docker-compose.versions.yaml`. Once it is merged, `main` says what production runs, and a restore can rebuild production from `main` alone. Before December 2026 the version lived only in the VM's `.env`: the 2026-11-30 rehearsal took the newest image instead, two weeks ahead of production.
@@ -787,7 +789,7 @@ docker compose logs app --tail 50       # JSON lines; search by requestId
 
 `rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered. Every container keeps at most three 10 MB log files, and loses them when it is recreated: every deploy recreates the app, and every nginx change recreates nginx.
 
-**Refresh token reuse (a login revoked because a used token came back).** nginx logs every failed refresh as the same `401`; the app writes one WARN line only when a used token is presented again and its whole family is revoked — a stolen token or a client that retried. Expired and unknown tokens log nothing, so a `401` whose `rid` has no app line was one of those.
+**Refresh token reuse (a login revoked because a used token came back).** nginx logs every failed refresh as the same `401`; the app writes one WARN line only when a used token is presented again and its whole family is revoked — a stolen token or a client that retried. Expired and unknown tokens, a request without the refresh cookie and one without the `X-CSRF-Protection` header log nothing, so a `401` whose `rid` has no app line was one of those four.
 
 ```bash
 # every revoked login still in the log files

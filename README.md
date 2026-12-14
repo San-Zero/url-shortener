@@ -14,7 +14,7 @@ A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise back
 - **Anonymous links**: off by default (`app.anonymous-links.enabled`). A request with no `Authorization` header (an invalid or expired token is a `401`, never anonymous) creates a link that expires within 24 hours and cannot take a custom alias. It has no owner, so nobody can see its stats or deactivate it through the API. The whole site creates at most 120 anonymous links in any 24 hours.
 - **Custom aliases**: signed-in users can choose their own alias; the generated short code still works.
 - **Redirect**: anyone can open `/{code}` — short code or alias — and gets a `302` to the original URL.
-- **Accounts**: register and log in with email and password; API calls carry a 15-minute JWT access token, and a refresh token renews it for up to 7 days without the password. Logging out ends that login.
+- **Accounts**: register and log in with email and password; API calls carry a 15-minute JWT access token, and a refresh token, kept in an `HttpOnly` cookie, renews it for up to 7 days without the password. Logging out ends that login.
 - **Click analytics**: owners see all-time clicks and daily clicks for the last 7 days (UTC).
 - **Expiration**: a link can carry an `expiresAt` (at most one year ahead; a signed-in user can omit it for a link that never expires); after that its redirect returns `410 Gone`.
 - **Deactivation**: owners can deactivate a link; its redirect then returns `410 Gone`, while its click history and its code are kept.
@@ -108,15 +108,17 @@ scripts/smoke.sh                        # http://127.0.0.1 by default; another b
 | Step | Request | Expected |
 |---|---|---|
 | 1 | `POST /api/auth/register` | `201` |
-| 2 | `POST /api/auth/login` (returns `accessToken` and `refreshToken`) | `200` |
-| 3 | `POST /api/auth/refresh` (returns a new pair; the steps below use the new access token) | `200` |
+| 2 | `POST /api/auth/login` (returns `accessToken`; the refresh token arrives as a cookie, which curl keeps in a cookie jar) | `200` |
+| 3 | `POST /api/auth/refresh` with the cookie (returns a new access token and replaces the cookie; the steps below use the new access token) | `200` |
 | 4 | `POST /api/urls` with a `customAlias` | `201` |
 | 5 | `GET /{alias}` | `302` |
 | 6 | `GET /api/urls/{alias}/stats` | `200` |
 | 7 | `DELETE /api/urls/{alias}` | `204` |
 | 8 | `GET /{alias}` again | `410` |
-| 9 | `POST /api/auth/logout` with the new refresh token | `204` |
-| 10 | `POST /api/auth/refresh` with that token again | `401` |
+| 9 | `POST /api/auth/logout` with the cookie (clears it) | `204` |
+| 10 | `POST /api/auth/refresh` with that token again, sent explicitly because the jar is now empty | `401` |
+
+Steps 2, 3, 9 and 10 also send the `X-CSRF-Protection` header ([why](#refresh-tokens)).
 
 Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it). Don't point it at the live site: registration is closed there, so step 1 returns `403`. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
 
@@ -173,14 +175,17 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | Method | Path | Auth | Success | Purpose |
 |---|---|---|---|---|
 | `POST` | `/api/auth/register` | — | `201` | Create an account (rate-limited); `403` while registration is closed, as it temporarily is on the live site |
-| `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token and a refresh token (rate-limited) |
-| `POST` | `/api/auth/refresh` | — | `200` | Trade a refresh token for a new pair; the old one stops working, and presenting it again ends that login (rate-limited) |
-| `POST` | `/api/auth/logout` | — | `204` | End the login a refresh token belongs to; also `204` for unknown or already revoked tokens (rate-limited) |
+| `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token; the refresh token is set as an `HttpOnly` cookie (rate-limited) |
+| `POST` | `/api/auth/refresh` | — | `200` | Trade the refresh-token cookie for a new access token and a new cookie; the old token stops working, and presenting it again ends that login (rate-limited) |
+| `POST` | `/api/auth/logout` | — | `204` | End the login the cookie belongs to and clear the cookie; also `204` without a cookie or for an unknown or already revoked token (rate-limited) |
 | `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited) |
+| `GET` | `/api/urls` | Bearer | `200` | List your own links, deactivated and expired ones included: `?page=0&size=20&sort=created&direction=desc` (all optional, defaults shown; `size` 1–100). Returns `{items, page, size, total, totalPages}`; a page past the last one is `200` with empty `items` |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated |
 | `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
 | `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again |
 | `GET` | `/livez`, `/readyz` | — | `200` | Liveness and readiness probes |
+
+Login, refresh and logout also require an `X-CSRF-Protection` header (any value; `401` without it) — see [Refresh tokens](#refresh-tokens).
 
 Field-level details (request bodies, validation rules, every response) are in Swagger UI. It is disabled by default and enabled by the `dev` profile: start the app with `--spring.profiles.active=dev` (see [Local development](#local-development)) and open <http://localhost:8080/swagger-ui.html>.
 
@@ -198,7 +203,9 @@ Every error is an RFC 9457 problem detail (`application/problem+json`). Errors w
 | `410` | `/problems/url-expired`, `/problems/url-deactivated` |
 | `429` | `/problems/anonymous-quota-exhausted` (the site-wide anonymous quota is used up; signed-in users are not affected) |
 
-Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), per-IP rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/anonymous-quota-exhausted` has no `Retry-After` — try again later, or sign in.
+Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), a missing `X-CSRF-Protection` header (`401`, or `403` when the request carries a valid access token), per-IP rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/anonymous-quota-exhausted` has no `Retry-After` — try again later, or sign in.
+
+The one exception is a cross-origin request from an origin, method or header that is not allowed: Spring's `CorsFilter` answers it with a plain-text `403 Invalid CORS request` before anything else runs. Only a client that forges its own `Origin` header can read that body — a browser hides any cross-origin response without `Access-Control-Allow-Origin` from the page — so it is left as it is.
 
 ## Design notes
 
@@ -253,15 +260,25 @@ user ──► Cloudflare ──► nginx ────────────�
 - **The app** sets `server.forward-headers-strategy: native`: Tomcat's `RemoteIpValve` replaces `getRemoteAddr()` with the `X-Forwarded-For` value only when the direct peer is a private address. The app's port is not published, so only Nginx can be that peer. `ForwardedHeadersIntegrationTest` pins this on a real Tomcat (MockMvc never runs Tomcat valves).
 - **Request IDs** flow outward: the app generates one per request and returns it in `X-Request-ID`; Nginx writes it, together with Cloudflare's `CF-Ray`, into its access log. A line there leads to the app's logs without trusting any incoming header.
 
+### Cross-origin requests (CORS)
+
+The frontend will live on its own origin, `https://url-app.sanzero.me`, so the browser asks before its API calls (a preflight `OPTIONS` without the token) and lets the page read a response only when the API allows it.
+
+- **Answered before authentication.** Spring Security's `CorsFilter` runs ahead of rate limiting and the JWT check, answers the preflight itself, and adds the CORS headers before any later filter writes a `401` or `429` — so the frontend can read those errors and their `Retry-After`.
+- **Exact origins only**, from `app.cors.allowed-origins`: empty by default (no cross-origin access at all), pinned to the frontend in `docker-compose.prod.yaml`, `http://localhost:5173` locally through `.env`. A wildcard, a missing scheme or a trailing slash stops the app at startup. Credentials are allowed (the refresh-token cookie), so a pattern such as `https://*.sanzero.me` would let any compromised subdomain read the API with the user's cookie.
+- **Only what the frontend uses:** `/api/**`, `GET`/`POST`/`DELETE`, the `Authorization`, `Content-Type` and `X-CSRF-Protection` headers; `X-Request-ID` and `Retry-After` are exposed to JavaScript; browsers may cache a preflight for 2 hours.
+
 ### Refresh tokens
 
-Logging in returns a 15-minute access token and a refresh token. `POST /api/auth/refresh` trades the refresh token for a new pair, so a client stays logged in without sending the password again.
+Logging in returns a 15-minute access token in the body and a refresh token in a cookie. `POST /api/auth/refresh` trades the cookie for a new access token and a new cookie, so a client stays logged in without sending the password again.
 
 - **Format and storage**: a refresh token is 32 random bytes (Base64url). PostgreSQL stores only its SHA-256 hash, so a leaked database or backup holds no token that `/refresh` accepts. A fast hash is enough because 256 random bits cannot be guessed; BCrypt's per-hash salt would also make the row impossible to look up by hash.
 - **Rotation**: a refresh marks the old token used with one conditional `UPDATE … WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now()` and checks the row count, so of two concurrent requests with the same token exactly one succeeds. The new token keeps the login's `family_id` and its original expiry: a login lasts at most 7 days.
 - **Reuse detection**: a used token coming back means two parties hold it, and the server cannot tell which one is legitimate, so it revokes every token of that login ([RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). There is no grace period: a client that refreshes twice at once, or loses a response, is logged out.
-- **One error for every failure**: unknown, expired, revoked and reused tokens all get `401 /problems/invalid-refresh-token`, so a response never confirms that a token was once real.
-- **Logout** revokes the login the token belongs to and returns `204` even for an unknown or already revoked token ([RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)). Access tokens are not stored, so one keeps working for up to 15 minutes after logout.
+- **The cookie**: `__Host-refresh_token`, `HttpOnly; Secure; SameSite=Strict; Path=/`, with `Max-Age` set to what is left of the login (7 days at login, less after each refresh). No response body carries the refresh token, so a script injected into the page (XSS) cannot read it. The `__Host-` prefix makes the browser refuse the cookie unless it is `Secure`, has `Path=/` and no `Domain`: another subdomain of `sanzero.me` cannot plant a cookie of the same name that the API would read first (cookie tossing). `SameSite` does not stop that, because every subdomain of `sanzero.me` is the same site.
+- **CSRF**: the browser attaches the cookie by itself, so another page could make it send refresh or logout. Login, refresh and logout therefore require an `X-CSRF-Protection` header; only its presence is checked, and without it the answer is `401`. An HTML form cannot send a custom header, and `fetch` with one triggers a preflight that only the [allowed origin](#cross-origin-requests-cors) passes. Login is on the list so that another page cannot log the browser into the attacker's account. Spring Security's own CSRF tokens stay off. A new endpoint that reads or sets the cookie must be added to that list in `SecurityConfig`.
+- **One error for every failure**: a missing cookie and unknown, expired, revoked and reused tokens all get `401 /problems/invalid-refresh-token`, so a response never confirms that a token was once real.
+- **Logout** revokes the login the cookie belongs to, clears the cookie (`Max-Age=0`) and returns `204` even without a cookie or for an unknown or already revoked token ([RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)). Access tokens are not stored, so one keeps working for up to 15 minutes after logout.
 - **Cleanup**: a daily job deletes rows that expired more than 7 days ago. A used but unexpired row is what reuse detection reads, so expiry is the only condition.
 
 ### Learning notes
@@ -276,7 +293,5 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 - **Operations**: one VM and manual deploys; backups (continuous WAL archiving plus a daily full backup) and alerts exist, but no metrics or dashboards ([`docs/deploy.md`](docs/deploy.md#known-gaps)).
 - **Redis is required** for redirects: if it is down, redirects fail instead of falling back to the database.
 - **Access tokens cannot be revoked**: they are checked by signature and expiry only, so one keeps working for up to 15 minutes after logout or after an account is locked.
-- **Refresh tokens travel in the JSON body**: fine for API clients; a browser front end would normally keep them in an `HttpOnly` cookie, which brings CSRF protection back into scope (it is off today).
-- **No CORS configuration**: browser apps on another origin cannot call the API yet.
 - **Anonymous links have no marker of their own**: `user_id IS NULL` means either an anonymous link or a link whose owner was deleted (`ON DELETE SET NULL`). There is no account deletion yet, so today it always means anonymous; account deletion, or counting anonymous links in the database, will need a column of their own.
-- Not yet built: purging expired links, listing your own links, logging out every device, non-enumerable short codes.
+- Not yet built: purging expired links, logging out every device, non-enumerable short codes.
