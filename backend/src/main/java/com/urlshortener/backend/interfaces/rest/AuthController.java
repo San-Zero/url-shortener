@@ -9,6 +9,9 @@ import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.model.User;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -31,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/auth")
 public class AuthController {
     private static final String REFRESH_TOKEN_COOKIE = "__Host-refresh_token";
+    private static final String CSRF_HEADER = "X-CSRF-Protection";
 
     private final UserService userService;
     private final AuthService authService;
@@ -63,7 +67,14 @@ public class AuthController {
         return new RegisterResponse(user.getId(), user.getEmail());
     }
 
-    @ResponseStatus(HttpStatus.OK) // 執行期本來就是 200；有 @ApiResponse 時不寫，springdoc 會把 200 從文件拿掉
+    @ApiResponse(
+            responseCode = "200",
+            headers =
+                    @Header(
+                            name = HttpHeaders.SET_COOKIE,
+                            schema = @Schema(type = "string"),
+                            description =
+                                    "refresh token 放在 `__Host-refresh_token` cookie（HttpOnly、Secure、SameSite=Strict、Path=/），JavaScript 讀不到；只有 refresh 和 logout 會讀它。Max-Age 是這次登入剩下的時間，換新不會延長。"))
     @ApiResponse(
             responseCode = "400",
             description = "無效的請求，缺少必要欄位或格式錯誤",
@@ -73,11 +84,17 @@ public class AuthController {
                             schema = @Schema(implementation = ValidationProblemSchema.class)))
     @ApiResponse(
             responseCode = "401",
-            description = "帳號或密碼錯誤",
+            description = "帳號密碼錯誤或缺少 `X-CSRF-Protection` header",
             content =
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
                             schema = @Schema(implementation = ProblemSchema.class)))
+    @Parameter(
+            name = CSRF_HEADER,
+            in = ParameterIn.HEADER,
+            schema = @Schema(type = "string", example = "1"),
+            required = true,
+            description = "不限制值，只檢查這個 header 是否存在")
     @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @PostMapping("/login")
     public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
@@ -89,14 +106,27 @@ public class AuthController {
                 .body(new TokenResponse(tokens.accessToken()));
     }
 
-    @ResponseStatus(HttpStatus.NO_CONTENT)
     @ApiResponse(
-            responseCode = "400",
-            description = "無效的請求，缺少必要欄位或格式錯誤",
+            responseCode = "204",
+            headers =
+                    @Header(
+                            name = HttpHeaders.SET_COOKIE,
+                            schema = @Schema(type = "string"),
+                            description =
+                                    "清除 `__Host-refresh_token` cookie（值為空、Max-Age=0）；沒帶 cookie 或 token 已失效時也照樣送出。"))
+    @ApiResponse(
+            responseCode = "401",
+            description = "缺少 `X-CSRF-Protection` header",
             content =
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
-                            schema = @Schema(implementation = ValidationProblemSchema.class)))
+                            schema = @Schema(implementation = ProblemSchema.class)))
+    @Parameter(
+            name = CSRF_HEADER,
+            in = ParameterIn.HEADER,
+            schema = @Schema(type = "string", example = "1"),
+            required = true,
+            description = "不限制值，只檢查這個 header 是否存在")
     @SecurityRequirements // 公開：持有 refresh token 本身就是憑證；不存在或已失效的 token 也回 204
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(
@@ -111,21 +141,27 @@ public class AuthController {
                 .build();
     }
 
-    @ResponseStatus(HttpStatus.OK)
     @ApiResponse(
-            responseCode = "400",
-            description = "無效的請求，缺少必要欄位或格式錯誤",
-            content =
-                    @Content(
-                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
-                            schema = @Schema(implementation = ValidationProblemSchema.class)))
+            responseCode = "200",
+            headers =
+                    @Header(
+                            name = HttpHeaders.SET_COOKIE,
+                            schema = @Schema(type = "string"),
+                            description =
+                                    "refresh token 放在 `__Host-refresh_token` cookie（HttpOnly、Secure、SameSite=Strict、Path=/），JavaScript 讀不到；只有 refresh 和 logout 會讀它。Max-Age 是這次登入剩下的時間，換新不會延長。"))
     @ApiResponse(
             responseCode = "401",
-            description = "refresh token 無效、過期或已作廢",
+            description = "沒帶 refresh token cookie，token 無效、過期、已作廢，或缺少 `X-CSRF-Protection` header",
             content =
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
                             schema = @Schema(implementation = ProblemSchema.class)))
+    @Parameter(
+            name = CSRF_HEADER,
+            in = ParameterIn.HEADER,
+            schema = @Schema(type = "string", example = "1"),
+            required = true,
+            description = "不限制值，只檢查這個 header 是否存在")
     @SecurityRequirements // 公開：來換新的人，access token 通常已經過期
     @PostMapping("/refresh")
     public ResponseEntity<TokenResponse> refresh(
