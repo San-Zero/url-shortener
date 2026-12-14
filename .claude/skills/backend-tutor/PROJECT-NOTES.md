@@ -57,6 +57,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - 註解要精簡（P3.5-04 回饋）：每個事實只寫在「有人會在那裡做出危險改動」的那一處，只寫「為什麼／改了會壞什麼」，一個區塊約 1–3 行；
     推理過程留給學習筆記。被否決的做法要講具體（意圖＋後果）。學習者會自己檢查註解讀不讀得懂（P3.5-08 起）。
   - 常要求跳過暖身（P3.6-03 起）。
+  - 口頭驗收的「用自己的話講解」會要求導師代答（P5-02：「你來回答」）；之後的選擇題照答而且答對。下一次可以把講解拆成選擇題或填空，一題一句，不要一次三句。
   - 檢查點常只回「檢查，測試都如預期」、不貼輸出（P4.5-03 五次，其中一次 `check` 其實紅在 `spotlessCheck`）→ 導師每次自己重跑／讀 diff 確認，不要只憑回報往下走。
     B-04 又一次：回「check 都通過」，導師重跑是 347 綠但 `spotlessJavaCheck` FAILED（IDE 重排了 annotation）。檢查點明寫「貼最後兩行」、`EXPLAIN` 寫「直接貼上來」時，學習者會照貼——要輸出就明說要哪幾行。
   - 會在課中插入別的工作（P4.5-03：先 commit 教學以外的變更）→ 做完明說「回到主線」再接原本的題目。
@@ -121,6 +122,8 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - P4.6-02：預告「21 個測試」是照抄 scratchpad 裡 Gradle 印的總數（實際 16）；範本只寫「複製 `MaxUrlLength` 改三處」，沒把 `@Target`／`@Retention` 寫進程式碼 → 學習者漏掉、驗證靜默失效；改壞實驗的預測沒發現 UTC 測試的值剛好落在上限上（兩個紅）。**預期數字從原始碼逐案數，不從工具輸出抄；範本要給完整檔案或明列每一行；設計「只測一個原因」的測試時，檢查它的值有沒有同時落在其他邊界上。**（同樣未寫進 `SKILL.md`。）
   - P4.7-03：Step 4 的 log 範本用了已在 MDC 裡的 key `userId` → 請求帶 access token 時整行 WARN 消失；Step 6 實跑文件指令時才發現。scratch compose 沒改 `image:` 名稱 → 覆寫學習者本機的 image 標籤。**給 log 範本前先查 MDC 有哪些 key；scratch compose project 連 `image:` 一起改名。**（未寫進 `SKILL.md`。）
   - P5-01：口頭驗收題「改成名字錯的 `@Bean` 哪些測試會紅」的選項寫「只有 `preflight_shouldPass`」，實測是 6 紅（被拒來源也回 200）——學習者照提示選了錯的選項；README 用 replace 插入新節時吃掉了 `### Refresh tokens` 標題（`git diff` 抓到）。**出「哪些會紅」的題目前先跑一次改壞的版本；用 replace 插入時新字串要含原本的錨點。**（未寫進 `SKILL.md`。）
+  - P5-02：選項表寫「測試約 30 處 login 呼叫要加 header」——grep 字串的次數，不是會經過那條規則的呼叫點（實跑：5 個檔 7 處、紅 39）；學習者追問才發現，推薦因此改變。**P4.6-01 的同一條又犯：選項表裡的『要改幾處』一律先在 scratchpad 改壞、跑完整套件再寫。**（未寫進 `SKILL.md`。）
+  - P5-02：給的 commit 指令把 `feat(auth)!: …` 放在雙引號裡——學習者的 shell 是 zsh，`!` 觸發歷史展開，`!: ` 被吃掉（`feat(auth)move …`）；還沒 push，`--amend` 修好。**含 `!` 的 commit 訊息一律用單引號。**（未寫進 `SKILL.md`。）
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
@@ -188,7 +191,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
-| xhigh | P5-02、P5-04 | cookie 屬性或 body 漏改、自訂 header 沒加進 CORS 的 `allowedHeaders`、refresh 沒包鎖——都不報錯，只會變成可被偷的 token、跨子網域的 CSRF 或莫名登出 |
+| xhigh | P5-04 | 少了 `credentials: 'include'` 或 `X-CSRF-Protection`、兩個分頁同時 refresh（重複使用偵測把整個登入撤銷）、refresh 沒包鎖——都不報錯，只會變成莫名登出或 401 |
 | xhigh | P5-06 | CSP 與安全 header 設錯不報錯、只是沒有作用；新網域的憑證與信任鏈 |
 | high | P5-03、P5-05、P5-07 | 骨架與頁面由導師寫、學習者審；P5-07 照 `CLAUDE.md` 列好的清單 |
 | xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
