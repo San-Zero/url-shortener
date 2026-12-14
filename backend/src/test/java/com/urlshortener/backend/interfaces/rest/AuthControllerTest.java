@@ -104,7 +104,7 @@ public class AuthControllerTest {
     }
 
     @Test
-    void logout_shouldReturn204AndClearTheCookie_whenCookieIsMissing() throws Exception {
+    void logout_shouldReturn204AndClearTheCookie_withoutCallingTheService_whenCookieIsMissing() throws Exception {
         mockMvc.perform(post("/api/auth/logout"))
                 .andExpect(status().isNoContent())
                 .andExpect(cookie().maxAge("__Host-refresh_token", 0));
