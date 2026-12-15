@@ -99,6 +99,33 @@ updates:
         update-types:
           - version-update:semver-major
 
+  # frontend/ 的套件（pnpm-lock.yaml）。pnpm 本身（packageManager）與 Node（.node-version）不在這裡升
+  - package-ecosystem: npm
+    directory: /frontend
+    target-branch: dev
+    cooldown:
+      default-days: 7
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Asia/Taipei
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      npm-minor-and-patch:                        # 大版本不進這組：一個大版本一個 PR
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # 型別的大版本跟著 Node 走；runtime 是 .node-version 的 26，Dependabot 不認得 LTS
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
+
   - package-ecosystem: github-actions
     directory: /
     target-branch: dev
