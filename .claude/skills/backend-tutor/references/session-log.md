@@ -909,3 +909,12 @@
 - **P5-02 追問（2026-12-15，任務已完成，沒有 commit）**：學習者要 `__Host-` 的具體說明，接著要「瀏覽器、網頁、cookie、JavaScript 怎麼一起工作」的全貌。給了：一句話＋從「只屬於這台 Host」推三條規則、Domain 的送出範圍表、四角色表與方框圖、登入流程表、三種攻擊總表，再各用一張時序圖。學習者回饋「用時序圖就滿好理解的」；看到大段規則時問「這麼多我怎麼記的起來」。答對：`.path("/api/auth")` → B（瀏覽器丟掉、login 照樣 200）；`Domain=url.sanzero.me` 會送到 `api.url.sanzero.me`；分頁開著時 XSS 能停用短網址（A）；tossing 寫入時分頁不需開著（B）。學習者指出「`HttpOnly` 擋不住 XSS 做壞事、只限制損失」從單一做法的圖上看不出來 → 改用 cookie 與 localStorage 兩種做法的時間軸對照。
   - 導師失誤 1：把「JS 拿不到 refresh token」全算在 `HttpOnly` 上；前端在 `url-app`、cookie 屬於 `url.sanzero.me`，JS 本來就看不到 → 當場更正，筆記 §1 補一點。
   - 導師失誤 2（P5-02 課中，今天實測發現）：說 blog 的自動表單 CSRF 會讓 logout／refresh 生效；實際上 Spring `CorsFilter` 對帶了不允許 `Origin` 的實際請求回 403，到不了 controller → 更正 `decisions.md`（自訂 header 一條）與筆記 §1。CSRF 的時序圖要畫三道關卡：SameSite（瀏覽器）、`CorsFilter` 看 `Origin`（伺服器，隱性）、自訂 header（伺服器，明確）。
+
+- **P5-03 完成**（2026-12-15 開課並完成，跳過暖身；沒有教案；Effort 表 high，學習者開課時切到 high）。問題清單：1 框架與建置工具、2 套件管理（工具、Node／pnpm 版本、install 腳本）、3 目錄結構、4 `ci.yml` 前端 job、5 Dependabot `npm` ecosystem。分工：`frontend/` 導師寫、學習者審（前置課定案）；第 4、5 項學習者選 **B**（導師寫、學習者逐段審；導師推薦 A 未被採用）。
+  已定：1 React＋Vite＋TS（理由自己寫了「業界案例多、AI agent 參考多」，「不選 4」沒寫）；2 pnpm 12.28.0（只回「選 3」，理由導師補）；3 依功能分＋oxlint 方向規則（明知推薦 1 仍選 2，理由「很想選」；中途問「api 就是純 TypeScript？沒用其他套件？」——好問題，答：只用 `fetch`／`navigator.locks`，axios／openapi-typescript 留給 P5-04）。
+  導師失誤：問題 2 的選項 3 寫「沒驗證過 Dependabot 支援 pnpm 11」就出題，學習者選了它之後才查（github/docs 原始檔：支援）→ 下一則更正。**選項的代價先查證再寫，不寫「未驗證」就出題。**
+  骨架（導師寫）：範本去掉示範內容；`packageManager`、`.node-version`、`lint --deny-warnings`、`.oxlintrc.json` 方向規則、`vite.config.ts` 的 `strictPort`（導師自己加：實測 5173 被佔用時不加會換到 5174、加了直接失敗——CORS 只允許 5173）、`frontend/README.md`。學習者檢查點只回「完成」沒貼輸出 → 導師重跑：install／lint／build 都過。
+  問題 4：學習者先問「main ruleset 是什麼」（自己在 P2.5-07 建的，忘了名字）→ 直接解釋＋`gh api` 查現況表，然後選 1（理由沒寫，導師補）。問題 5 選 1（理由沒寫，導師補）。
+  學習者審 dependabot diff「OK」→ 自己三個 commit（`e3452df`、`c3e4cf2`、`d675637`）→ 請導師開 PR #42（導師 push `dev`）：`frontend` 19s、`test` 2m34s、`smoke` 2m27s 全綠。log 揭露導師說錯「`setup-node` 每次取最新 patch」（`Found in cache` 26.13.1）→ 更正、出題，學習者選 1 維持現狀。學習者合併（`2db113e`）、自己在 ruleset 加 `frontend`（`gh api` 確認 `integration_id` 15368）。筆記 `P5-03-frontend-skeleton.md`。
+  觀察：五題決策＋兩個小題，理由只主動寫了 1 次（問題 1）；兩次問名詞／範圍（「api 是純 TypeScript？」「main ruleset 是什麼」），都是好問題。問題 3 第一次不選導師推薦、明說原因是想練。檢查點又只回「完成」沒貼輸出（導師重跑確認）。
+  導師失誤 2：問題 5 說 Node patch 每次取最新，沒看 `setup-node` 的預設（`check-latest: false`）。**說「X 會自動拿到新版」前，先查它的預設是快取還是查詢。**
