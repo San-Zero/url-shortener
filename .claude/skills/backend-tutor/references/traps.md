@@ -15,6 +15,7 @@
 
 ### 有任務追蹤
 
+- 🟠 **本機前端打 `127.0.0.1` 的 API → refresh cookie 被靜默丟掉**（P5-04 問題 6，2026-12-16 headless Chromium 實測）：`localhost` 和 IP 沒有可註冊網域，整個主機名稱就是 site → 頁面 `http://localhost:5173` 打 `http://127.0.0.1` 是跨 site，`SameSite=Strict` 的 `__Host-refresh_token` 不存也不送；login 照樣 200，F5 才發現登出（和漏寫 `credentials: 'include'` 同一個症狀）。`localhost` → `localhost`（不同 port 同 site）正常；`__Host-` 要求的 `Secure` 在 `http://localhost` 上 Chromium 接受（Firefox、Safari 未測）。所以 `frontend/.env.development` 寫 `http://localhost`，compose 的 nginx 雖然綁 `127.0.0.1:80` 也照樣連得到。
 - 🟠 **前端的 refresh 沒有用 Web Locks 包住 → 同時開兩個分頁就被登出**（前端前置 問題 3，2026-12-12 → **P5-04**）：access token 只在記憶體（每個分頁各一份），refresh cookie 所有分頁共用；兩個分頁同時拿 R1 換新 → 後到的是重放 → `revokeFamily` 連剛發的 R2 一起撤銷 → 兩個分頁都登出。不會報錯，只會被回報「莫名登出」。修法（學習者選）：每次 refresh 都包在 `navigator.locks.request('<同一個名字>', …)` 裡，拿到鎖才送、回應（含 `Set-Cookie`）處理完才放。**已接受的剩餘風險**：伺服器已換新、回應在路上遺失（斷網、請求途中關分頁）→ 瀏覽器還拿著用過的 token → 下次換新被登出；升級條件仍是 B-01 的「使用者回報被誤登出」→ 才考慮後端寬限期。
 - ~~🟠 **P4.7-01：nginx、redis、rclone 三個第三方 image 沒有版本紀錄、也沒有人會更新**（§F1@12-01 → **P4.7-01**）~~ → **P4.7-01 已修（2026-12-02，commits `a344304`、`ea64b32`，PR #29；rclone 1.76.0 經 Dependabot PR #30／#31 部署；筆記 `P4.7-01-third-party-image-pinning.md`）。** 仍有效的地雷：別把 tag 改回浮動的（`1.30-alpine@…`，當下測不出來）；`config --images` 要加 `--profile backup`。原文：`nginx:1.30-alpine`、`redis:7-alpine` 是浮動 tag，`rclone/rclone:1.75.2` 可被重新推送；
   `docker-compose.versions.yaml` 只有 `app`、`postgres`，Dependabot 不讀 compose 檔，runbook 只 `pull app`／`pull postgres`。compose 預設 `pull_policy: missing` → VM 上的 nginx 停在第一次拉下來的版本（對外終結 TLS，卻收不到修補）；
