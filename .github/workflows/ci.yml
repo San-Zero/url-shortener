@@ -44,6 +44,32 @@ jobs:
         if: failure()                             # runner 會被丟掉，只有現在看得到 log
         run: docker compose logs --no-color
 
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install pnpm                        # 版本讀 package.json 的 packageManager
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+      - name: Install Node                        # 要排在 pnpm 之後：cache: pnpm 需要 pnpm 已經裝好
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.node-version
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install dependencies                # lockfile 和 package.json 不一致就失敗，不會偷偷改版本
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Type-check and build
+        run: pnpm build
+
   image:
     needs: [test, smoke]                          # 測試沒過就不 build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'   # PR 不推 image
