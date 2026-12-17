@@ -598,6 +598,139 @@ describe('refresh across tabs', () => {
   })
 })
 
+describe('logout', () => {
+  test('sends the CSRF header and the cookie without a token, then logs this tab out', async () => {
+    await loginWith('abc')
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(200, {}))
+
+    const result = await client.logout()
+    await client.apiFetch('/api/urls')
+
+    expect(result).toEqual({ ok: true, data: undefined })
+    const { url, init, headers } = sent(1)
+    expect(url).toBe('http://api.test/api/auth/logout')
+    expect(init.method).toBe('POST')
+    expect(init.credentials).toBe('include')
+    expect(headers.has('X-CSRF-Protection')).toBe(true)
+    expect(headers.has('Authorization')).toBe(false)
+    expect(client.getSessionState()).toBe('loggedOut')
+    expect(sent(2).headers.has('Authorization')).toBe(false)
+  })
+
+  // Only the server can remove the HttpOnly cookie: logged out here but not there would log
+  // straight back in on the next page load.
+  test.each([
+    ['the network is down', () => Promise.reject(new TypeError('Failed to fetch')), 'network'],
+    ['the server answers 503', () => Promise.resolve(jsonResponse(503, { type: 'about:blank' })), 'http'],
+  ])('stays logged in, keeps the token and tells no other tab when %s', async (_, answer, kind) => {
+    await loginWith('abc')
+    const broadcast = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
+    fetchMock.mockImplementationOnce(answer).mockResolvedValueOnce(jsonResponse(200, {}))
+
+    const result = await client.logout()
+    await client.apiFetch('/api/urls')
+
+    expect(errorOf(result)).toMatchObject({ kind })
+    expect(client.getSessionState()).toBe('loggedIn')
+    expect(sent(2).headers.get('Authorization')).toBe('Bearer abc')
+    expect(broadcast).not.toHaveBeenCalled()
+  })
+
+  test('without navigator.locks it reports network, sends nothing and stays logged in', async () => {
+    await loginWith('abc')
+    vi.stubGlobal('navigator', {})
+
+    expect(errorOf(await client.logout())).toEqual({ kind: 'network' })
+    expect(callsTo('/api/auth/logout')).toBe(0)
+    expect(client.getSessionState()).toBe('loggedIn')
+  })
+
+  test('waits for a refresh already running, so its new token is not applied after the logout', async () => {
+    await loginWith('old')
+    const refreshAnswer = deferred<Response>()
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/api/auth/refresh')) {
+        return refreshAnswer.promise
+      }
+      if (url.endsWith('/api/auth/logout')) {
+        return new Response(null, { status: 204 })
+      }
+      return bearer(init) === 'Bearer old' ? jsonResponse(401, { type: 'about:blank' }) : jsonResponse(200, {})
+    })
+
+    const request = client.apiFetch('/api/urls') // 401, then a refresh that holds the lock
+    await settle()
+    const loggingOut = client.logout()
+    await settle()
+    refreshAnswer.resolve(jsonResponse(200, { accessToken: 'new' }))
+    await Promise.all([request, loggingOut])
+    await client.apiFetch('/api/after')
+
+    expect(client.getSessionState()).toBe('loggedOut')
+    expect(bearer(fetchMock.mock.lastCall![1])).toBeNull()
+  })
+
+  test('a refresh that starts during the logout waits for it and ends in loggedOut', async () => {
+    await loginWith('old')
+    const logoutAnswer = deferred<Response>()
+    let loggedOut = false
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/api/auth/logout')) {
+        const response = await logoutAnswer.promise
+        loggedOut = true // the cookie is cleared and the login revoked
+        return response
+      }
+      if (url.endsWith('/api/auth/refresh')) {
+        return loggedOut
+          ? jsonResponse(401, { type: '/problems/invalid-refresh-token' })
+          : jsonResponse(200, { accessToken: 'new' })
+      }
+      return bearer(init) === 'Bearer new' ? jsonResponse(200, {}) : jsonResponse(401, { type: 'about:blank' })
+    })
+
+    const loggingOut = client.logout() // holds the lock, unanswered
+    await settle()
+    const request = client.apiFetch('/api/urls') // 401: its refresh must wait for the logout
+    await settle()
+    logoutAnswer.resolve(new Response(null, { status: 204 }))
+
+    expect((await loggingOut).ok).toBe(true)
+    expect(errorOf(await request)).toEqual({ kind: 'loggedOut' })
+    expect(client.getSessionState()).toBe('loggedOut')
+  })
+
+  test('logs out every other tab of this origin', async () => {
+    await loginWith('a')
+    const tabB = await openTab()
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { accessToken: 'b' }))
+    await tabB.login('a@example.com', 'password123')
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(200, {}))
+
+    await client.logout()
+
+    await vi.waitFor(() => expect(tabB.getSessionState()).toBe('loggedOut'))
+    await tabB.apiFetch('/api/urls')
+    expect(bearer(fetchMock.mock.lastCall![1])).toBeNull()
+  })
+
+  test('tells the other tabs even when a subscriber in this tab throws', async () => {
+    await loginWith('abc')
+    const broadcast = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
+    client.subscribe(() => {
+      throw new Error('page bug')
+    })
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    await expect(client.logout()).rejects.toThrow('page bug')
+
+    expect(broadcast).toHaveBeenCalledWith('loggedOut')
+  })
+})
+
 describe('subscribe', () => {
   test('a listener that throws does not turn loggedOut into unavailable', async () => {
     client.subscribe(() => {

@@ -52,6 +52,17 @@ const REFRESH_LOCK = 'url-shortener:refresh'
 // How long a tab waits for another tab's refresh before it gives up with 'unavailable'.
 const REFRESH_LOCK_WAIT_MS = 15_000
 
+// Every tab of this origin listens here, so a logout in one tab logs out all of them at once
+// instead of leaving each with an access token that works for up to 15 more minutes. Only
+// 'loggedOut' is ever sent: receiving it twice, or late, changes nothing.
+const sessionChannel = new BroadcastChannel('url-shortener:session')
+sessionChannel.onmessage = (event: MessageEvent) => {
+  if (event.data === 'loggedOut') {
+    accessToken = null
+    setSessionState('loggedOut')
+  }
+}
+
 // The shape React's useSyncExternalStore(subscribe, getSnapshot) expects, so pages can
 // follow the login state without this module importing react.
 export function subscribe(listener: () => void): () => void {
@@ -75,8 +86,9 @@ function setSessionState(next: SessionSnapshot): void {
   }
 }
 
-// Every request goes out through here. login and refresh never go through sendWithRefresh: they
-// must never get its refresh-and-retry (a refresh that refreshes on its own 401 never ends).
+// Every request goes out through here. login, refresh and logout never go through
+// sendWithRefresh: they must never get its refresh-and-retry (a refresh that refreshes on its
+// own 401 never ends).
 function send(path: string, init: RequestInit | undefined, token: string | null): Promise<Response> {
   const headers = new Headers(init?.headers)
   // No token means no header at all: "Bearer null" is an invalid token (401), not anonymous.
@@ -219,6 +231,39 @@ export async function login(email: string, password: string): Promise<ApiResult<
   accessToken = result.data.accessToken
   setSessionState('loggedIn')
   return { ok: true, data: undefined }
+}
+
+// Logs out on the server first: the refresh cookie is HttpOnly, so only the server's Set-Cookie
+// removes it, and only the server can revoke the login. On any failure this tab stays logged in
+// and the caller gets the error: clearing only the access token would look logged out, and the
+// next page load would log straight back in with the cookie.
+export async function logout(): Promise<ApiResult<void>> {
+  let response: Response | ApiError
+  try {
+    // The refresh lock. A refresh already running finishes first, and its token is cleared below
+    // (only after this request's response, so always after that refresh applied it). A refresh
+    // that starts meanwhile, in any tab, waits and then presents the cleared cookie: 'loggedOut'.
+    response = await navigator.locks.request(
+      REFRESH_LOCK,
+      { signal: AbortSignal.timeout(REFRESH_LOCK_WAIT_MS) },
+      () => trySend('/api/auth/logout', { method: 'POST', headers: CSRF_HEADER }, null),
+    )
+  } catch {
+    // The wait for the lock ran out, or navigator.locks is missing: nothing was sent.
+    return NETWORK_FAILURE
+  }
+  if (!(response instanceof Response)) {
+    return { ok: false, error: response }
+  }
+  const result = await toResult<void>(response)
+  if (!result.ok) {
+    return result
+  }
+  accessToken = null
+  // Before setSessionState: a subscriber that throws must not keep the other tabs logged in.
+  sessionChannel.postMessage('loggedOut')
+  setSessionState('loggedOut')
+  return result
 }
 
 // Single-flight: two refreshes at once would present the same cookie, the backend would see
