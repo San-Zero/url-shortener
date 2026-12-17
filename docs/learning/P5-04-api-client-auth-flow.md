@@ -1,8 +1,8 @@
 # 📚 學習筆記：API client 與登入流程（進行中）
 
-> **狀態：** 進行中。已完成問題 1、2、6 的設計、環境檔和 Vitest 的設定，以及 `src/api/client.ts` 的第一批（Step 5：每個請求帶什麼、login、載入時 refresh）；問題 3～5 還沒做。
+> **狀態：** 進行中。已完成問題 1、2、6 的設計、環境檔和 Vitest 的設定，`src/api/client.ts` 的第一批（Step 5：每個請求帶什麼、login、載入時 refresh），以及問題 3（Step 6：401 → refresh → 重試一次、single-flight、通知畫面）；問題 4、5 還沒做。
 > **學習日期：** 2026-12-15 開始
-> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批
+> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批、401 自動 refresh 與重試、single-flight、通知畫面
 > **學習者程度：** Intermediate（TypeScript 自評：會 `async/await` 與 `fetch`，型別不熟）
 
 ---
@@ -13,6 +13,7 @@
 3. [API 網址、環境檔與本機環境](#3-api-網址環境檔與本機環境)
 4. [驗證方式](#4-驗證方式)
 5. [TypeScript 型別、Vitest 與 `client.ts` 第一批](#5-typescript-型別vitest-與-clientts-第一批)
+6. [401 → refresh → 重試一次](#6-401--refresh--重試一次)
 
 ---
 
@@ -52,6 +53,11 @@
 | isolation | 隔離 | 每次執行從乾淨的狀態開始；Vitest 以檔案為單位 | §5 |
 | dynamic import | 動態 import | `await import('./x')`：執行時才載入 module | §5 |
 | module registry | module 快取 | 同一個 module 只執行一次，之後的 import 都拿同一份；`vi.resetModules()` 清掉它 | §5 |
+| single-flight | — | 同一件事同時只做一次：第一個人去做，同時要做的人等同一個結果 | §6 |
+| `.finally` | Promise 的方法 | 成功或失敗都會執行的 callback（同 Java 的 `finally`）；回傳的 Promise 等 callback 跑完才完成 | §6 |
+| observer | 觀察者模式 | 對方登記一個 listener，狀態改變時呼叫所有 listener（同 Java 的 listener、Spring 的 `ApplicationEvent`） | §6 |
+| `useSyncExternalStore` | React 的 hook | 讓 React 畫面跟著「React 以外的狀態」更新；吃 `subscribe` 和 `getSnapshot` 兩個函式 | §6 |
+| deferred | — | 何時完成由測試決定的 Promise：測試握著 `resolve`，呼叫時假伺服器才算回應 | §6 |
 
 ---
 
@@ -306,4 +312,70 @@ afterEach(() => vi.unstubAllGlobals())     // resetModules does not undo stubGlo
 
 ---
 
-*進行中：完成任務後補上問題 3～5、主題關聯圖、建議的下一步與附錄。*
+## 6. 401 → refresh → 重試一次
+
+---
+
+**核心概念**
+帶著 token 卻收到 401，就 refresh 一次、重試一次；同一個分頁同時收到的 401 共用同一個 refresh；只有 refresh 說「登入結束」才清 token、通知畫面。
+
+**運作原理**
+- **哪些 401 要 refresh（3a）**：這個後端裡，帶了 token 卻 401 只有一個原因（無效或過期）；沒帶 token 的 401 refresh 救不了。前端讀不到 `WWW-Authenticate`（CORS 只開放 `X-Request-ID`、`Retry-After`），所以只能用「有沒有帶 token」判斷。login、refresh 走不重試的 `send`，否則 refresh 自己的 401 會再 refresh → 無限遞迴。
+- **只重試一次（3b）**：剛發的 token 還 401，就不是過期問題，再 refresh 也一樣；結果原樣交給呼叫者。
+- **single-flight（3c）**：兩個 refresh 帶同一個 cookie → 第二個被當成重複使用 → 整個家族撤銷 → 莫名登出、不報錯。把進行中的 refresh 存在 `refreshing`，同時來的 401 都 `await` 它；`.finally` 清回 `null`，否則下一次過期會一直拿到舊結果。補強：請求送出時的 token 已經被換過 → 直接用新的重試，不再 refresh。
+- **refresh 沒成功（3d）**：`loggedOut` → 清 token、通知；`unavailable` → **保留過期的 token**，伺服器恢復後下一個請求自己觸發 refresh（清掉的話請求不帶 token，3a 不 refresh，一直 401 到 F5）。
+- **通知**：`subscribe(listener)`＋`getSessionState()`，正好是 React `useSyncExternalStore` 吃的形狀，`src/api` 不用 import `react`。套用結果寫在 `try` 外面：listener 拋例外時，`loggedOut` 不會被 `catch` 改判成 `unavailable`。
+
+**實際應用**
+
+```
+A: GET /api/urls (Bearer old) ─► 401 ─► refreshing is null → start refresh ─┐
+B: GET /api/urls (Bearer old) ─► 401 ─► refreshing is set  → await it ──────┤
+                                        one POST /refresh ─► 200 new token ─┘
+A, B: retry with Bearer new ─► 200, 200        finally: refreshing = null
+```
+
+```ts
+// 📍 Where: frontend/src/api/client.ts
+// 🎯 Why: one refresh per expiry, however many requests hit the 401 at once
+// ⚠️ What to notice: .finally clears it, or the next expiry reuses this old result
+function refreshOnce(): Promise<SessionState> {
+  if (refreshing === null) {
+    refreshing = refresh().finally(() => {
+      refreshing = null
+    })
+  }
+  return refreshing
+}
+```
+
+| refresh 的結果（因 401 觸發） | `accessToken` | 通知畫面 | 呼叫者拿到 |
+|---|---|---|---|
+| `loggedIn` | 換成新的 | 不用 | 重試的結果 |
+| `loggedOut` | `null` | 要 | 原本的 401 |
+| `unavailable` | 保留舊的 | 不用 | 原本的 401（問題 5 再定） |
+
+測試製造「同時」：refresh 回 deferred → `await settle()`（等一個計時器，所有排隊中的 Promise 回呼都跑完）→ 兩個 401 都已進 `refreshOnce` → 才讓 refresh 回應。改壞 9 種（不做 single-flight、沒清 `refreshing`、拿掉補強、沒帶 token 也 refresh、重試後再 refresh、`unavailable` 清 token、`loggedOut` 不清、login 走 `apiFetch`、listener 例外被吞），每種至少 1 紅。重試無限迴圈只在 Promise 之間打轉，計時器永遠輪不到，連 Vitest 的逾時都停不下來 → 假伺服器在 refresh 超過 10 次時讓 `fetch` 失敗，迴圈自己結束、斷言報出次數。
+
+Chrome 手動驗：登入後等 15 分鐘以上，`Promise.all` 兩個 `apiFetch('/api/urls')` → `[200, 200]`；nginx log 同一秒內是兩個 401 → 一個 refresh 200 → 兩個 200。
+
+**設計權衡**
+
+| 決策 | 選的 | 否決的（代價） |
+|---|---|---|
+| 3a 哪些 401 | 帶 token 的 401；auth 三個不重試 | 任何 401（遞迴、白白 refresh）；讀 `WWW-Authenticate`（要改後端） |
+| 3c 同分頁合併 | single-flight＋補強 | 只靠問題 4 的鎖排隊（每個 401 各 refresh 一次，限流 20／+5 per min） |
+| 3d 通知 | `subscribe`／`getSessionState` | 每頁自己看 401（漏寫、分不出原因）；`CustomEvent`（字串事件名、全域） |
+
+**常見誤解**
+- ❌ 401 就 refresh。✅ 只有帶 token 的 401；refresh 自己的 401 再 refresh 是無限遞迴。
+- ❌ refresh 失敗就清 token。✅ 只有 `invalid-refresh-token` 才清；暫時失敗清掉 token，伺服器恢復後也回不來。
+- ❌ 同一個分頁不會有重複使用的問題。✅ 兩個請求同時 401、各自 refresh，就是重複使用。
+- ❌ Vitest 的 `testTimeout` 一定停得下卡住的測試。✅ 只在 Promise 之間打轉的迴圈不讓計時器執行，要在假伺服器加上限。
+
+**一句話記憶法**
+> 帶 token 的 401 才 refresh，一次過期只 refresh 一次，只有 `invalid-refresh-token` 才登出。
+
+---
+
+*進行中：完成任務後補上問題 4、5、主題關聯圖、建議的下一步與附錄。*
