@@ -15,6 +15,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -324,6 +325,88 @@ describe('restoreSession', () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
 
     expect(await client.restoreSession()).toBe('unavailable')
+  })
+})
+
+// A second copy of client.ts is a second tab: its own module state, the same fetch, the same
+// navigator.locks.
+async function openTab(): Promise<typeof import('./client')> {
+  vi.resetModules()
+  return import('./client')
+}
+
+// The browser's cookie jar and the backend's refresh tokens, shared by every tab. Like the
+// browser, fetch reads the jar when the request is sent, and the response replaces it before
+// fetch resolves. Like the backend, a used token presented again revokes every token of the login.
+function rotatingRefreshServer(): { reuses: number } {
+  const server = { reuses: 0 }
+  let jar = 'r1'
+  let issued = 1
+  let revoked = false
+  const used = new Set<string>()
+  fetchMock.mockImplementation(async (url: string) => {
+    if (!url.endsWith('/api/auth/refresh')) {
+      return jsonResponse(200, {})
+    }
+    const presented = jar
+    await settle() // the backend takes a while; another tab may send in the meantime
+    if (used.has(presented)) {
+      server.reuses += 1
+      revoked = true
+    }
+    if (revoked) {
+      return jsonResponse(401, { type: '/problems/invalid-refresh-token' })
+    }
+    used.add(presented)
+    issued += 1
+    jar = `r${issued}`
+    return jsonResponse(200, { accessToken: `a${issued}` })
+  })
+  return server
+}
+
+describe('refresh across tabs', () => {
+  test('two tabs restoring at once both stay logged in: the second presents the rotated cookie', async () => {
+    const server = rotatingRefreshServer()
+    const tabA = client
+    const tabB = await openTab()
+
+    const results = await Promise.all([tabA.restoreSession(), tabB.restoreSession()])
+
+    expect(results).toEqual(['loggedIn', 'loggedIn'])
+    expect(server.reuses).toBe(0)
+    expect(callsTo('/api/auth/refresh')).toBe(2)
+  })
+
+  test("a tab stops waiting for the lock after 15 seconds and leaves the other tab's refresh running", async () => {
+    // Stands in for the 15-second timer, so the test can end the wait itself.
+    const waitLimit = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(waitLimit.signal)
+    const slowRefresh = deferred<Response>()
+    fetchMock.mockReturnValueOnce(slowRefresh.promise)
+    const tabA = client
+    const tabB = await openTab()
+
+    const a = tabA.restoreSession()
+    await settle() // tab A holds the lock; its refresh is unanswered
+    const b = tabB.restoreSession()
+    await settle()
+    waitLimit.abort(new DOMException('signal timed out', 'TimeoutError'))
+
+    expect(await b).toBe('unavailable')
+    slowRefresh.resolve(jsonResponse(200, { accessToken: 'fresh' }))
+    expect(await a).toBe('loggedIn')
+    expect(callsTo('/api/auth/refresh')).toBe(1)
+    expect(timeout).toHaveBeenCalledWith(15_000)
+    // The wait limit must never reach the request itself (see client.ts).
+    expect(sent(0).init.signal).toBeUndefined()
+  })
+
+  test('without navigator.locks it reports unavailable and never refreshes without the lock', async () => {
+    vi.stubGlobal('navigator', {})
+
+    expect(await client.restoreSession()).toBe('unavailable')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 

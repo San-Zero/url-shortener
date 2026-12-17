@@ -18,6 +18,11 @@ const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL
 // a cross-site form cannot send it, and fetch with it needs a CORS preflight.
 const CSRF_HEADER = { 'X-CSRF-Protection': '1' }
 
+// Every tab of this origin queues on this one lock name (see refresh).
+const REFRESH_LOCK = 'url-shortener:refresh'
+// How long a tab waits for another tab's refresh before it gives up with 'unavailable'.
+const REFRESH_LOCK_WAIT_MS = 15_000
+
 // The shape React's useSyncExternalStore(subscribe, getSnapshot) expects, so pages can
 // follow the login state without this module importing react.
 export function subscribe(listener: () => void): () => void {
@@ -105,38 +110,58 @@ function refreshOnce(): Promise<SessionState> {
   return refreshing
 }
 
+type RefreshOutcome = { result: SessionState; token: string | null }
+
+// The refresh cookie is shared by every tab and rotated by every refresh. Two tabs presenting
+// it at once would look like a reused token and revoke the whole login, so each refresh runs
+// alone under a lock all tabs share. A tab that gets the lock after another tab refreshed still
+// refreshes: the browser attaches the cookie when the request is sent, so it presents the new one.
 async function refresh(): Promise<SessionState> {
-  let result: SessionState = 'unavailable'
-  let newToken: string | null = null
+  let outcome: RefreshOutcome = { result: 'unavailable', token: null }
   try {
-    const response = await send('/api/auth/refresh', { method: 'POST', headers: CSRF_HEADER }, null)
-    if (response.ok) {
-      const body: { accessToken: string } = await response.json()
-      newToken = body.accessToken
-      result = 'loggedIn'
-    } else if (response.status === 401) {
-      // Only this type means the login is over. Any other failure (a 401 about:blank from a
-      // missing CSRF header, 429, a 502 during a deploy) must not send the user to the login page.
-      const problem: { type?: string } = await response.json()
-      if (problem.type === '/problems/invalid-refresh-token') {
-        result = 'loggedOut'
-      }
-    }
+    // The signal limits only the wait for the lock. A request already sent is never aborted:
+    // the server may have rotated the cookie by then, and an aborted response leaves the used
+    // cookie in the browser, which the next refresh would present as a reuse.
+    outcome = await navigator.locks.request(
+      REFRESH_LOCK,
+      { signal: AbortSignal.timeout(REFRESH_LOCK_WAIT_MS) },
+      callRefreshEndpoint,
+    )
   } catch {
-    // fetch rejects when the network is down or CORS hides the response; a body that is not
-    // JSON lands here too. All of them stay 'unavailable'.
+    // The wait for the lock ran out, fetch rejected (network down, or CORS hid the response),
+    // or the body was not JSON: all stay 'unavailable'. A missing navigator.locks (outside a
+    // secure context) lands here too, on purpose: refreshing without the lock is not a fallback.
   }
   // Applied outside the try, so a listener that throws is not mistaken for a network failure.
-  if (result === 'loggedIn') {
-    accessToken = newToken
+  if (outcome.result === 'loggedIn') {
+    accessToken = outcome.token
     setSessionState('loggedIn')
-  } else if (result === 'loggedOut') {
+  } else if (outcome.result === 'loggedOut') {
     accessToken = null
     setSessionState('loggedOut')
   }
   // 'unavailable' keeps the expired token: the next request then gets a 401 and refreshes again
   // once the server is back. Without a token it would never try.
-  return result
+  return outcome.result
+}
+
+// Runs while holding the lock, which is released when this settles: after the response, and
+// with it the rotated cookie (Set-Cookie is stored before fetch resolves), has been handled.
+async function callRefreshEndpoint(): Promise<RefreshOutcome> {
+  const response = await send('/api/auth/refresh', { method: 'POST', headers: CSRF_HEADER }, null)
+  if (response.ok) {
+    const body: { accessToken: string } = await response.json()
+    return { result: 'loggedIn', token: body.accessToken }
+  }
+  if (response.status === 401) {
+    // Only this type means the login is over. Any other failure (a 401 about:blank from a
+    // missing CSRF header, 429, a 502 during a deploy) must not send the user to the login page.
+    const problem: { type?: string } = await response.json()
+    if (problem.type === '/problems/invalid-refresh-token') {
+      return { result: 'loggedOut', token: null }
+    }
+  }
+  return { result: 'unavailable', token: null }
 }
 
 // On every full page load the token is gone (module state does not survive a reload);
