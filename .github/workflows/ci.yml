@@ -67,6 +67,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Lint
         run: pnpm lint
+      - name: Unit tests                          # Vitest 不檢查型別：型別錯誤由下一步的 tsc 擋
+        run: pnpm test
       - name: Type-check and build
         run: pnpm build
 
