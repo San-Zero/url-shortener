@@ -1,8 +1,8 @@
 # 📚 學習筆記：API client 與登入流程（進行中）
 
-> **狀態：** 進行中。已完成問題 1、2、6 的設計、環境檔和 Vitest 的設定，`src/api/client.ts` 的第一批（Step 5：每個請求帶什麼、login、載入時 refresh），以及問題 3（Step 6：401 → refresh → 重試一次、single-flight、通知畫面）；問題 4、5 還沒做。
+> **狀態：** 進行中。已完成問題 1、2、6 的設計、環境檔和 Vitest 的設定，`src/api/client.ts` 的第一批（Step 5：每個請求帶什麼、login、載入時 refresh），問題 3（Step 6：401 → refresh → 重試一次、single-flight、通知畫面），以及問題 4（Step 7：跨分頁的 Web Locks）；問題 5 還沒做。
 > **學習日期：** 2026-12-15 開始
-> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批、401 自動 refresh 與重試、single-flight、通知畫面
+> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批、401 自動 refresh 與重試、single-flight、通知畫面、跨分頁的 Web Locks、等鎖的上限
 > **學習者程度：** Intermediate（TypeScript 自評：會 `async/await` 與 `fetch`，型別不熟）
 
 ---
@@ -14,6 +14,7 @@
 4. [驗證方式](#4-驗證方式)
 5. [TypeScript 型別、Vitest 與 `client.ts` 第一批](#5-typescript-型別vitest-與-clientts-第一批)
 6. [401 → refresh → 重試一次](#6-401--refresh--重試一次)
+7. [跨分頁：refresh 包在 Web Locks 裡](#7-跨分頁refresh-包在-web-locks-裡)
 
 ---
 
@@ -58,6 +59,12 @@
 | observer | 觀察者模式 | 對方登記一個 listener，狀態改變時呼叫所有 listener（同 Java 的 listener、Spring 的 `ApplicationEvent`） | §6 |
 | `useSyncExternalStore` | React 的 hook | 讓 React 畫面跟著「React 以外的狀態」更新；吃 `subscribe` 和 `getSnapshot` 兩個函式 | §6 |
 | deferred | — | 何時完成由測試決定的 Promise：測試握著 `resolve`，呼叫時假伺服器才算回應 | §6 |
+| `navigator.locks.request` | Web Locks API 的方法 | `request(名稱, 選項, callback)`：拿到同名的鎖才執行 callback，callback 回傳的 Promise 結束時放鎖；同一個 origin 的所有分頁排同一個隊 | §7 |
+| `AbortSignal.timeout(ms)` | 瀏覽器內建 | 產生一個 ms 毫秒後自動觸發的取消訊號；交給 `fetch` 會取消請求，交給 `locks.request` 只取消「還沒拿到鎖」的等待 | §7 |
+| `AbortController` | 瀏覽器內建 | 手動觸發的取消訊號：`controller.abort()`；測試用它頂替計時器 | §7 |
+| secure context | 安全環境 | HTTPS，或 `http://localhost`／`127.0.0.1`；`navigator.locks` 只在這裡存在 | §7 |
+| BroadcastChannel | 瀏覽器內建 | 同一個 origin 的分頁之間互傳訊息的頻道（4a 否決的選項） | §7 |
+| double-check | — | 拿到鎖之後再查一次共用的快取，別人已經做完就直接用（我們的 token 不共用，用不上） | §7 |
 
 ---
 
@@ -378,4 +385,63 @@ Chrome 手動驗：登入後等 15 分鐘以上，`Promise.all` 兩個 `apiFetch
 
 ---
 
-*進行中：完成任務後補上問題 4、5、主題關聯圖、建議的下一步與附錄。*
+## 7. 跨分頁：refresh 包在 Web Locks 裡
+
+---
+
+**核心概念**
+single-flight 只合併同一個分頁的 refresh；所有分頁共用一個 cookie 罐，所以 refresh 再包一層所有分頁共用的鎖，一次只讓一個分頁換 cookie。
+
+**運作原理**
+- **為什麼要鎖**：每個分頁各載入一份 module，`refreshing` 各一份；兩個分頁同時 refresh（例：重開 Chrome 一次還原兩個分頁）就是帶同一個 cookie 換兩次 → 後到的被當成重複使用 → 整個登入撤銷，前端不報錯。
+- **拿到鎖之後照樣 refresh（4a）**：cookie 是 `HttpOnly`，程式碼碰不到它的值；`fetch` **送出那一刻**瀏覽器才從罐子拿 cookie。前一個分頁換完 → 罐子裡是沒用過的 R2 → 再 refresh 是安全的。
+- **鎖放到回應處理完（逐段審 1）**：瀏覽器在 `fetch` resolve 之前就存下 `Set-Cookie`；鎖包住「送出 → 回應」整段，下一個分頁拿到鎖時罐子一定已經換好。送出就放鎖 → 下一個分頁帶 R1 → 撤銷。
+- **等鎖有上限，請求不取消（4b）**：用戶端的逾時不能比伺服器做完的時間短——請求被取消，回應就不會被處理，罐子留著已用過的 R1，伺服器卻已經換新 → 下一次 refresh 撤銷整個登入。所以 `AbortSignal.timeout(15_000)` 只交給 `locks.request`（還沒拿到鎖才有作用），不交給 `fetch`。
+- **沒有 `navigator.locks` 不退回（4c）**：Vite 8 的 build 目標（Chrome 111、Firefox 114、Safari 16.4）都比 Web Locks 新；只有非 secure context 會缺，那裡 CORS 也擋掉所有 API。缺的時候丟 `TypeError` → `catch` → `'unavailable'`。
+
+**實際應用**
+
+```
+Tab A: get lock ─► POST /refresh (R1) ─► 200, Set-Cookie: R2 ─► release
+Tab B: wait (at most 15 s) ......................................─► get lock
+                                       ─► POST /refresh (R2) ─► 200, R3
+```
+
+```ts
+// 📍 Where: frontend/src/api/client.ts, refresh()
+// 🎯 Why: one refresh at a time across all tabs of this origin
+// ⚠️ What to notice: the signal limits the wait only; callRefreshEndpoint handles the
+//    whole response before the lock is released
+outcome = await navigator.locks.request(
+  REFRESH_LOCK,
+  { signal: AbortSignal.timeout(REFRESH_LOCK_WAIT_MS) },
+  callRefreshEndpoint,
+)
+```
+
+鎖加在 `refresh()` 裡，`refreshOnce` 的 single-flight 不變：同一個分頁先合併成一個 refresh，再和其他分頁排隊。
+
+測試：第二份 module（`vi.resetModules()` 後再 import）就是第二個分頁，兩份共用 `fetch` 和 Node 26 真的 `navigator.locks`。假伺服器模擬共用的 cookie 罐和重複使用偵測：送出時讀罐子、`await settle()` 之後才換罐子——少了這個延遲，A 讀 R1 到換成 R2 在同一個同步步驟做完，拿掉鎖測試照樣綠（scratchpad 實測）。等鎖上限的測試用 `AbortController` 頂替 `AbortSignal.timeout`，自己觸發；假 `fetch` 不理會 `signal`，所以要另外斷言 refresh 的 `init.signal` 是 `undefined`。改壞 7 種（不加鎖、送出就放鎖、每個分頁不同鎖名、等鎖的訊號也取消請求、等 1.5 秒、沒有鎖就不加鎖照送、等鎖不設上限），每種至少 1 紅。
+
+Chrome 手動驗：兩個視窗並排，`setTimeout` 對準同一個整分鐘呼叫 `restoreSession()` → 兩邊都 `loggedIn`；nginx log 同一秒兩個 `POST /api/auth/refresh` 200、沒有 401，app log 沒有 `Refresh token reuse detected`。
+
+**設計權衡**
+
+| 決策 | 選的 | 否決的（代價） |
+|---|---|---|
+| 4a 拿到鎖之後 | 照樣 refresh（每個分頁各一次） | BroadcastChannel 共享 token（多一套機制，只省幾個請求） |
+| 4b 卡住時 | 等鎖最多 15 秒，請求不取消 | 不設上限（第 k 個分頁最多等 k × 60 秒）；`fetch` 加逾時（比伺服器短 → 撤銷整個登入） |
+| 4c 沒有 `navigator.locks` | 不退回 → `'unavailable'` | 退回不加鎖（在那裡默默換回撤銷登入的漏洞） |
+
+**常見誤解**
+- ❌ 排隊的分頁會帶它開始時的 cookie。✅ 瀏覽器在送出那一刻才從罐子拿；程式碼根本拿不到 `HttpOnly` cookie 的值。
+- ❌ single-flight 已經防住重複 refresh。✅ 它只在一個分頁裡；每個分頁有自己的 module 狀態。
+- ❌ 請求卡住就加逾時取消。✅ 會改變伺服器狀態的請求，用戶端取消不代表伺服器沒做；要限制的是「等待」，不是「請求」。
+- ❌ 測試綠了就代表抓得到錯。✅ 假伺服器沒模擬出時間差，拿掉鎖也是綠的——要用改壞版確認測試會紅。
+
+**一句話記憶法**
+> 鎖包住「送出到回應」整段；等鎖可以放棄，送出去的請求不能取消。
+
+---
+
+*進行中：完成任務後補上問題 5、主題關聯圖、建議的下一步與附錄。*
