@@ -627,11 +627,11 @@ flowchart TD
   B01["B-01 reuse detection: a used cookie revokes the login"] --> lock
   subgraph client["P5-04 src/api/client.ts"]
     load["page load: restoreSession"] --> once["refreshOnce: one refresh per tab"]
-    call["apiFetch: 401 with a token"] --> once
+    apiCall["apiFetch: 401 with a token"] --> once
     once --> lock["refresh under the lock: one per origin"]
     logout["logout: 204 first"] -. same lock .- lock
     logout --> channel["BroadcastChannel: other tabs"]
-    call --> result["ApiResult: ok, network, loggedOut, http"]
+    apiCall --> result["ApiResult: ok, network, loggedOut, http"]
     login["login"] --> state["subscribe / getSessionState"]
     lock --> state
     logout --> state
