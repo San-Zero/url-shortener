@@ -27,6 +27,10 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     server: {
+      // The default host 'localhost' binds only [::1] under WSL2, which a Windows browser cannot
+      // reach (it times out). Still open http://localhost:5173: 127.0.0.1 is another origin for
+      // CORS and another site for the refresh cookie.
+      host: '127.0.0.1',
       // The backend's CORS allow-list names this exact origin (APP_CORS_ALLOWED_ORIGINS
       // in .env.example). Without strictPort a busy 5173 moves the page to 5174 and
       // every API call fails with a CORS error instead of the server refusing to start.
