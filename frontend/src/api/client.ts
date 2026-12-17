@@ -12,6 +12,35 @@ const listeners = new Set<() => void>()
 // The refresh in progress, shared by every 401 that arrives while it runs (see refreshOnce).
 let refreshing: Promise<SessionState> | null = null
 
+// What a request gives back: the body on success, or what went wrong. A failure is returned,
+// never thrown, so TypeScript refuses to read data before the caller has checked ok.
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError }
+
+// 'network': no usable response reached the page (network down, nginx or Cloudflare answered
+//   without CORS headers, or the refresh is unavailable). The outcome is unknown: a POST may
+//   have succeeded, so it is never sent again here.
+// 'loggedOut': the login is over. subscribe() has already been told; the page shows nothing.
+export type ApiError = { kind: 'network' } | { kind: 'loggedOut' } | HttpError
+
+export type HttpError = {
+  kind: 'http'
+  status: number
+  // The problem type (/problems/...) is what to branch on; about:blank when the body had none.
+  type: string
+  title: string
+  detail: string | null
+  // null when the response did not come from the app, or CORS did not expose the header.
+  requestId: string | null
+  // Seconds from Retry-After (429). Never waited for here: the page shows it and the user retries.
+  retryAfterSeconds: number | null
+  // The errors of a /problems/validation-error, empty otherwise.
+  fieldErrors: FieldError[]
+}
+
+export type FieldError = { field: string | null; detail: string | null }
+
+const NETWORK_FAILURE: ApiResult<never> = { ok: false, error: { kind: 'network' } }
+
 const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL
 
 // The backend checks only that this header is present, on login, refresh and logout:
@@ -46,8 +75,8 @@ function setSessionState(next: SessionSnapshot): void {
   }
 }
 
-// Every request goes out through here. login and refresh call it directly: they must never
-// get apiFetch's refresh-and-retry (a refresh that refreshes on its own 401 never ends).
+// Every request goes out through here. login and refresh never go through sendWithRefresh: they
+// must never get its refresh-and-retry (a refresh that refreshes on its own 401 never ends).
 function send(path: string, init: RequestInit | undefined, token: string | null): Promise<Response> {
   const headers = new Headers(init?.headers)
   // No token means no header at all: "Bearer null" is an invalid token (401), not anonymous.
@@ -59,28 +88,119 @@ function send(path: string, init: RequestInit | undefined, token: string | null)
   return fetch(`${API_BASE_URL}${path}`, { ...init, headers, credentials: 'include' })
 }
 
+// fetch rejects when no response reached the page; that becomes a 'network' error here, so a
+// rejection from anywhere else (a subscriber that throws during a refresh) is not mistaken for one.
+async function trySend(
+  path: string,
+  init: RequestInit | undefined,
+  token: string | null,
+): Promise<Response | ApiError> {
+  try {
+    return await send(path, init, token)
+  } catch {
+    return { kind: 'network' }
+  }
+}
+
 // A retry sends init again, so its body must be a string (or absent), never a stream.
-export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+// The body of a 2xx is trusted to match T: it comes from our backend and nothing checks it here.
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
+  const outcome = await sendWithRefresh(path, init)
+  if (outcome instanceof Response) {
+    return toResult<T>(outcome)
+  }
+  return { ok: false, error: outcome }
+}
+
+async function sendWithRefresh(
+  path: string,
+  init: RequestInit | undefined,
+): Promise<Response | ApiError> {
   const sentToken = accessToken
-  const response = await send(path, init, sentToken)
+  const response = await trySend(path, init, sentToken)
   // Only a request that carried a token can be fixed by a refresh: a 401 without one means
   // "not logged in", and the backend has no other reason to reject a token than invalid or expired.
-  if (response.status !== 401 || sentToken === null) {
+  if (!(response instanceof Response) || response.status !== 401 || sentToken === null) {
     return response
   }
   // Another request refreshed while this one was in flight: retry with its token, no second refresh.
   if (accessToken !== sentToken) {
-    return accessToken === null ? response : send(path, init, accessToken)
+    return accessToken === null ? { kind: 'loggedOut' } : trySend(path, init, accessToken)
   }
-  if ((await refreshOnce()) !== 'loggedIn') {
-    return response
+  const result = await refreshOnce()
+  if (result === 'loggedOut') {
+    return { kind: 'loggedOut' }
+  }
+  if (result === 'unavailable') {
+    // The server is down or another tab's refresh is stuck: the login itself may still be fine.
+    return { kind: 'network' }
   }
   // At most one refresh and one retry: a fresh token rejected again is not an expiry problem.
-  return send(path, init, accessToken)
+  return trySend(path, init, accessToken)
 }
 
-export async function login(email: string, password: string): Promise<void> {
-  const response = await send(
+async function toResult<T>(response: Response): Promise<ApiResult<T>> {
+  if (!response.ok) {
+    return { ok: false, error: await toHttpError(response) }
+  }
+  try {
+    const text = await response.text()
+    // A 204 (DELETE, logout) has no body.
+    return { ok: true, data: (text === '' ? undefined : JSON.parse(text)) as T }
+  } catch {
+    // The connection dropped mid-body, or the body is not JSON. The request itself succeeded
+    // (after a 201 the link exists), so the page must treat it like a fetch that rejected.
+    return NETWORK_FAILURE
+  }
+}
+
+async function toHttpError(response: Response): Promise<HttpError> {
+  const problem = await readProblem(response)
+  return {
+    kind: 'http',
+    status: response.status,
+    // RFC 9457: a problem without a type is about:blank.
+    type: stringOrNull(problem.type) ?? 'about:blank',
+    title: stringOrNull(problem.title) ?? `HTTP ${response.status}`,
+    detail: stringOrNull(problem.detail),
+    requestId: response.headers.get('X-Request-ID'),
+    retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After')),
+    fieldErrors: parseFieldErrors(problem.errors),
+  }
+}
+
+// Every error the app writes is a problem detail; anything else (a body that is not JSON, or
+// one cut off mid-way) still has a status, so it becomes an error without the problem's fields.
+async function readProblem(response: Response): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await response.json()
+    return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === 'string' ? value : null
+}
+
+// Only the delay-seconds form: the backend never sends the HTTP-date form, and a value it
+// cannot read is better shown as "try again later" than as a wrong countdown.
+function parseRetryAfter(value: string | null): number | null {
+  return value !== null && /^\d+$/.test(value) ? Number(value) : null
+}
+
+function parseFieldErrors(value: unknown): FieldError[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((item) => ({ field: stringOrNull(item.field), detail: stringOrNull(item.detail) }))
+}
+
+export async function login(email: string, password: string): Promise<ApiResult<void>> {
+  const response = await trySend(
     '/api/auth/login',
     {
       method: 'POST',
@@ -89,13 +209,16 @@ export async function login(email: string, password: string): Promise<void> {
     },
     null,
   )
-  if (!response.ok) {
-    // TODO: turn the problem type into an error the page can show.
-    throw new Error(`login failed: ${response.status}`)
+  if (!(response instanceof Response)) {
+    return { ok: false, error: response }
   }
-  const body: { accessToken: string } = await response.json()
-  accessToken = body.accessToken
+  const result = await toResult<{ accessToken: string }>(response)
+  if (!result.ok) {
+    return result
+  }
+  accessToken = result.data.accessToken
   setSessionState('loggedIn')
+  return { ok: true, data: undefined }
 }
 
 // Single-flight: two refreshes at once would present the same cookie, the backend would see

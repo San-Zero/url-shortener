@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+// Types only: erased at build time, so this loads no copy of client.ts (see below).
+import type { ApiError, ApiResult } from './client'
 
 // client.ts keeps the access token in a module-level variable, and Vitest isolates per file,
 // not per test. A fresh import for every test keeps one test's login out of the next one.
@@ -34,6 +36,14 @@ function bearer(init: RequestInit): string | null {
 
 function callsTo(path: string): number {
   return fetchMock.mock.calls.filter(([url]) => url.endsWith(path)).length
+}
+
+// The error of a failed result; fails the test when the request succeeded.
+function errorOf(result: ApiResult<unknown>): ApiError {
+  if (result.ok) {
+    throw new Error('expected a failure, got ok')
+  }
+  return result.error
 }
 
 async function loginWith(token: string): Promise<void> {
@@ -98,14 +108,158 @@ describe('apiFetch', () => {
   })
 })
 
+describe('apiFetch results', () => {
+  test('returns the parsed body on success', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(201, { shortCode: 'abc' }))
+
+    const result = await client.apiFetch('/api/urls', { method: 'POST' })
+
+    expect(result).toEqual({ ok: true, data: { shortCode: 'abc' } })
+  })
+
+  test('returns undefined data for a response without a body (204)', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    const result = await client.apiFetch('/api/urls/abc', { method: 'DELETE' })
+
+    expect(result).toEqual({ ok: true, data: undefined })
+  })
+
+  test('turns a problem detail into an http error with the request id', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          type: '/problems/duplicate-alias',
+          title: 'Duplicate Alias',
+          status: 409,
+          detail: 'Alias already in use',
+          instance: '/api/urls',
+        }),
+        { status: 409, headers: { 'X-Request-ID': 'req-1' } },
+      ),
+    )
+
+    const result = await client.apiFetch('/api/urls', { method: 'POST' })
+
+    expect(errorOf(result)).toEqual({
+      kind: 'http',
+      status: 409,
+      type: '/problems/duplicate-alias',
+      title: 'Duplicate Alias',
+      detail: 'Alias already in use',
+      requestId: 'req-1',
+      retryAfterSeconds: null,
+      fieldErrors: [],
+    })
+  })
+
+  test('keeps the field errors of a validation problem, null fields included', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(400, {
+        type: '/problems/validation-error',
+        errors: [
+          { field: 'originalUrl', detail: 'must be an http or https URL' },
+          { field: null, detail: null },
+        ],
+      }),
+    )
+
+    const error = errorOf(await client.apiFetch('/api/urls', { method: 'POST' }))
+
+    expect(error).toMatchObject({
+      fieldErrors: [
+        { field: 'originalUrl', detail: 'must be an http or https URL' },
+        { field: null, detail: null },
+      ],
+    })
+  })
+
+  test('reads Retry-After on 429 and does not send the request again', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ type: 'about:blank', title: 'Too Many Requests' }), {
+        status: 429,
+        headers: { 'Retry-After': '6' },
+      }),
+    )
+
+    const error = errorOf(await client.apiFetch('/api/urls', { method: 'POST' }))
+
+    expect(error).toMatchObject({ kind: 'http', status: 429, retryAfterSeconds: 6 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  // The anonymous quota has no honest number to give, and the HTTP-date form is never sent.
+  test.each([
+    ['no Retry-After', {}],
+    ['a Retry-After that is a date', { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' }],
+  ])('returns null retryAfterSeconds for %s', async (_, headers) => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ type: '/problems/anonymous-quota-exhausted' }), {
+        status: 429,
+        headers,
+      }),
+    )
+
+    const error = errorOf(await client.apiFetch('/api/urls', { method: 'POST' }))
+
+    expect(error).toMatchObject({ retryAfterSeconds: null })
+  })
+
+  test('still returns an http error when the error body is not a problem detail', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>Bad Gateway</html>', { status: 502 }))
+
+    expect(errorOf(await client.apiFetch('/api/urls'))).toEqual({
+      kind: 'http',
+      status: 502,
+      type: 'about:blank',
+      title: 'HTTP 502',
+      detail: null,
+      requestId: null,
+      retryAfterSeconds: null,
+      fieldErrors: [],
+    })
+  })
+
+  test('returns a network error when fetch rejects, and does not send a POST again', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+    const result = await client.apiFetch('/api/urls', { method: 'POST' })
+
+    expect(result).toEqual({ ok: false, error: { kind: 'network' } })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  // After a 201 the link exists even though the page never saw the body.
+  test('returns a network error when a success body cannot be read', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"shortCode": "ab', { status: 201 }))
+
+    const result = await client.apiFetch('/api/urls', { method: 'POST' })
+
+    expect(result).toEqual({ ok: false, error: { kind: 'network' } })
+  })
+
+  test('lets a subscriber that throws during the refresh fail the call, not report network', async () => {
+    await loginWith('old')
+    client.subscribe(() => {
+      throw new Error('page bug')
+    })
+    fakeServer({
+      validToken: 'new',
+      refresh: () => jsonResponse(401, { type: '/problems/invalid-refresh-token' }),
+    })
+
+    await expect(client.apiFetch('/api/urls')).rejects.toThrow('page bug')
+  })
+})
+
 describe('apiFetch on 401', () => {
   test('refreshes and retries with the new token when a request with a token gets 401', async () => {
     await loginWith('old')
     fakeServer({ validToken: 'new', refresh: () => jsonResponse(200, { accessToken: 'new' }) })
 
-    const response = await client.apiFetch('/api/urls')
+    const result = await client.apiFetch('/api/urls')
 
-    expect(response.status).toBe(200)
+    expect(result.ok).toBe(true)
     expect(callsTo('/api/auth/refresh')).toBe(1)
     expect(callsTo('/api/urls')).toBe(2)
   })
@@ -113,9 +267,9 @@ describe('apiFetch on 401', () => {
   test('does not refresh when the request carried no token', async () => {
     fakeServer({ validToken: 'new', refresh: () => jsonResponse(200, { accessToken: 'new' }) })
 
-    const response = await client.apiFetch('/api/urls')
+    const result = await client.apiFetch('/api/urls')
 
-    expect(response.status).toBe(401)
+    expect(errorOf(result)).toMatchObject({ kind: 'http', status: 401 })
     expect(callsTo('/api/auth/refresh')).toBe(0)
   })
 
@@ -123,9 +277,9 @@ describe('apiFetch on 401', () => {
     await loginWith('old')
     fakeServer({ validToken: 'never-valid', refresh: () => jsonResponse(200, { accessToken: 'new' }) })
 
-    const response = await client.apiFetch('/api/urls')
+    const result = await client.apiFetch('/api/urls')
 
-    expect(response.status).toBe(401)
+    expect(errorOf(result)).toMatchObject({ kind: 'http', status: 401 })
     expect(callsTo('/api/auth/refresh')).toBe(1)
     expect(callsTo('/api/urls')).toBe(2)
   })
@@ -140,8 +294,8 @@ describe('apiFetch on 401', () => {
     refreshAnswer.resolve(jsonResponse(200, { accessToken: 'new' }))
     const [list, stats] = await both
 
-    expect(list.status).toBe(200)
-    expect(stats.status).toBe(200)
+    expect(list.ok).toBe(true)
+    expect(stats.ok).toBe(true)
     expect(callsTo('/api/auth/refresh')).toBe(1)
   })
 
@@ -155,8 +309,26 @@ describe('apiFetch on 401', () => {
     await client.apiFetch('/api/urls') // 401, refresh, retry: done while /api/slow is still out
     slowAnswer.resolve(jsonResponse(401, { type: 'about:blank' }))
 
-    expect((await slow).status).toBe(200)
+    expect((await slow).ok).toBe(true)
     expect(callsTo('/api/auth/refresh')).toBe(1)
+  })
+
+  test('reports loggedOut when another request ended the login while it was in flight', async () => {
+    await loginWith('old')
+    fakeServer({
+      validToken: 'new',
+      refresh: () => jsonResponse(401, { type: '/problems/invalid-refresh-token' }),
+    })
+    const slowAnswer = deferred<Response>()
+    fetchMock.mockReturnValueOnce(slowAnswer.promise) // the slow request's first attempt
+
+    const slow = client.apiFetch('/api/slow')
+    await client.apiFetch('/api/urls') // 401, refresh says loggedOut: token cleared
+    slowAnswer.resolve(jsonResponse(401, { type: 'about:blank' }))
+
+    expect(errorOf(await slow)).toEqual({ kind: 'loggedOut' })
+    expect(callsTo('/api/auth/refresh')).toBe(1)
+    expect(callsTo('/api/slow')).toBe(1)
   })
 
   test('refreshes again when the next token expires', async () => {
@@ -172,14 +344,14 @@ describe('apiFetch on 401', () => {
     }
     fakeServer(server)
 
-    expect((await client.apiFetch('/api/urls')).status).toBe(200) // t1 expired → t2
+    expect((await client.apiFetch('/api/urls')).ok).toBe(true) // t1 expired → t2
     server.validToken = 'none' // t2 expires too
-    expect((await client.apiFetch('/api/urls')).status).toBe(200) // → t3
+    expect((await client.apiFetch('/api/urls')).ok).toBe(true) // → t3
 
     expect(callsTo('/api/auth/refresh')).toBe(2)
   })
 
-  test('clears the token and notifies subscribers when the refresh says the login is over', async () => {
+  test('reports loggedOut, clears the token and notifies when the refresh says the login is over', async () => {
     await loginWith('old')
     const listener = vi.fn()
     client.subscribe(listener)
@@ -188,17 +360,17 @@ describe('apiFetch on 401', () => {
       refresh: () => jsonResponse(401, { type: '/problems/invalid-refresh-token' }),
     })
 
-    const response = await client.apiFetch('/api/urls')
+    const result = await client.apiFetch('/api/urls')
     await client.apiFetch('/api/urls')
 
-    expect(response.status).toBe(401)
+    expect(errorOf(result)).toEqual({ kind: 'loggedOut' })
     expect(listener).toHaveBeenCalledTimes(1)
     expect(client.getSessionState()).toBe('loggedOut')
     expect(bearer(fetchMock.mock.lastCall![1])).toBeNull()
     expect(callsTo('/api/auth/refresh')).toBe(1)
   })
 
-  test('keeps the expired token while the refresh is unavailable, and recovers afterwards', async () => {
+  test('reports network, keeps the expired token while the refresh is unavailable, then recovers', async () => {
     await loginWith('old')
     const listener = vi.fn()
     client.subscribe(listener)
@@ -209,8 +381,8 @@ describe('apiFetch on 401', () => {
     server.refresh = () => jsonResponse(200, { accessToken: 'new' })
     const afterDeploy = await client.apiFetch('/api/urls')
 
-    expect(duringDeploy.status).toBe(401)
-    expect(afterDeploy.status).toBe(200)
+    expect(errorOf(duringDeploy)).toEqual({ kind: 'network' })
+    expect(afterDeploy.ok).toBe(true)
     expect(listener).not.toHaveBeenCalled()
     expect(client.getSessionState()).toBe('loggedIn')
   })
@@ -220,8 +392,9 @@ describe('apiFetch on 401', () => {
     fakeServer({ validToken: 'new', refresh: () => jsonResponse(200, { accessToken: 'new' }) })
     fetchMock.mockResolvedValueOnce(jsonResponse(401, { type: '/problems/invalid-credentials' }))
 
-    await expect(client.login('a@example.com', 'wrong-password')).rejects.toThrow()
+    const result = await client.login('a@example.com', 'wrong-password')
 
+    expect(errorOf(result)).toMatchObject({ kind: 'http', type: '/problems/invalid-credentials' })
     expect(callsTo('/api/auth/refresh')).toBe(0)
   })
 })
@@ -244,26 +417,41 @@ describe('login', () => {
     })
   })
 
-  test('stores the access token for later requests', async () => {
+  test('returns ok and stores the access token for later requests', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse(200, { accessToken: 'abc' }))
       .mockResolvedValueOnce(jsonResponse(200, {}))
 
-    await client.login('a@example.com', 'password123')
+    const result = await client.login('a@example.com', 'password123')
     await client.apiFetch('/api/urls')
 
+    expect(result).toEqual({ ok: true, data: undefined })
     expect(sent(1).headers.get('Authorization')).toBe('Bearer abc')
   })
 
-  test('throws and stores no token when the server answers 401', async () => {
+  test('returns the problem and stores no token when the server answers 401', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse(401, { type: '/problems/invalid-credentials' }))
       .mockResolvedValueOnce(jsonResponse(200, {}))
 
-    await expect(client.login('a@example.com', 'wrong-password')).rejects.toThrow()
+    const result = await client.login('a@example.com', 'wrong-password')
     await client.apiFetch('/api/urls')
 
+    expect(errorOf(result)).toMatchObject({
+      kind: 'http',
+      status: 401,
+      type: '/problems/invalid-credentials',
+    })
     expect(sent(1).headers.has('Authorization')).toBe(false)
+    expect(client.getSessionState()).toBe('loading')
+  })
+
+  test('returns a network error when fetch rejects', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+    const result = await client.login('a@example.com', 'password123')
+
+    expect(result).toEqual({ ok: false, error: { kind: 'network' } })
   })
 
   test('tells subscribers the user is logged in', async () => {
