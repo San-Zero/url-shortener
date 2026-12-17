@@ -1,8 +1,8 @@
 # 📚 學習筆記：API client 與登入流程（進行中）
 
-> **狀態：** 進行中。已完成問題 1、2、6 的設計，以及環境檔和 Vitest 的設定；`src/api` 的實作、問題 3～5 還沒做。
+> **狀態：** 進行中。已完成問題 1、2、6 的設計、環境檔和 Vitest 的設定，以及 `src/api/client.ts` 的第一批（Step 5：每個請求帶什麼、login、載入時 refresh）；問題 3～5 還沒做。
 > **學習日期：** 2026-12-15 開始
-> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式
+> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批
 > **學習者程度：** Intermediate（TypeScript 自評：會 `async/await` 與 `fetch`，型別不熟）
 
 ---
@@ -12,6 +12,7 @@
 2. [每個 API 請求要帶什麼](#2-每個-api-請求要帶什麼)
 3. [API 網址、環境檔與本機環境](#3-api-網址環境檔與本機環境)
 4. [驗證方式](#4-驗證方式)
+5. [TypeScript 型別、Vitest 與 `client.ts` 第一批](#5-typescript-型別vitest-與-clientts-第一批)
 
 ---
 
@@ -34,6 +35,23 @@
 | Vitest | — | Vite 生態系的測試工具，寫法類似 JUnit | §4 |
 | Playwright | — | 真的開瀏覽器跑的端對端測試工具 | §4 |
 | testing pyramid | 測試金字塔 | 底層大量單元測試、上層少量端對端測試 | §4 |
+| type annotation | 型別註記 | 變數、參數、回傳值後面的 `: 型別`；tsc 在編譯時檢查，執行時全部刪掉 | §5 |
+| union | 聯集型別 | `string \| null`：是這個或那個 | §5 |
+| strict | 嚴格模式 | TypeScript 7 預設開啟；`string` 不包含 `null`，可能是 null 要寫出來 | §5 |
+| literal union | 字串字面值 union | `'a' \| 'b'`：只能是這幾個字串之一，拼錯 tsc 就報錯 | §5 |
+| type alias | 型別別名 | `type X = …`：替一個型別取名字 | §5 |
+| `Promise<T>` | — | 非同步結果的容器；`async` 函式一定回傳它，`await` 拆開得到 `T` | §5 |
+| reject | — | Promise 以錯誤結束；`await` 那一行會拋例外（例：網路斷線時的 `fetch`） | §5 |
+| `erasableSyntaxOnly` | tsconfig 選項 | 只允許「刪掉也不影響執行」的語法；`enum` 會產生執行時程式碼，所以被擋 | §5 |
+| `export` | — | 其他檔案能 `import` 它；沒寫就只有本檔看得到 | §5 |
+| spread | 展開 | `{ ...init, x: 1 }`：複製所有屬性，寫在後面的蓋掉前面的（同 Python `{**init, 'x': 1}`） | §5 |
+| optional chaining | — | `a?.b`：`a` 是 `undefined`／`null` 時結果是 `undefined`，不拋錯 | §5 |
+| `vi.stubGlobal` | Vitest | 把全域的東西（例如 `fetch`）換成假的；`vi.unstubAllGlobals()` 換回來 | §5 |
+| `mockResolvedValueOnce` | Vitest | 下一次呼叫回傳一個已完成的 Promise；用完之後回 `undefined` | §5 |
+| order-dependent | 順序相依 | 測試的結果取決於前面還跑了誰 | §5 |
+| isolation | 隔離 | 每次執行從乾淨的狀態開始；Vitest 以檔案為單位 | §5 |
+| dynamic import | 動態 import | `await import('./x')`：執行時才載入 module | §5 |
+| module registry | module 快取 | 同一個 module 只執行一次，之後的 import 都拿同一份；`vi.resetModules()` 清掉它 | §5 |
 
 ---
 
@@ -210,6 +228,81 @@ export default defineConfig(({ mode }) => {
 
 **一句話記憶法**
 > 邏輯交給 Vitest，cookie 交給瀏覽器。
+
+---
+
+## 5. TypeScript 型別、Vitest 與 `client.ts` 第一批
+
+---
+
+**核心概念**
+`client.ts` 第一批做三件事：每個請求帶對的東西、login 存 token、整頁載入時用 refresh 決定畫面；Vitest 用假的 `fetch` 測邏輯，每個測試先拿一份新的 module。
+
+**運作原理**
+- **型別只在編譯時存在**：`pnpm build` 的 `tsc -b` 檢查型別；`pnpm test`（Vitest）和 `pnpm dev` 只把型別刪掉就跑。實測：測試檔裡 `const n: number = 'x'`，Vitest 照樣綠 → 每批都要跑 `pnpm build`。
+- **和 Python typing 的對照**：`str | None` ↔ `string | null`；`Literal['a','b']` ↔ `'a' | 'b'`；`async def f() -> T` ↔ `async function f(): Promise<T>`（TypeScript 寫 Promise 本身，少了它 tsc 報 `TS1064`）。不能用 `enum`：`erasableSyntaxOnly` 擋下（`TS1294`）。
+- **`fetch` 是全域函式** → `vi.stubGlobal('fetch', vi.fn())` 換掉；`mockResolvedValueOnce` 用完後假 `fetch` 回 `undefined`，程式多打一次請求會紅在 `TypeError: Cannot read properties of undefined (reading 'ok')`——重試的測試要另外斷言 `toHaveBeenCalledTimes`。
+- **Vitest 的隔離以檔案為單位**：同一個測試檔裡 module 只執行一次，最上層的 `let accessToken` 被所有測試共用。實測：第二個測試拿到前一個留下的 `'Bearer abc'`，單獨跑卻是綠（順序相依）。
+
+**實際應用**
+
+```ts
+// 📍 Where: frontend/src/api/client.ts
+// 🎯 Why: one place decides what every request carries
+// ⚠️ What to notice: credentials comes AFTER ...init, so a caller cannot turn it off
+export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers)
+  if (accessToken !== null) {
+    headers.set('Authorization', `Bearer ${accessToken}`)   // no token → no header at all
+  }
+  return fetch(`${API_BASE_URL}${path}`, { ...init, headers, credentials: 'include' })
+}
+```
+
+| 呼叫者傳的 `init` | `{ credentials: 'include', ...init }` | `{ ...init, credentials: 'include' }` |
+|---|---|---|
+| 沒有 `credentials` | `'include'` | `'include'` |
+| `credentials: 'omit'` | `'omit'`：cookie 被丟掉 | `'include'` |
+
+| refresh 的結果 | `refresh()` 回傳 | 為什麼 |
+|---|---|---|
+| 200 | `'loggedIn'`（並存 token） | — |
+| 401 `/problems/invalid-refresh-token` | `'loggedOut'` | 只有這個 type 代表登入結束 |
+| 401 `about:blank`（漏 CSRF header）、429、5xx | `'unavailable'` | 程式錯或暫時問題，不能把人踢去登入頁 |
+| `fetch` reject（斷線、CORS 擋下）、body 不是 JSON | `'unavailable'` | `try/catch` 接住；沒接住的話例外傳到畫面，停在「載入中」 |
+
+```ts
+// 📍 Where: frontend/src/api/client.test.ts
+// 🎯 Why: a fresh module per test, so one test's login never leaks into the next
+// ⚠️ What to notice: never import client statically too — that copy is not reset
+let client: typeof import('./client')
+
+beforeEach(async () => {
+  vi.resetModules()
+  client = await import('./client')
+  vi.stubGlobal('fetch', vi.fn())
+})
+afterEach(() => vi.unstubAllGlobals())     // resetModules does not undo stubGlobal
+```
+
+驗證：12 個測試全綠；在 scratchpad 副本故意改壞 4 種（`credentials` 放 `...init` 前、`Bearer null`、所有 401 都登出、refresh 漏 CSRF header），每種至少 1 個紅。Chrome 手動驗（Console 貼 `const c = await import('/src/api/client.ts')`）：login → F5 → `restoreSession()` 得 `'loggedIn'`；刪掉 cookie → `'loggedOut'`（Console 那行紅色的 `401` 是 Chrome 記錄失敗請求，不是程式錯）。
+
+**設計權衡（測試之間怎麼重設 module 狀態）**
+
+| 選項 | 優點 | 缺點 |
+|------|------|------|
+| **1 `vi.resetModules()`＋動態 import（選這個）** | 之後新增的最上層變數自動重設；Vitest 文件寫明的用途 | 測試檔不能在檔頭 import client，每次呼叫寫 `client.xxx` |
+| 2 export `resetForTests()` | 檔頭照常 import | 每加一個變數都要記得補，漏了不報錯；正式程式碼多一個任何 feature 都能呼叫的清除函式 |
+| 3 `afterEach` 呼叫 `logout()` | 不用新工具 | 測試依賴另一個函式；清不掉進行中的 refresh |
+
+**常見誤解**
+- ❌ `{ credentials: 'include', ...init }` 會讓所有請求都不帶 cookie。✅ 展開只覆蓋 `init` 裡**有**的 key；只有呼叫者自己傳 `credentials` 時才被蓋掉。
+- ❌ 拿掉 `try/catch` 也會走到最後的 `return 'unavailable'`。✅ reject 讓 `await` 那一行直接拋例外，後面都不執行。
+- ❌ `pnpm test` 綠就代表型別沒錯。✅ Vitest 不檢查型別，要看 `pnpm build`。
+- ❌ 在 WSL2 跑 `pnpm dev`，Windows 的瀏覽器一定連得到 `localhost:5173`。✅ Vite 預設只綁 `[::1]`，Windows 只轉 IPv4 進來 → 逾時；`server.host: '127.0.0.1'` 修好，網址仍用 `localhost`。
+
+**一句話記憶法**
+> 型別看 `tsc`、邏輯看 Vitest、cookie 看瀏覽器；module 狀態每個測試重拿一份。
 
 ---
 
