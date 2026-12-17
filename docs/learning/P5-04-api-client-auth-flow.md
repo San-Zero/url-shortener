@@ -1,8 +1,7 @@
-# 📚 學習筆記：API client 與登入流程（進行中）
+# 📚 學習筆記：API client 與登入流程
 
-> **狀態：** 進行中。已完成問題 1、2、6 的設計、環境檔和 Vitest 的設定，`src/api/client.ts` 的第一批（Step 5：每個請求帶什麼、login、載入時 refresh），問題 3（Step 6：401 → refresh → 重試一次、single-flight、通知畫面），問題 4（Step 7：跨分頁的 Web Locks），以及問題 5（Step 8：錯誤分流）；剩任務收尾。
-> **學習日期：** 2026-12-15 開始
-> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批、401 自動 refresh 與重試、single-flight、通知畫面、跨分頁的 Web Locks、等鎖的上限、錯誤分流（結果物件、`network`／`loggedOut`／`http`、`Retry-After`、`X-Request-ID`）
+> **學習日期：** 2026-12-15 至 2026-12-18
+> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批、401 自動 refresh 與重試、single-flight、通知畫面、跨分頁的 Web Locks、等鎖的上限、錯誤分流（結果物件、`network`／`loggedOut`／`http`、`Retry-After`、`X-Request-ID`）、logout（伺服器先登出、同一把鎖、通知其他分頁）
 > **學習者程度：** Intermediate（TypeScript 自評：會 `async/await` 與 `fetch`，型別不熟）
 
 ---
@@ -16,12 +15,15 @@
 6. [401 → refresh → 重試一次](#6-401--refresh--重試一次)
 7. [跨分頁：refresh 包在 Web Locks 裡](#7-跨分頁refresh-包在-web-locks-裡)
 8. [錯誤分流：失敗交給頁面的形狀](#8-錯誤分流失敗交給頁面的形狀)
+9. [logout：伺服器說好才算登出](#9-logout伺服器說好才算登出)
+10. [主題關聯圖](#10-主題關聯圖)
+11. [建議的下一步](#11-建議的下一步)
 
 ---
 
 ## 名詞表
 
-本篇第一次出現的專有名詞。前端前置課定義過的詞（origin、site、CORS、preflight、SameSite、XSS、CSRF、Web Locks API）見 `P5-frontend-prerequisites.md`。
+本篇第一次出現的專有名詞。前端前置課定義過的詞（origin、site、CORS、preflight、SameSite、XSS、CSRF、Web Locks API、OWASP）見 `P5-frontend-prerequisites.md`；`HttpOnly`、`Max-Age` 見 `P5-02-refresh-token-cookie.md`。
 
 | 名詞 | 全名／中文 | 白話定義 | 出現在 |
 |------|-----------|---------|--------|
@@ -64,7 +66,7 @@
 | `AbortSignal.timeout(ms)` | 瀏覽器內建 | 產生一個 ms 毫秒後自動觸發的取消訊號；交給 `fetch` 會取消請求，交給 `locks.request` 只取消「還沒拿到鎖」的等待 | §7 |
 | `AbortController` | 瀏覽器內建 | 手動觸發的取消訊號：`controller.abort()`；測試用它頂替計時器 | §7 |
 | secure context | 安全環境 | HTTPS，或 `http://localhost`／`127.0.0.1`；`navigator.locks` 只在這裡存在 | §7 |
-| BroadcastChannel | 瀏覽器內建 | 同一個 origin 的分頁之間互傳訊息的頻道（4a 否決的選項） | §7 |
+| BroadcastChannel | 瀏覽器內建 | 同一個 origin 的分頁之間互傳訊息的頻道，發送的分頁自己收不到；4a 否決拿它共享 token，logout 拿它通知其他分頁 | §7、§9 |
 | double-check | — | 拿到鎖之後再查一次共用的快取，別人已經做完就直接用（我們的 token 不共用，用不上） | §7 |
 | problem detail | RFC 9457 的錯誤格式 | 後端每個錯誤的 JSON body：`type`、`title`、`status`、`detail`，見 `P4-03-problem-details-error-contract.md` | §8 |
 | unhandled rejection | 沒人接住的 Promise 失敗 | `async` 函式丟了例外、呼叫者沒有 `catch`：只在 Console 印紅字，畫面沒反應 | §8 |
@@ -75,6 +77,8 @@
 | `import type` | 只 import 型別 | 編譯後整行刪掉，不會在執行時載入那個 module | §8 |
 | axios、ky | — | 常見的 `fetch` 包裝函式庫，非 2xx 預設丟例外 | §8 |
 | TanStack Query | — | React 常用的資料請求函式庫，預期失敗以例外表示 | §8 |
+| microtask | 微任務 | Promise 完成後排隊執行的小段程式；目前的程式一跑完就執行，比任何計時器和網路回應都早 | §9 |
+| supabase-js | — | Supabase（提供資料庫和登入功能的服務）的 JavaScript client，常被拿來當登入流程的參考實作 | §9 |
 
 ---
 
@@ -524,4 +528,155 @@ non-2xx Response ──► problem detail ───────► { kind: 'http
 
 ---
 
-*進行中：完成任務後補上主題關聯圖、建議的下一步與附錄。*
+## 9. logout：伺服器說好才算登出
+
+---
+
+**核心概念**
+登出要等伺服器回 204 才算數。refresh cookie 只有伺服器清得掉；204 之後才清掉本分頁的 token、通知其他分頁。
+
+**運作原理**
+- **登入存在兩個地方（決策 1）**：access token 在記憶體裡，JS 清得掉；refresh token 在 `HttpOnly` cookie 裡，JS 讀不到也刪不掉。只有伺服器回的 `Set-Cookie`（`Max-Age=0`）能清掉它，撤銷登入也只有伺服器做得到。只清本機的話，畫面看起來登出了，下次載入 `restoreSession` 就用 cookie 登入回來；在公用電腦上，下一個人打開網站就是你的帳號。所以 logout 失敗（`network`、429、5xx、等鎖逾時）時維持登入，把 `error` 交給頁面。
+- **伺服器掛掉時**：使用者仍是登入狀態，頁面要說清楚：「網站暫時有問題，不是你的操作錯誤；你目前仍是登入狀態，請稍後再登出一次。」這是學習者加上的要求，由 P5-05 的頁面實作。
+- **和 refresh 撞上（決策 2）**：logout 用 Step 7 的同一把鎖。
+  - 已經在跑的 refresh 先做完，套用新 token；logout 等到 204 才清 token，所以最後的狀態一定是清掉的。
+  - logout 進行中才開始的 refresh（任何分頁）排在後面。拿到鎖時 cookie 已經清掉，所以得到 `invalid-refresh-token`，結果是 `loggedOut`。
+  - 不用鎖的話：refresh 的回應比 204 晚到，就會套用新 token，畫面回到已登入。那個 access token 撤銷不了，還能用 15 分鐘。
+- **其他分頁（決策 3）**：cookie 整個瀏覽器共用，access token 卻各在各分頁的記憶體裡。
+  - logout 成功後，在 BroadcastChannel `url-shortener:session` 送出 `'loggedOut'`。其他分頁收到就清掉自己的 token、改狀態，不打伺服器。
+  - 頻道上只有這一種訊息，收到幾次、多晚收到，結果都一樣。所以不會有 4a 否決「共享 token」時的新舊問題。
+  - 被凍結的背景分頁可能收不到，就退回原本的路：token 過期 → refresh 失敗 → `loggedOut`。
+- **先廣播，再通知本分頁（逐段審 2）**：`setSessionState` 依序呼叫訂閱者，訂閱者拋出的例外會一路穿出 `logout()`。順序反過來的話，一個出錯的訂閱者就讓其他分頁留在登入狀態。
+
+**實際應用**
+
+```ts
+// 📍 Where: frontend/src/api/client.ts
+// 🎯 Why: the HttpOnly cookie is gone only when the server says so
+// ⚠️ What to notice: the same lock as refresh; nothing is cleared before the 204
+export async function logout(): Promise<ApiResult<void>> {
+  let response: Response | ApiError
+  try {
+    response = await navigator.locks.request(REFRESH_LOCK, { signal: AbortSignal.timeout(REFRESH_LOCK_WAIT_MS) },
+      () => trySend('/api/auth/logout', { method: 'POST', headers: CSRF_HEADER }, null))
+  } catch {
+    return NETWORK_FAILURE                   // lock wait ran out, or no navigator.locks: nothing sent
+  }
+  if (!(response instanceof Response)) return { ok: false, error: response }
+  const result = await toResult<void>(response)
+  if (!result.ok) return result              // still logged in
+  accessToken = null
+  sessionChannel.postMessage('loggedOut')    // other tabs first
+  setSessionState('loggedOut')               // then this tab's subscribers
+  return result
+}
+```
+
+```
+Tab A  logout ─► get lock ─► POST /logout ─► 204: cookie cleared, login revoked
+                               accessToken = null
+                               postMessage('loggedOut') ──► Tab B: token = null,
+                               setSessionState('loggedOut')        loggedOut
+       release lock
+Tab C  refresh, waiting ─► gets lock ─► POST /refresh (no cookie) ─► 401
+                                        invalid-refresh-token ─► loggedOut
+```
+
+| logout 的結果 | 本分頁 | 其他分頁 | 呼叫者拿到 |
+|---|---|---|---|
+| 204 | 清 token、`loggedOut` | 收到廣播，清 token、`loggedOut` | `{ ok: true }` |
+| `fetch` reject、等鎖超過 15 秒、沒有 `navigator.locks` | 維持登入 | 不變 | `{ kind: 'network' }` |
+| 429、5xx 等 | 維持登入 | 不變 | `{ kind: 'http', … }` |
+
+**實作時拿掉的一行**：決策 2 的選項原本寫「先等本分頁進行中的 refresh 套用完，再拿鎖」。導師用 Node 實測：鎖交給下一個人時，下一個人的 callback 會比前一個 refresh「套用結果」的程式碼先開始。照這個結果看，那一行好像需要。但 logout 要等網路回應才清狀態，而 refresh 的套用只隔幾個 microtask，一定先完成。那一行沒有任何測試能讓它變紅，是死碼，所以拿掉了；測試「waits for a refresh already running」釘住了這個行為。
+
+測試新增 8 個，共 49 個全綠。在 scratchpad 改壞 9 種，每種至少讓 1 個測試變紅：不用鎖、失敗也登出本機、不廣播、先 `setSessionState` 再廣播、還沒確認結果就廣播、漏 CSRF header、帶 access token、其他分頁收到卻沒清 token、等鎖沒有 `catch`。第二個分頁用 `openTab()`（另一份 module）模擬，Node 26 內建真的 BroadcastChannel。
+
+Chrome 手動驗（兩個分頁，Console import `client.ts`）：
+- 設成 Offline 時 logout → `{ kind: 'network' }`，狀態仍是 `loggedIn`。
+- 恢復網路後 logout → 另一個分頁自己印出 `loggedOut`，它的 `restoreSession()` 也得 `'loggedOut'`。
+
+**設計權衡**
+
+| 決策 | 選的 | 否決的（代價） |
+|---|---|---|
+| 1 失敗時 | 維持登入，頁面說明是網站的問題 | 本機一律登出（使用者**以為**登出了，cookie 還在）；一律登出並警告（登入頁上「再登出一次」按不到） |
+| 2 和 refresh 撞上 | 用同一把鎖 | 不處理（少見，但登出無效又不報錯）；登出計數（看不到 logout 請求送出後才開始的 refresh） |
+| 3 其他分頁 | BroadcastChannel 通知 | 不通知（公用電腦上別的分頁最多 15 分鐘還能操作上一個人的帳號） |
+
+業界：OWASP〈Session Management Cheat Sheet〉要求登出時伺服器端的 session 失效。supabase-js 把 refresh 和登出放在同一把 `navigator.locks` 裡，也用 BroadcastChannel 傳登出事件。token 放在 `localStorage` 的 SPA 常在本機一律登出，因為 JS 刪得掉那個 token；我們的 refresh token 在 `HttpOnly` cookie，JS 刪不掉。
+
+**常見誤解**
+- ❌ 登出就是把前端的 token 清掉。✅ refresh cookie 是 `HttpOnly`，JS 清不掉；只清本機的話，下次載入就登入回來了。
+- ❌ 伺服器掛掉時，先在本機登出比較安全。✅ 使用者會以為登出了，其實 cookie 還在。維持登入並說明，使用者才知道要再登出一次。
+- ❌ 收到廣播的分頁也要送一次 logout。✅ cookie 是共用的，已經清掉了；收到廣播的分頁只要清自己記憶體裡的 token。
+- ❌ 登出後，access token 就立刻失效。✅ JWT 撤銷不了，最多還能用 15 分鐘（B-01）。前端清掉它，是為了讓畫面不再拿它來用。
+
+**一句話記憶法**
+> 伺服器回 204 才算登出：清掉本分頁的 token，先廣播給其他分頁，最後才通知畫面。
+
+---
+
+## 10. 主題關聯圖
+
+```mermaid
+flowchart TD
+  P501["P5-01 CORS: allow-list, exposed headers"] --> client
+  P502["P5-02 refresh cookie, X-CSRF-Protection"] --> client
+  P503["P5-03 skeleton: src/api never imports react"] --> client
+  B01["B-01 reuse detection: a used cookie revokes the login"] --> lock
+  subgraph client["P5-04 src/api/client.ts"]
+    load["page load: restoreSession"] --> once["refreshOnce: one refresh per tab"]
+    call["apiFetch: 401 with a token"] --> once
+    once --> lock["refresh under the lock: one per origin"]
+    logout["logout: 204 first"] -. same lock .- lock
+    logout --> channel["BroadcastChannel: other tabs"]
+    call --> result["ApiResult: ok, network, loggedOut, http"]
+    login["login"] --> state["subscribe / getSessionState"]
+    lock --> state
+    logout --> state
+    channel --> state
+  end
+  state --> P505["P5-05 pages: useSyncExternalStore, branch on kind"]
+  result --> P505
+```
+
+- **往前**：P5-01 的 CORS 決定頁面讀得到哪些回應和 header（§8）；P5-02 的 cookie 與 CSRF header 決定每個請求要帶什麼（§2）；P5-03 的 lint 規則讓 token 只能住在 module 裡（§1）。後端 B-01 的重複使用偵測，是 single-flight 和鎖存在的原因（§6、§7）。
+- **往後**：P5-05 的頁面只碰 `apiFetch`、`login`、`logout`、`subscribe`／`getSessionState`。
+
+---
+
+## 11. 建議的下一步
+
+1. **實作（下一個 P-task）：** P5-05 頁面（login、我的連結、建立、統計、停用）。從這個任務帶過去三件事：
+   - App 依 session 狀態換頁，頁面不自己跳頁（`await login()` 之後直接跳頁，TypeScript 擋不住）。
+   - 每個呼叫依 `kind` 分流：`http` 依 `type` 顯示並附上 `requestId`，429 依 `retryAfterSeconds` 倒數，`network` 在建立頁提醒「到列表確認」。
+   - logout 失敗時，訊息要寫明這是網站的問題，而且使用者仍是登入狀態。
+2. **閱讀：** OWASP〈Session Management Cheat Sheet〉的 Session Expiration 與 Logout 段落；MDN〈Web Locks API〉與〈BroadcastChannel〉。
+3. **思考：** 分頁 A 登出時，分頁 B 的表單打到一半、還沒送出。B 收到廣播就換到登入頁，打到一半的內容跟著消失。要不要幫使用者保留？保留在哪裡、保留多久，才不會在公用電腦上留給下一個人？
+
+---
+
+## 附錄：查證紀錄
+
+- **版本：** React 19.3.1、Vite 8.4.3、TypeScript 7.0.2、Vitest 5.1.2、oxlint 1.98.0、pnpm 12.28.0、Node 26（本機 26.15.0）。
+- **導師查證：**
+  - headless Chromium 實測 `__Host-` Strict cookie：只有 `localhost` → `localhost` 而且 `credentials: 'include'` 時，cookie 才會存下來（§3 的表）。
+  - Vitest 不檢查型別：測試檔裡寫 `const n: number = 'x'` 照樣綠。同一個檔的 module 狀態跨測試共用，實測出順序相依（§5）。
+  - 重試無限迴圈只在 Promise 之間打轉，連 `testTimeout` 都停不下來（§6）。
+  - 拿掉鎖、也拿掉假伺服器的 `await settle()`，兩個分頁的測試照樣綠；Vite 8.4 預設的 build 目標是讀 `node_modules/vite` 確認的（§7）。
+  - `tsc` 實測：`await login()` 之後直接跳頁可以編譯，讀 `r.data` 才報 `TS2339`（§8）。
+  - Node 實測鎖的交接：持鎖者的 callback 結束後，下一個等待者的 callback 比持鎖者的 `.then` 先開始（§9）。
+  - 一般的 `node` 程序開著 BroadcastChannel 就不會結束（實測被逾時砍掉），Vitest 則正常結束。
+  - 每批都在 scratchpad 副本故意改壞，確認測試會紅：Step 5 4 種、Step 6 9 種、Step 7 7 種、Step 8 13 種、Step 9 9 種。
+  - Step 6、7、8 的手動驗證，都讀本機 nginx log 核對請求次數和 `rid=`。
+- **學習者實測（Chrome、Console `await import('/src/api/client.ts')`）：**
+  - login → F5 → `restoreSession()` 得 `'loggedIn'`；刪掉 cookie 再跑一次，得 `'loggedOut'`。
+  - 等 token 過期（18 分鐘）後，`Promise.all` 兩個 `apiFetch` → `[200, 200]`，只 refresh 一次。
+  - 兩個視窗在同一個整分鐘 `restoreSession()` → 兩邊都 `loggedIn`，沒有重複使用的 WARN。
+  - 錯密碼 → `http`／`invalid-credentials`，`requestId` 有值；連打到 429 → `retryAfterSeconds: 21`。
+  - Offline 時 logout → `network`，仍是登入狀態；恢復網路後 logout → 另一個分頁跟著 `loggedOut`。
+
+---
+
+*此筆記由 Backend Tutor（Socratic Teaching Session）生成。*

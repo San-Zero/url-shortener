@@ -195,7 +195,6 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
-| xhigh | P5-04 | 少了 `credentials: 'include'` 或 `X-CSRF-Protection`、兩個分頁同時 refresh（重複使用偵測把整個登入撤銷）、refresh 沒包鎖——都不報錯，只會變成莫名登出或 401 |
 | xhigh | P5-06 | CSP 與安全 header 設錯不報錯、只是沒有作用；新網域的憑證與信任鏈 |
 | high | P5-05、P5-07 | 骨架與頁面由導師寫、學習者審；P5-07 照 `CLAUDE.md` 列好的清單 |
 | xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
