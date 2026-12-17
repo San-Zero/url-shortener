@@ -1,8 +1,8 @@
 # 📚 學習筆記：API client 與登入流程（進行中）
 
-> **狀態：** 進行中。已完成問題 1、2、6 的設計、環境檔和 Vitest 的設定，`src/api/client.ts` 的第一批（Step 5：每個請求帶什麼、login、載入時 refresh），問題 3（Step 6：401 → refresh → 重試一次、single-flight、通知畫面），以及問題 4（Step 7：跨分頁的 Web Locks）；問題 5 還沒做。
+> **狀態：** 進行中。已完成問題 1、2、6 的設計、環境檔和 Vitest 的設定，`src/api/client.ts` 的第一批（Step 5：每個請求帶什麼、login、載入時 refresh），問題 3（Step 6：401 → refresh → 重試一次、single-flight、通知畫面），問題 4（Step 7：跨分頁的 Web Locks），以及問題 5（Step 8：錯誤分流）；剩任務收尾。
 > **學習日期：** 2026-12-15 開始
-> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批、401 自動 refresh 與重試、single-flight、通知畫面、跨分頁的 Web Locks、等鎖的上限
+> **涵蓋主題：** P5-04：access token 放哪裡、頁面載入、每個請求要帶什麼、API 網址與環境檔、缺值時在 build 失敗、驗證方式、TypeScript 型別、Vitest 與假 `fetch`、測試之間的 module 狀態、`client.ts` 第一批、401 自動 refresh 與重試、single-flight、通知畫面、跨分頁的 Web Locks、等鎖的上限、錯誤分流（結果物件、`network`／`loggedOut`／`http`、`Retry-After`、`X-Request-ID`）
 > **學習者程度：** Intermediate（TypeScript 自評：會 `async/await` 與 `fetch`，型別不熟）
 
 ---
@@ -15,6 +15,7 @@
 5. [TypeScript 型別、Vitest 與 `client.ts` 第一批](#5-typescript-型別vitest-與-clientts-第一批)
 6. [401 → refresh → 重試一次](#6-401--refresh--重試一次)
 7. [跨分頁：refresh 包在 Web Locks 裡](#7-跨分頁refresh-包在-web-locks-裡)
+8. [錯誤分流：失敗交給頁面的形狀](#8-錯誤分流失敗交給頁面的形狀)
 
 ---
 
@@ -65,6 +66,15 @@
 | secure context | 安全環境 | HTTPS，或 `http://localhost`／`127.0.0.1`；`navigator.locks` 只在這裡存在 | §7 |
 | BroadcastChannel | 瀏覽器內建 | 同一個 origin 的分頁之間互傳訊息的頻道（4a 否決的選項） | §7 |
 | double-check | — | 拿到鎖之後再查一次共用的快取，別人已經做完就直接用（我們的 token 不共用，用不上） | §7 |
+| problem detail | RFC 9457 的錯誤格式 | 後端每個錯誤的 JSON body：`type`、`title`、`status`、`detail`，見 `P4-03-problem-details-error-contract.md` | §8 |
+| unhandled rejection | 沒人接住的 Promise 失敗 | `async` 函式丟了例外、呼叫者沒有 `catch`：只在 Console 印紅字，畫面沒反應 | §8 |
+| discriminated union | 可辨識聯集 | 每種形狀都有一個固定欄位（這裡是 `kind`、`ok`），TypeScript 看它的值就知道其他欄位有哪些 | §8 |
+| `instanceof` | — | `x instanceof Response`：`x` 是不是這個 class 產生的物件；TypeScript 也會因此縮小 `x` 的型別 | §8 |
+| `Access-Control-Expose-Headers` | CORS 的 header | 跨 origin 時，除了少數基本 header，頁面只讀得到這裡列出的 header；沒列的 `headers.get` 得 `null` | §8 |
+| `Retry-After` | HTTP header | 429、503 回應上的「至少等幾秒再來」；也可以是日期，我們只認秒數 | §8 |
+| `import type` | 只 import 型別 | 編譯後整行刪掉，不會在執行時載入那個 module | §8 |
+| axios、ky | — | 常見的 `fetch` 包裝函式庫，非 2xx 預設丟例外 | §8 |
+| TanStack Query | — | React 常用的資料請求函式庫，預期失敗以例外表示 | §8 |
 
 ---
 
@@ -444,4 +454,74 @@ Chrome 手動驗：兩個視窗並排，`setTimeout` 對準同一個整分鐘呼
 
 ---
 
-*進行中：完成任務後補上問題 5、主題關聯圖、建議的下一步與附錄。*
+## 8. 錯誤分流：失敗交給頁面的形狀
+
+---
+
+**核心概念**
+頁面呼叫 API 只會拿到兩種結果：成功的資料，或一個說明「哪一種失敗」的物件；失敗用回傳的，不用丟的。
+
+**運作原理**
+- **頁面只會看到兩種失敗**（5b 預測題）：app 回的錯誤（409、429…）有 `Access-Control-Allow-Origin`，頁面拿到 `Response`、problem detail 和 `X-Request-ID`；nginx／Cloudflare 自己回的 502、504、52x 沒有 CORS header，跨 origin 時瀏覽器整個藏起來，`fetch` 直接 reject——和網路斷線一樣，頁面不知道狀態碼。Network 分頁看得到 502，頁面的程式看不到。
+- **`network` 的意思是「結果不知道」**：reject 只說明瀏覽器沒收到回應；app 可能已經 commit、回程才斷。所以 `src/api` 不自動重送，建立頁面要請使用者到列表確認。2xx 的 body 讀不出來也算 `network`：201 之後連結確實存在，只是頁面不知道短碼。
+- **429 重送是安全的，但不自動做**（5c）：429 在 `RateLimitFilter` 就回，請求什麼都沒做。問題只剩誰來等：login 最多要等 60 秒，自動等看起來像當掉，所以把 `retryAfterSeconds` 交給頁面倒數。
+- **`requestId` 可能是 `null`**（5d 預測題）：跨 origin 時，沒列在 `Access-Control-Expose-Headers` 的 header 頁面讀不到，Network 分頁卻看得到。後端列了 `X-Request-ID` 和 `Retry-After`（`CorsIntegrationTest` 釘住）。
+- **refresh 沒成功時照結果分**（5e）：`unavailable` → `network`（還在登入中，稍後再試）；`loggedOut`（包括「別的請求已經結束登入」）→ `loggedOut`，頁面不顯示錯誤，換頁交給 `subscribe`。
+- **`try/catch` 只包住 `send`**（逐段審 1）：包住整個 `apiFetch` 的話，頁面 listener 在 refresh 通知時丟的例外會被當成「連不上伺服器」，真正的 bug 被藏起來。
+
+**實際應用**
+
+```ts
+// 📍 Where: frontend/src/api/client.ts
+// 🎯 Why: every failure reaches the page in one of three shapes, chosen by kind
+// ⚠️ What to notice: reading data before checking ok is a compile error
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError }
+export type ApiError = { kind: 'network' } | { kind: 'loggedOut' } | HttpError
+// HttpError: kind 'http', status, type, title, detail, requestId, retryAfterSeconds, fieldErrors
+
+const result = await apiFetch<{ shortCode: string }>('/api/urls', { method: 'POST', body })
+if (!result.ok) {
+  switch (result.error.kind) {
+    case 'network':   /* 「連不上伺服器，請到列表確認剛才的連結有沒有建好」 */ break
+    case 'loggedOut': /* 不顯示：App 已經換到登入頁 */ break
+    case 'http':      /* 依 type 顯示；附上 requestId；429 依 retryAfterSeconds 倒數 */ break
+  }
+} else {
+  result.data.shortCode
+}
+```
+
+```
+fetch rejects ─────────────────────────────► { kind: 'network' }
+refresh 'unavailable' ─────────────────────► { kind: 'network' }
+refresh 'loggedOut' / token already cleared ► { kind: 'loggedOut' }
+non-2xx Response ──► problem detail ───────► { kind: 'http', type, requestId, ... }
+2xx, body unreadable ──────────────────────► { kind: 'network' }
+2xx ───────────────────────────────────────► { ok: true, data }
+```
+
+`login` 也改成回傳 `ApiResult<void>`，不再丟例外。
+
+測試 13 個新的，共 41 綠；改壞 13 種（`unavailable` 照舊回 401、`loggedOut` 當成 `network`、`try/catch` 包住整個 `apiFetch`、429 自動重送、漏讀 `X-Request-ID`、`Retry-After` 不檢查格式、204 用 `json()` 讀……），每種至少 1 紅。Chrome 手動驗：打錯密碼 → `kind: 'http'`、`type: '/problems/invalid-credentials'`、`requestId` 有值；連打到 429 → `retryAfterSeconds: 21`。兩個 `requestId` 都在 nginx 的 log 找得到（app 不替登入失敗寫 log）。
+
+**設計權衡**
+
+| 決策 | 選的 | 否決的（代價） |
+|---|---|---|
+| 5a 失敗怎麼交給頁面 | 回傳結果物件（導師推薦的是丟例外） | 丟 `ApiError`（忘了 `catch` 編譯器抓不到）；每個功能自己讀 `Response`（解析寫好幾份） |
+| 5b `error` 的形狀 | 用 `kind` 區分 `network`／`http` | 網路失敗時 `status: 0`（漏判顯示「錯誤 0」）；網路失敗照樣丟例外（兩套處理方式） |
+| 5c 429 | 不自動重送，`retryAfterSeconds` 交給頁面 | 自動等（login 最多轉圈 60 秒）；秒數短才自動（多一條路徑） |
+| 5e refresh 沒成功 | 照結果分成 `network`、`loggedOut` | 原樣回 401（暫時掛掉卻顯示未授權）；都當 `network`（登入結束時訊息錯） |
+
+**常見誤解**
+- ❌ nginx 回的 502，頁面拿得到狀態碼和 HTML。✅ 沒有 `Access-Control-Allow-Origin` 的跨 origin 回應會被整個藏起來，`fetch` 直接 reject。
+- ❌ `fetch` reject 代表請求沒送到伺服器。✅ 只代表瀏覽器沒收到回應；`POST` 可能已經做完了。
+- ❌ 選了結果物件，TypeScript 就會逼我處理每個失敗。✅ 它只擋「沒檢查 `ok` 就讀 `data`」；`login` 的 `data` 是空的，`await login(...)` 之後直接跳頁照樣編譯得過。所以頁面不自己跳頁，換頁交給 session 狀態。
+- ❌ DevTools 看得到的 header，程式就讀得到。✅ 跨 origin 時要列在 `Access-Control-Expose-Headers`。
+
+**一句話記憶法**
+> 失敗有三種：`network`（不知道發生什麼）、`loggedOut`（交給 App）、`http`（看 `type`，附上 `requestId`）。
+
+---
+
+*進行中：完成任務後補上主題關聯圖、建議的下一步與附錄。*
