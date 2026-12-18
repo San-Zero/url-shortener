@@ -37,6 +37,9 @@ vi.mock('./api/client', () => ({
   logout: session.logout,
 }))
 
+// The list page asks the API for links as soon as it shows; these tests are about the guards.
+vi.mock('./features/links/api', () => ({ listUrls: () => new Promise(() => {}) }))
+
 function renderAt(path: string, state: SessionSnapshot) {
   session.set(state)
   render(

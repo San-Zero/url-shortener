@@ -43,6 +43,12 @@ const NETWORK_FAILURE: ApiResult<never> = { ok: false, error: { kind: 'network' 
 
 const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL
 
+// Redirects are served from the same origin as the API (GET /{code} on url.sanzero.me), so this
+// holds only while they share a host. B-28 moves the full short URL into the API's responses.
+export function shortLinkUrl(code: string): string {
+  return `${API_BASE_URL}/${encodeURIComponent(code)}`
+}
+
 // The backend checks only that this header is present, on login, refresh and logout:
 // a cross-site form cannot send it, and fetch with it needs a CORS preflight.
 const CSRF_HEADER = { 'X-CSRF-Protection': '1' }

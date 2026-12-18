@@ -753,3 +753,13 @@ describe('subscribe', () => {
     expect(listener).not.toHaveBeenCalled()
   })
 })
+
+describe('shortLinkUrl', () => {
+  test('puts the code under the API origin, which also serves the redirects', () => {
+    expect(client.shortLinkUrl('abc')).toBe('http://api.test/abc')
+  })
+
+  test('encodes the code, so it always stays one path segment', () => {
+    expect(client.shortLinkUrl('a/b?c')).toBe('http://api.test/a%2Fb%3Fc')
+  })
+})

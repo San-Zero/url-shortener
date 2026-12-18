@@ -34,3 +34,10 @@ test('shows markup in a URL as text: no element is created from it', () => {
   expect(container.querySelector('img')).toBeNull()
   expect(screen.getByRole('link').textContent).toBe(url)
 })
+
+test('shows a label in place of the URL, still linking to the whole URL', () => {
+  render(<ExternalLink url="https://example.com/abc" label="example.com/abc" />)
+
+  const link = screen.getByRole('link', { name: 'example.com/abc' })
+  expect(link.getAttribute('href')).toBe('https://example.com/abc')
+})
