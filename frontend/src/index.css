@@ -73,3 +73,10 @@ td {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.created {
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 0.5rem;
+  padding: 0 1rem;
+  margin-bottom: 1rem;
+}

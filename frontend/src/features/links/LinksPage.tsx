@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { shortLinkUrl, type ApiResult } from '../../api/client'
+import type { ApiResult } from '../../api/client'
 import { ExternalLink } from '../shared/ExternalLink'
 import { formatDateTime } from '../shared/formatDateTime'
 import { NETWORK_MESSAGE, unexpectedErrorMessage } from '../shared/formFailure'
+import { ShortLink } from '../shared/ShortLink'
 import { listUrls, type UrlPage, type UrlSummary } from './api'
 import { listSearch, readListParams, type ListParams } from './listParams'
 
@@ -130,12 +131,6 @@ function LinkRow({ url }: { url: UrlSummary }) {
       </td>
     </tr>
   )
-}
-
-// Shown without the scheme ("url.sanzero.me/dk"), as Bitly does; the link itself is the full URL.
-function ShortLink({ code }: { code: string }) {
-  const url = shortLinkUrl(code)
-  return <ExternalLink url={url} label={url.replace(/^https?:\/\//, '')} />
 }
 
 // In the order the redirect checks them: a deactivated link says so even after it has expired.

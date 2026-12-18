@@ -32,3 +32,28 @@ export function listUrls(page: number, direction: SortDirection): Promise<ApiRes
   })
   return apiFetch<UrlPage>(`/api/urls?${query}`)
 }
+
+// POST /api/urls. A field left undefined is left out of the JSON: no alias, never expires.
+// Without a login the request carries no Authorization header, which the backend treats as
+// anonymous (and refuses with 401 while anonymous links are switched off).
+export type CreateUrlRequest = {
+  originalUrl: string
+  customAlias?: string
+  expiresAt?: string
+}
+
+export type CreatedUrl = {
+  shortCode: string
+  originalUrl: string
+  customAlias: string | null
+  // What the backend stored: it shortens an anonymous link's lifetime to its own limit.
+  expiresAt: string | null
+}
+
+export function createUrl(request: CreateUrlRequest): Promise<ApiResult<CreatedUrl>> {
+  return apiFetch<CreatedUrl>('/api/urls', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  })
+}

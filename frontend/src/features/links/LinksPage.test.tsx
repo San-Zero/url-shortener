@@ -139,6 +139,16 @@ describe('the list', () => {
     expect(screen.getByRole('link', { name: 'Stats' }).getAttribute('href')).toBe('/links/abc/stats')
   })
 
+  test('copies each row’s own full short URL', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' }), link({ shortCode: 'def', customAlias: 'trip' })]))
+    renderAt('/links')
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Copy sho.rt/trip' }))
+
+    expect(await navigator.clipboard.readText()).toBe('https://sho.rt/trip')
+  })
+
   test('links to the next page, and to no previous one from the first', async () => {
     api.listUrls.mockResolvedValue(pageOf([link({})], 0, 45))
     renderAt('/links?direction=asc')
