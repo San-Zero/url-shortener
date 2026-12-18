@@ -1,7 +1,7 @@
 # 📚 學習筆記：前端頁面（P5-05）——進行中
 
 > **學習日期：** 2026-12-18 起
-> **涵蓋主題：** P5-05 範圍、前端路由、守門元件與登入後去哪、頁面的驗證方式、登入／註冊／登出、輸出跳脫（之後的 Step 會往下補）
+> **涵蓋主題：** P5-05 範圍、前端路由、守門元件與登入後去哪、頁面的驗證方式、登入／註冊／登出、輸出跳脫、我的連結（之後的 Step 會往下補）
 > **學習者程度：** Intermediate（TypeScript 自評 B；`frontend/` 由導師寫、學習者逐段審，設計決策學習者拍板）
 
 ---
@@ -31,6 +31,9 @@
 | 跳脫 | escape | 把 `<`、`>` 換成 `&lt;`、`&gt;`，讓瀏覽器當文字顯示、不當標籤 | §6 |
 | 文字節點 | text node | DOM 裡只裝文字的節點；寫進去的字串不會被解析成 HTML | §6 |
 | 允許清單 | allow-list | 只放行列出來的值，其他一律拒絕（相反是禁止清單 block-list） | §6 |
+| 查詢字串 | query string | 網址 `?` 後面的部分，例如 `?page=2&direction=asc` | §7 |
+| `useSearchParams` | — | React Router 的函式，讀寫目前網址的查詢字串 | §7 |
+| `Intl.DateTimeFormat` | — | 瀏覽器內建的日期格式化工具，能換成任何時區與語言的寫法 | §7 |
 
 ---
 
@@ -259,6 +262,56 @@ dangerouslySetInnerHTML={{__html: ...}}  → HTML 解析 → 建立 <img>、執�
 
 ---
 
+## 7. 我的連結：狀態放網址、時間標時區、短網址自己組
+
+**核心概念**
+列表的頁碼與排序放在網址上，所以上一頁、F5、書籤都保留；但網址是使用者輸入，送給 API 前要先換掉不合法的值。
+
+**運作原理**
+- `useState` 跟著元件：離開 `/links` 元件被拆掉，回來從預設值開始 → 狀態要放在比元件活得久的地方（網址）。
+- 網址從 1 數、API 從 0 數；`abc`、`-1`、10 位數以上都換回第 1 頁（照送會被後端回 400，頁面只能顯示「出了點問題」）。
+- 換頁時舊請求可能比新請求晚回來：`current` 旗標不讓舊回應寫進 state，`key` 比對不讓畫面顯示別的網址的資料。
+- 時間用使用者的時區，並標出 `GMT+8`：統計頁的分組是 UTC，兩邊都標時區才對得起來。
+- 短網址 = API 的網址 + code（轉址和 API 同一個網址）；之後由後端回傳完整網址（B-28）。
+
+**實際應用**
+```ts
+// 📍 Where: frontend/src/features/links/listParams.ts
+// 🎯 Why: 網址誰都能改，不合法的值不送給 API
+// ⚠️ What to notice: 9 位數以內才保證小於後端 int 的上限
+const PAGE_PATTERN = /^[1-9]\d{0,8}$/
+page: page !== null && PAGE_PATTERN.test(page) ? Number(page) - 1 : 0
+```
+
+```
+/links?page=3 ──點 Stats──► /links/abc/stats ──上一頁──► /links?page=3（網址還在 → 第 3 頁）
+useState 版本 ─────────────────────────────────────────► /links（元件重建 → 第 1 頁）
+```
+
+**決策**
+
+| 題 | 選擇 | 接受什麼 | 否決 |
+|---|---|---|---|
+| 6a 狀態放哪 | 網址查詢字串 | 要驗證網址參數、處理超過最後一頁 | `useState`、`history.state` |
+| 6b 時區 | 使用者的時區＋標出時區 | 和統計頁的 UTC 分組對不上，靠標示 | 一律 UTC、滑鼠移上去顯示 UTC |
+| 6c 短網址 | 沿用 `VITE_API_BASE_URL` | 假設轉址和 API 同網址 | 新變數（只把程式碼換成設定）、後端回傳（→ B-28） |
+
+**設計權衡**
+
+| 優點 | 缺點 |
+|------|------|
+| 上一頁、F5、書籤、分享都保留位置 | 網址參數要像使用者輸入一樣驗證 |
+| 時間對使用者直覺，又看得出時區 | 兩頁用不同時區，要靠標示說明 |
+
+**常見誤解**
+- ❌ 誤解：React 會記住離開前的 `useState`。
+- ✅ 正解：元件被拆掉，state 就沒了；要跨換頁保留，放在網址或 `history.state`。
+
+**一句話記憶法**
+> 網址記位置，但網址是使用者寫的：讀進來先驗證，再送出去。
+
+---
+
 ## 附錄：查證紀錄
 
 - **版本：** react-router 8.5.4、@testing-library/react 16.3.3、@testing-library/dom 10.4.2、@testing-library/user-event 14.6.15、jsdom 31.1.0、Vitest 5.1.2、React 19.3.1。
@@ -272,6 +325,9 @@ dangerouslySetInnerHTML={{__html: ...}}  → HTML 解析 → 建立 <img>、執�
 - **學習者實測（Chrome，Step 2）：** 註冊 → 自動進 My links；離線登出 → 紅字、仍登入；恢復後登出 → Log in；重複註冊 → 已存在；錯密碼 → Wrong email or password；連按 → 429 倒數。導師讀 nginx log 對到：register 201 → login 200、logout 204、register 409、login 401×4 → 429。過程中白畫面是導師分兩次改 `App.tsx`、Vite 送了寫到一半的版本。
 
 - **導師查證（Step 3）：** jsdom＋React 19.3.1 實測：`<span>{'<img src=x onerror=alert(1)>'}</span>` 輸出 `&lt;img …&gt;`；`href="javascript:…"`（含 ` JAVASCRIPT:`）被換成 `javascript:throw new Error('React has blocked a javascript: URL…')`；`data:text/html,…` 原樣保留。oxlint 1.98：`react/no-danger`、`react/jsx-no-script-url`、`react/jsx-no-target-blank` 預設都沒開。scratchpad 改壞 `ExternalLink` 6 種（拿掉檢查、只禁止 `javascript:`、`startsWith('http')`、拿掉 `rel`、拿掉 `target`、改用 `dangerouslySetInnerHTML`），各至少 1 紅。
+
+- **導師查證（Step 4）：** Node 26 `Intl.DateTimeFormat`：`dateStyle` 和 `timeZoneName` 不能一起用（`TypeError`），改用 `year/month/day/hour/minute`＋`timeZoneName: 'shortOffset'`；後端日期格式取自 `UrlControllerTest`（`2026-12-11T00:00:00Z`）。scratchpad 改壞 16 種，各至少 1 紅（第一輪漏了「最後一頁仍顯示 Next」，補測試）。
+- **學習者實測（Chrome，Step 4）：** Console 建 22 個連結 → 列表、分頁、上一頁保留頁碼、排序、停用狀態、不合法參數都如預期；導師讀 nginx log 對到 201×22、`page=0/1/8`、`direction=asc`、DELETE 204、轉址 `GET /dk` 302。
 
 ---
 
