@@ -4,6 +4,7 @@ import { restoreSession } from './api/client'
 import { RequireLoggedIn, RequireLoggedOut } from './features/auth/guards'
 import { LoginPage } from './features/auth/LoginPage'
 import { RegisterPage } from './features/auth/RegisterPage'
+import { useLogout } from './features/auth/useLogout'
 import { useSessionState } from './features/auth/useSessionState'
 import { CreatePage } from './features/links/CreatePage'
 import { LinksPage } from './features/links/LinksPage'
@@ -67,13 +68,19 @@ function App() {
 
 function Layout() {
   const state = useSessionState()
+  const { logOut, sending, failed } = useLogout()
   return (
     <>
       <header>
         <nav>
           <Link to="/">URL Shortener</Link>
           {state === 'loggedIn' ? (
-            <Link to="/links">My links</Link>
+            <>
+              <Link to="/links">My links</Link>
+              <button type="button" onClick={logOut} disabled={sending}>
+                {sending ? 'Logging out…' : 'Log out'}
+              </button>
+            </>
           ) : (
             <>
               <Link to="/login">Log in</Link>
@@ -81,6 +88,13 @@ function Layout() {
             </>
           )}
         </nav>
+        {/* Only while still logged in: a logout in another tab after this failure makes it untrue. */}
+        {failed && state === 'loggedIn' && (
+          <p role="alert" className="form-error">
+            This is a problem on our side, not something you did. You are still logged in: please
+            try logging out again in a moment.
+          </p>
+        )}
       </header>
       <main>
         <Outlet />

@@ -26,3 +26,22 @@ header nav a:first-child {
   margin-right: auto;
   font-weight: bold;
 }
+
+header > p {
+  max-width: 48rem;
+  margin: 0.5rem auto 0;
+  padding: 0 1rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+  max-width: 24rem;
+}
+
+.form-error,
+.field-error {
+  color: #c62828;
+}

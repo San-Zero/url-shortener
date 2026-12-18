@@ -3,7 +3,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { SessionSnapshot } from './api/client'
+import type { ApiResult, SessionSnapshot } from './api/client'
 import App from './App'
 
 // Stands in for src/api's login state: each test sets the state and decides when it changes,
@@ -26,6 +26,7 @@ const session = vi.hoisted(() => {
       }
     },
     restoreSession: vi.fn(async () => state),
+    logout: vi.fn<() => Promise<ApiResult<void>>>(),
   }
 })
 
@@ -33,6 +34,7 @@ vi.mock('./api/client', () => ({
   getSessionState: session.getSessionState,
   subscribe: session.subscribe,
   restoreSession: session.restoreSession,
+  logout: session.logout,
 }))
 
 function renderAt(path: string, state: SessionSnapshot) {
@@ -65,6 +67,7 @@ function heading(): string | null {
 
 beforeEach(() => {
   session.restoreSession.mockClear()
+  session.logout.mockReset()
 })
 
 afterEach(cleanup)
@@ -147,5 +150,42 @@ describe('pages open to everyone', () => {
     renderAt('/no/such/page', 'loggedOut')
 
     expect(heading()).toBe('Page not found')
+  })
+})
+
+describe('log out', () => {
+  const STILL_LOGGED_IN = 'You are still logged in'
+
+  test('leaves the page that needs a login once the server has logged out', async () => {
+    session.logout.mockImplementation(async () => {
+      session.set('loggedOut')
+      return { ok: true, data: undefined }
+    })
+    renderAt('/links', 'loggedIn')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Log out' }))
+
+    expect(session.logout).toHaveBeenCalledTimes(1)
+    expect(heading()).toBe('Log in')
+  })
+
+  test('says the user is still logged in when the logout failed, and stays on the page', async () => {
+    session.logout.mockResolvedValue({ ok: false, error: { kind: 'network' } })
+    renderAt('/links', 'loggedIn')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Log out' }))
+
+    expect(screen.getByRole('alert').textContent).toContain(STILL_LOGGED_IN)
+    expect(heading()).toBe('My links')
+  })
+
+  test('drops that message once a logout in another tab has logged this one out', async () => {
+    session.logout.mockResolvedValue({ ok: false, error: { kind: 'network' } })
+    renderAt('/', 'loggedIn')
+    await userEvent.click(screen.getByRole('button', { name: 'Log out' }))
+
+    changeStateTo('loggedOut')
+
+    expect(screen.queryByText(STILL_LOGGED_IN, { exact: false })).toBeNull()
   })
 })
