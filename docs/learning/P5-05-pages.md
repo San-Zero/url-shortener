@@ -1,7 +1,7 @@
 # 📚 學習筆記：前端頁面（P5-05）——進行中
 
 > **學習日期：** 2026-12-18 起
-> **涵蓋主題：** P5-05 範圍、前端路由、守門元件與登入後去哪、頁面的驗證方式（之後的 Step 會往下補）
+> **涵蓋主題：** P5-05 範圍、前端路由、守門元件與登入後去哪、頁面的驗證方式、登入／註冊／登出（之後的 Step 會往下補）
 > **學習者程度：** Intermediate（TypeScript 自評 B；`frontend/` 由導師寫、學習者逐段審，設計決策學習者拍板）
 
 ---
@@ -24,6 +24,9 @@
 | jsdom | — | 用 JavaScript 寫的假瀏覽器，跑在 Node 裡，有網頁結構沒有畫面 | §4 |
 | React Testing Library | — | React 官方文件推薦的元件測試工具，用「使用者看得到的東西」（標題、按鈕文字）找元素 | §4 |
 | E2E | end-to-end test，端對端測試 | 用真的瀏覽器操作整個系統（前端＋nginx＋後端） | §4 |
+| toast | — | 畫面角落跳出、幾秒後自動消失的小提示框（學習者要求之後改成這種顯示方式） | §5 |
+| NFKC | Unicode 相容正規化 | 把外觀相同、編碼不同的字統一成一種，例如連字 `ﬁ` 變成 `f`＋`i`。見 `P3.6-06` 的筆記 | §5 |
+| `role="alert"` | — | 標記「出現時要立刻念出來」的元素，螢幕閱讀器會主動播報 | §5 |
 
 ---
 
@@ -146,6 +149,57 @@ export function RequireLoggedIn({ children }: { children: ReactNode }) {
 
 ---
 
+## 5. 登入、註冊、登出：錯誤怎麼顯示
+
+**核心概念**
+頁面只顯示結果，換頁照舊交給守門元件；錯誤依 `type` 用頁面自己的句子，前端的檢查只能和後端一樣或更寬鬆。
+
+**運作原理**
+- 註冊（201）不會登入：後端只回 `{id, email}`，沒有 cookie 和 token → 頁面接著呼叫 `login()`，成功後守門元件換頁。
+- 結果未知（`network`）時不重送：register 可能已經建好帳號，所以先叫使用者試著登入；login 失敗但帳號已建好時，整個表單換掉，因為重送只會得到 409。
+- 錯誤文字：認得的 `type` 用頁面的句子；`validation-error` 的欄位錯誤顯示後端的 `detail`，因為後端只給 `{field, detail}`、沒有錯誤代碼；其他錯誤顯示通用句＋`requestId`。
+- 429：依 `Retry-After` 倒數、按鈕停用；剩幾秒用「截止時刻減現在」重算，因為背景分頁的計時器會延後執行。
+- 登出失敗的訊息只在仍是 `loggedIn` 時顯示：如果別的分頁已經登出，「你仍是登入狀態」就不成立了。
+
+**實際應用**
+```ts
+// 📍 Where: frontend/src/features/auth/validation.ts
+// 🎯 Why: 送出前先檢查，但絕不比後端嚴格
+// ⚠️ What to notice: 先 NFKC 再數字元，和後端 RegisterRequest 的順序一樣
+const normalized = value.normalize('NFKC')
+if ([...normalized].length < 8) return 'Use at least 8 characters.'
+if (new TextEncoder().encode(normalized).length > 72) return 'This password is too long…'
+```
+
+```
+前端比後端寬鬆：輸入 ──► 前端放行 ──► 後端 400 ──► 欄位旁顯示訊息（有 log）
+前端比後端嚴格：輸入 ──► 前端擋下 ──╳ 請求沒送出：沒有 log、沒人發現
+```
+
+**決策**
+
+| 題 | 選擇 | 接受什麼 | 否決 |
+|---|---|---|---|
+| 4a 註冊之後 | 自動登入 | 多一個請求、多一種「帳號已建立」的畫面 | 轉去登入頁、後端註冊時發 token |
+| 4b 錯誤文字 | 依 `type` 用頁面的句子，欄位錯誤用後端的 `detail` | 欄位用詞由後端決定 | 全部自己寫（欄位訊息只能籠統）、全部用後端的（`detail` 不是契約） |
+| 4c 前端檢查 | 複製後端規則，只能一樣或更寬鬆 | 兩份規則要一起改，靠測試釘住 | 只檢查有沒有填、瀏覽器內建 `type="email"`／`minLength`（實測比後端嚴格） |
+
+**設計權衡**
+
+| 優點 | 缺點 |
+|------|------|
+| 錯誤在送出前就看得到；畫面文字不跟後端措辭變 | 前端多一份規則，後端改規則要記得改前端 |
+| 註冊完直接進入，`from` 照常有效 | 「帳號已建立但登入失敗」要多一個畫面 |
+
+**常見誤解**
+- ❌ 誤解：前端檢查越嚴格越安全。
+- ✅ 正解：安全由後端負責；前端更嚴格只會把後端接受的使用者擋在門外，而且不會留下任何 log。
+
+**一句話記憶法**
+> 前端的檢查是提示，不是門鎖：只能比後端寬鬆，不能比後端嚴格。
+
+---
+
 ## 附錄：查證紀錄
 
 - **版本：** react-router 8.5.4、@testing-library/react 16.3.3、@testing-library/dom 10.4.2、@testing-library/user-event 14.6.15、jsdom 31.1.0、Vitest 5.1.2、React 19.3.1。
@@ -154,6 +208,9 @@ export function RequireLoggedIn({ children }: { children: ReactNode }) {
   - `package.json` 改成 `^8.5.4` 後 `pnpm install` 保留鎖檔的 8.5.4，`--frozen-lockfile` 照過。
   - scratchpad 改壞 8 種，各至少 1 紅：拿掉 `'loading'` 分支、拿掉 `'unavailable'` 分支、重試不呼叫 `restoreSession`、登入後忽略 `from`、守門元件不記 `from`、`useState` 只讀一次（3 紅）、兩個守門元件各自拿掉 `replace`。
 - **學習者實測（Chrome，2026-12-18）：** 書籤網址 → `/login` → Console `login` → 回到 Stats for abc → 上一頁回首頁 → 擋掉 refresh → Can't reach the server → Try again 恢復 → 第二個分頁 `logout` → 第一個分頁換成 Log in。學習者回「都如預期」；導師讀 nginx log 對到：refresh 401 → login 200 → 數次 refresh 200 → 第二個分頁 login 200 → logout 204。
+
+- **導師查證（Step 2）：** Hibernate Validator 9.1.6 的 `EmailValidator` 實測接受 `café@x.com`、`"a b"@x.com`、`a@b`；jsdom 31.1 的 `type="email"` 拒絕前兩個。`vi.useFakeTimers()` 會讓 Testing Library 卡住（它在每次事件後等一個 `setTimeout`）→ 只假造 `Date`、`setInterval`、`clearInterval`。scratchpad 改壞 18 種，各至少 1 紅；倒數「截止時刻重算 vs 每秒減 1」測試釘不住（假時鐘兩者同步推進）。
+- **學習者實測（Chrome，Step 2）：** 註冊 → 自動進 My links；離線登出 → 紅字、仍登入；恢復後登出 → Log in；重複註冊 → 已存在；錯密碼 → Wrong email or password；連按 → 429 倒數。導師讀 nginx log 對到：register 201 → login 200、logout 204、register 409、login 401×4 → 429。過程中白畫面是導師分兩次改 `App.tsx`、Vite 送了寫到一半的版本。
 
 ---
 

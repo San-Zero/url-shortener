@@ -66,6 +66,8 @@
 
 ### 沒有任務追蹤（框架行為、環境、已接受的風險、測試地雷）
 
+- 🟡 **dev server 開著時分兩次改同一個檔案 → Vite 送出寫到一半的版本，瀏覽器白畫面，`tsc`／測試照綠**（P5-05 Step 2，2026-12-18）：導師對 `App.tsx` 連續兩次 Edit（先加 `useLogout()` 呼叫、幾毫秒後才加 `import`），Vite 只重讀了第一次存檔，持續送「有呼叫、沒 import」的版本 → `ReferenceError: useLogout is not defined`。`tsc`、Vitest 讀磁碟，看不到。對策：學習者的 `pnpm dev` 開著時，一個檔案一次改完（一個 Edit 或 Write）；出現時 `touch` 該檔，用 `curl http://127.0.0.1:5173/src/<file>` 確認送出的版本。
+- 🟡 **Vitest 的假計時器讓 Testing Library 卡死**（P5-05 Step 2，2026-12-18，@testing-library/react 16.3.3／Vitest 5.1.2）：`vi.useFakeTimers()` 會換掉 `setTimeout`，Testing Library 每次事件後等一個 `setTimeout(0)`、只在偵測到 `jest` 時推進它 → 測試逾時 5 秒。對策：`vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })`，只假造要用的部分（`LoginPage.test.tsx` 的 429 倒數）。
 - 🟡 **curl `-c` 只覆寫回應裡有的 cookie：smoke 看不到「refresh 忘了發新 cookie」**（P5-02 Step 6，2026-12-14）：cookie 檔留著 login 那張（已用過）→ logout 用 hash 找到它照樣撤銷 family → 10 步全 `ok`。已接受：`AuthControllerTest` 斷言 refresh 回應的每個 cookie 屬性。驗證腳本的「登出後 401」時，要確認同樣送法在沒登出時是 200（否則 401 可能只是「沒帶 cookie」）。
 - 🟡 **README 有中英兩份，文件 commit 常只改一份**（2026-12-14 發現）：P5-01 的 `a5f2bc7` 只改 `README.md`，`README.zh-TW.md` 缺了整段 CORS 和純文字 403 段，到 P5-02 才補（`07387ba`）。改 README 時 `git diff --stat` 要同時出現兩份；`docs/deploy.md`／`deploy.zh-TW.md` 同理——P4.7-03 的 `8d46343` 只在英文 runbook 加了〈Refresh token reuse〉一段，中文版沒有（2026-12-14 發現）。
 - 🟡 **compose override 的 `ports: !reset ["127.0.0.1:8089:80"]` 不會發布 port**（導師 scratch compose，2026-12-14）：`!reset` 只清空、忽略後面的值，容器起來但 `docker ps` 只顯示 `80/tcp`，curl 逾時。換成別的值要用 `!override`。scratch compose project 照舊連 `container_name`、`image` 一起改名。
