@@ -1,7 +1,7 @@
 # 📚 學習筆記：前端頁面（P5-05）——進行中
 
 > **學習日期：** 2026-12-18 起
-> **涵蓋主題：** P5-05 範圍、前端路由、守門元件與登入後去哪、頁面的驗證方式、登入／註冊／登出（之後的 Step 會往下補）
+> **涵蓋主題：** P5-05 範圍、前端路由、守門元件與登入後去哪、頁面的驗證方式、登入／註冊／登出、輸出跳脫（之後的 Step 會往下補）
 > **學習者程度：** Intermediate（TypeScript 自評 B；`frontend/` 由導師寫、學習者逐段審，設計決策學習者拍板）
 
 ---
@@ -27,6 +27,10 @@
 | toast | — | 畫面角落跳出、幾秒後自動消失的小提示框（學習者要求之後改成這種顯示方式） | §5 |
 | NFKC | Unicode 相容正規化 | 把外觀相同、編碼不同的字統一成一種，例如連字 `ﬁ` 變成 `f`＋`i`。見 `P3.6-06` 的筆記 | §5 |
 | `role="alert"` | — | 標記「出現時要立刻念出來」的元素，螢幕閱讀器會主動播報 | §5 |
+| XSS | Cross-Site Scripting，跨站腳本攻擊 | 攻擊者的 JavaScript 在你的頁面上執行。見 `P5-frontend-prerequisites.md` | §6 |
+| 跳脫 | escape | 把 `<`、`>` 換成 `&lt;`、`&gt;`，讓瀏覽器當文字顯示、不當標籤 | §6 |
+| 文字節點 | text node | DOM 裡只裝文字的節點；寫進去的字串不會被解析成 HTML | §6 |
+| 允許清單 | allow-list | 只放行列出來的值，其他一律拒絕（相反是禁止清單 block-list） | §6 |
 
 ---
 
@@ -200,6 +204,61 @@ if (new TextEncoder().encode(normalized).length > 72) return 'This password is t
 
 ---
 
+## 6. 輸出跳脫：API 的資料只當文字
+
+**核心概念**
+API 回來的字串只能當文字顯示；放進 `href` 前先用允許清單檢查協定；能寫錯的地方用 lint 規則擋。
+
+**運作原理**
+- `{值}` 放在標籤之間：React 建立文字節點，`<img onerror=…>` 只是幾個字元（實測輸出 `&lt;img …&gt;`）。
+- `dangerouslySetInnerHTML` 是 React 唯一把字串當 HTML 解析的入口：API 資料進去就是 XSS。
+- 屬性裡的危險在協定：React 19 擋 `javascript:`，但 `data:` 照樣放上 `href`；後端 `@SafeUrl` 管不到它出現之前的資料。
+- lint 擋寫死的寫法，執行期的協定檢查擋資料：`jsx-no-script-url` 看不到 `href={originalUrl}`。
+
+**實際應用**
+```tsx
+// 📍 Where: frontend/src/features/shared/ExternalLink.tsx
+// 🎯 Why: originalUrl 是任何人都能建立的資料
+// ⚠️ What to notice: 允許清單（只收 http/https），不是禁止清單
+function isWebUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+```
+
+```
+{originalUrl}                            → 文字節點 → 顯示字串（安全）
+dangerouslySetInnerHTML={{__html: ...}}  → HTML 解析 → 建立 <img>、執行 onerror（XSS）
+<a href={originalUrl}>                   → 看協定：javascript: React 擋；data: 不擋 → 前端自己檢查
+```
+
+**決策**
+
+| 題 | 選擇 | 接受什麼 | 否決 |
+|---|---|---|---|
+| 5b 連結 | 可點，前端檢查協定（http/https） | 多幾行程式碼和測試 | 相信後端、只顯示文字 |
+| 5c 防止寫錯 | oxlint 三條規則開成 error | 真要顯示 HTML 時要用註解關規則（審查看得到） | 只開 `no-danger`、靠約定 |
+
+**設計權衡**
+
+| 優點 | 缺點 |
+|------|------|
+| 三層：React 預設跳脫＋執行期協定檢查＋lint | lint 只看得到寫死的值，資料仍靠測試 |
+| 寫錯時 CI 會紅 | 真的需要 HTML 時要另外清理（DOMPurify） |
+
+**常見誤解**
+- ❌ 誤解：React 畫出使用者輸入的 HTML 就會執行。
+- ✅ 正解：`{}` 永遠是文字；危險的是 `dangerouslySetInnerHTML` 和屬性裡的網址協定。
+
+**一句話記憶法**
+> 字放在標籤之間是安全的；放進 `href` 要先看協定，放進 `__html` 就是把鑰匙交出去。
+
+---
+
 ## 附錄：查證紀錄
 
 - **版本：** react-router 8.5.4、@testing-library/react 16.3.3、@testing-library/dom 10.4.2、@testing-library/user-event 14.6.15、jsdom 31.1.0、Vitest 5.1.2、React 19.3.1。
@@ -211,6 +270,8 @@ if (new TextEncoder().encode(normalized).length > 72) return 'This password is t
 
 - **導師查證（Step 2）：** Hibernate Validator 9.1.6 的 `EmailValidator` 實測接受 `café@x.com`、`"a b"@x.com`、`a@b`；jsdom 31.1 的 `type="email"` 拒絕前兩個。`vi.useFakeTimers()` 會讓 Testing Library 卡住（它在每次事件後等一個 `setTimeout`）→ 只假造 `Date`、`setInterval`、`clearInterval`。scratchpad 改壞 18 種，各至少 1 紅；倒數「截止時刻重算 vs 每秒減 1」測試釘不住（假時鐘兩者同步推進）。
 - **學習者實測（Chrome，Step 2）：** 註冊 → 自動進 My links；離線登出 → 紅字、仍登入；恢復後登出 → Log in；重複註冊 → 已存在；錯密碼 → Wrong email or password；連按 → 429 倒數。導師讀 nginx log 對到：register 201 → login 200、logout 204、register 409、login 401×4 → 429。過程中白畫面是導師分兩次改 `App.tsx`、Vite 送了寫到一半的版本。
+
+- **導師查證（Step 3）：** jsdom＋React 19.3.1 實測：`<span>{'<img src=x onerror=alert(1)>'}</span>` 輸出 `&lt;img …&gt;`；`href="javascript:…"`（含 ` JAVASCRIPT:`）被換成 `javascript:throw new Error('React has blocked a javascript: URL…')`；`data:text/html,…` 原樣保留。oxlint 1.98：`react/no-danger`、`react/jsx-no-script-url`、`react/jsx-no-target-blank` 預設都沒開。scratchpad 改壞 `ExternalLink` 6 種（拿掉檢查、只禁止 `javascript:`、`startsWith('http')`、拿掉 `rel`、拿掉 `target`、改用 `dangerouslySetInnerHTML`），各至少 1 紅。
 
 ---
 
