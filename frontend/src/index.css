@@ -80,3 +80,26 @@ td {
   padding: 0 1rem;
   margin-bottom: 1rem;
 }
+
+.clicks {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.clicks > span:first-child {
+  min-width: 3ch;
+  text-align: right;
+}
+
+.bar-track {
+  flex: 1;
+  max-width: 20rem;
+}
+
+.bar {
+  display: block;
+  height: 0.75rem;
+  background: currentColor;
+  opacity: 0.4;
+}

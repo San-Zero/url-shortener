@@ -206,6 +206,18 @@ describe('failures', () => {
     expect(api.listUrls).toHaveBeenCalledTimes(2)
   })
 
+  test('shows Loading, not the previous order’s links, while the next order is on its way', async () => {
+    api.listUrls.mockResolvedValueOnce(pageOf([link({ shortCode: 'first' })]))
+    api.listUrls.mockReturnValueOnce(new Promise(() => {}))
+    renderAt('/links')
+    await screen.findByRole('link', { name: 'sho.rt/first' })
+
+    await userEvent.click(screen.getByRole('link', { name: 'Show oldest first' }))
+
+    expect(screen.getByText('Loading your links…')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'sho.rt/first' })).toBeNull()
+  })
+
   test('never shows the answer to an earlier, slower request', async () => {
     let answerFirst: (result: ApiResult<UrlPage>) => void = () => {}
     api.listUrls.mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
