@@ -65,6 +65,8 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install dependencies                # lockfile 和 package.json 不一致就失敗，不會偷偷改版本
         run: pnpm install --frozen-lockfile
+      - name: Format check                        # oxfmt：排版不一致就失敗，本機用 pnpm format 修
+        run: pnpm format:check
       - name: Lint
         run: pnpm lint
       - name: Unit tests                          # Vitest 不檢查型別：型別錯誤由下一步的 tsc 擋

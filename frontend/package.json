@@ -1,13 +1,14 @@
 {
   "name": "url-shortener-frontend",
-  "private": true,
   "version": "0.0.0",
+  "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "test": "vitest run",
     "preview": "vite preview"
   },
@@ -32,10 +33,12 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.1.0",
+    "oxfmt": "0.82.0",
     "oxlint": "^1.97.0",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
     "vite": "^8.4.3",
     "vitest": "^5.1.2"
-  }
+  },
+  "packageManager": "pnpm@12.28.0"
 }

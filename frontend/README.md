@@ -13,6 +13,7 @@ React 19 + Vite + TypeScript, served from its own origin (`https://url-app.sanze
 pnpm install --frozen-lockfile   # what CI runs: fails if package.json and pnpm-lock.yaml disagree
 pnpm dev                         # http://localhost:5173; stops if the port is taken (strictPort)
 pnpm lint                        # oxlint, warnings fail too
+pnpm format                      # oxfmt, rewrites files in place (CI runs pnpm format:check)
 pnpm build                       # type-check (tsc -b), then bundle into dist/
 ```
 
