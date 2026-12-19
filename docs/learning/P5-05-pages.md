@@ -42,6 +42,8 @@
 | `aria-hidden` | — | `aria-hidden="true"` 讓螢幕閱讀器跳過這個元素（例：重複數字的長條） | §9 |
 | CSS 長條 | — | 一般的 `div`／`span` 加背景色、寬度用百分比畫成的長條，不用圖表套件 | §9 |
 | `vi.stubEnv` | — | Vitest 的函式，測試中暫時改環境變數（例：`TZ`），`vi.unstubAllEnvs()` 還原 | §9 |
+| 冪等 | idempotent | 同一個請求送一次和送很多次，結果一樣（DELETE 是，POST 不是） | §10 |
+| 函式形式的 setState | functional update | `setX((current) => …)`：React 傳入最新的 state，避免用到 `await` 之前拿到的舊值 | §10 |
 
 ---
 
@@ -427,6 +429,53 @@ Taiwan          |------- Dec 19 (GMT+8) -------|
 
 ---
 
+## 10. 停用：DELETE 冪等，所以「不確定」時可以放心重按
+
+**核心概念**
+停用不能復原，所以按下去前要多一步確認；但 DELETE 是冪等的，請求結果不確定時，再按一次是安全的。
+
+**運作原理**
+- **冪等**（idempotent）：同一個請求送一次和送很多次，結果一樣。HTTP 規格（RFC 9110 §9.2.2）規定 DELETE 冪等；後端對已停用的連結照樣回 204（預測題答對 A）。POST 不冪等，所以建立頁的 `network` 不能叫人重按（B-29）。
+- 204 就是確定的答案（連結現在是停用的），所以只改這一列，不重抓列表。已停用的代碼記在 `LinksPage` 的 `Set` 裡，換頁再回來還在——停用不能復原，這份紀錄不會過時。
+- `await` 之後用 `setConfirm((current) => …)`：函式開始時拿到的 `confirm` 是舊的，等待期間使用者可能去別列按了 Deactivate；函式形式讓 React 傳入最新的 state（審查題答對 B）。
+- 失敗訊息看殘留狀態：`network` → 「不確定，可以再按」；`loggedOut` → 關掉確認、交給守門元件；其他 → 通用訊息＋`requestId`。
+
+**實際應用**
+```tsx
+// 📍 Where: frontend/src/features/links/LinksPage.tsx（LinkList 的 deactivate）
+// 🎯 Why: 回應到的時候，確認可能已經移到別列
+// ⚠️ What to notice: 成功就標成停用，不管確認在哪一列；只有確認還在這一列時才關掉它
+const result = await deactivateUrl(code)
+if (result.ok) onDeactivated(code)
+setConfirm((current) => (current?.code !== code ? current : /* 關掉或顯示錯誤 */ null))
+```
+
+**決策**
+
+| 題 | 選擇 | 接受什麼 | 否決 |
+|---|---|---|---|
+| 9a 按鈕位置 | 只在我的連結頁每一列 | 要先在列表找到連結 | 統計頁（統計回應沒有 `active`）、兩邊都放 |
+| 9b 確認 | 同一列兩段式（Confirm／Cancel，焦點在 Cancel） | 多一個「確認中」狀態，一次一列 | `window.confirm`（jsdom 沒實作、Chrome 可停用對話框）、`<dialog>`（jsdom 沒有 `showModal`）、輸入代碼（GitHub 刪 repo 的做法，太重）、不確認 |
+| 9c 成功後 | 只改這一列 | 別的分頁的改動要重新整理才看到 | 重抓列表（整張表閃 Loading）、兩者都做 |
+
+**設計權衡**
+
+| 優點 | 缺點 |
+|------|------|
+| 誤按要多一步；元件測試測得到 | 確認句在表格裡佔空間 |
+| 不用多一個請求，204 就是答案 | 頁面上的狀態可能比伺服器舊（別的分頁） |
+
+**常見誤解**
+- ❌ 誤解：請求結果不確定時，重按一定危險。
+- ✅ 正解：看方法是否冪等。DELETE 重按安全；POST 重按可能多建一個。
+- ❌ 誤解：短網址失效時的錯誤畫面是前端的事。
+- ✅ 正解：訪客打開短網址時，前端根本沒有載入（瀏覽器 → nginx → app），要修只能改後端或 nginx（學習者發現，登記為 B-31）。
+
+**一句話記憶法**
+> 不能復原的事先問一次；冪等的事，不確定就再做一次。
+
+---
+
 ## 附錄：查證紀錄
 
 - **版本：** react-router 8.5.4、@testing-library/react 16.3.3、@testing-library/dom 10.4.2、@testing-library/user-event 14.6.15、jsdom 31.1.0、Vitest 5.1.2、React 19.3.1。
@@ -453,3 +502,5 @@ Taiwan          |------- Dec 19 (GMT+8) -------|
 
 - **導師查證（Step 6）：** GitHub REST 文件：Traffic 的每一格從 00:00 UTC 開始；存取私有 repo 沒有權限時回 404 而不是 403，為了不確認 repo 存在。Google Analytics：報表時區是資源（property）層級的一個設定，決定一天的邊界，改了不回溯。Bitly 的說明頁擋自動讀取（403），沒有採用。Node 26：`TZ=America/New_York` 時 `new Date('2026-12-13')` 顯示 `Dec 12`，指定 `timeZone: 'UTC'` 顯示 `Dec 13`；執行中改 `process.env.TZ` 會生效（`vi.stubEnv` 靠這個）。scratchpad 改壞 16 種，各至少 1 紅（含拿掉 `timeZone: 'UTC'`、長條改除以 `allTimeClicks`、全 0 時除以 0、拿掉 `aria-hidden`、說明句用最舊的一天、API 不編碼代碼）；之後發現「拿掉 key 比對」兩頁都沒有測試抓得到 → 兩頁各補一個「換頁等待中顯示 Loading」的測試，拿掉後各 1 紅。
 - **學習者實測（Chrome，Step 6）：** 6 步學習者回「都如預期」（統計、轉址後 +1、DevTools Sensors 換到舊金山時說明句變 GMT-8 而列的日期不變、404、403、換連結）。導師讀 nginx log 對到：`GET /trip-1219` 302 → `dl/stats` 200、`nope999/stats` 404、無痕視窗 refresh 401 → register 201 → login 200 → 建立 201、`p50501/stats` 403、`dk/stats` 200。每個 GET 在 log 裡出現兩次：開發模式的 `StrictMode` 會把 effect 跑兩遍（掛上、拆掉、再掛上），`current` 旗標丟掉第一個回應；正式 build 不會。
+- **導師查證（Step 7）：** jsdom 31.1：`window.confirm` 印 `Not implemented` 並回 `undefined`；`HTMLDialogElement` 沒有 `showModal`（呼叫丟 `TypeError`）。GitHub 文件：刪除 repository 要在文字框輸入 repo 名稱確認、無法復原。`client.ts` 的 `toResult` 把 204 的空 body 變成 `data: undefined`。scratchpad 改壞 13 種，各至少 1 紅（含拿掉確認、送 alias、成功後不標記、拿掉「確認已移到別列」的檢查、`loggedOut` 不關確認、送出中可再按、拿掉 `autoFocus`、換頁清掉已停用紀錄、改成 POST、不編碼）。導師在 scratchpad 用 `pnpm` 跑測試，改壞了專案 `node_modules` 的中繼資料（`traps.md`）。
+- **學習者實測（Chrome，Step 7）：** 7 步學習者回「都如預期」；導師讀 nginx log 對到 `DELETE /api/urls/dm` 204 → `GET /dm` 410 → Offline 那次沒有紀錄 → `DELETE /api/urls/dk` 204；另有 `GET /favicon.ico` 401。學習者指出 410 給訪客看 JSON 不好 → 登記 B-31。
