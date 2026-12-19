@@ -103,3 +103,7 @@ td {
   background: currentColor;
   opacity: 0.4;
 }
+
+.confirm p {
+  margin: 0.25rem 0;
+}

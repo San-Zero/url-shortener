@@ -57,3 +57,9 @@ export function createUrl(request: CreateUrlRequest): Promise<ApiResult<CreatedU
     body: JSON.stringify(request),
   })
 }
+
+// DELETE /api/urls/{code} (P4-04): a soft delete, owner only. Idempotent: deactivating a link
+// that is already deactivated is a 204 again, so a request with an unknown outcome can be repeated.
+export function deactivateUrl(shortCode: string): Promise<ApiResult<void>> {
+  return apiFetch<void>(`/api/urls/${encodeURIComponent(shortCode)}`, { method: 'DELETE' })
+}

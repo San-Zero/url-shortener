@@ -9,10 +9,11 @@ import { LinksPage } from './LinksPage'
 
 const api = vi.hoisted(() => ({
   listUrls: vi.fn<(page: number, direction: SortDirection) => Promise<ApiResult<UrlPage>>>(),
+  deactivateUrl: vi.fn<(shortCode: string) => Promise<ApiResult<void>>>(),
 }))
 
 vi.mock('../../api/client', () => ({ shortLinkUrl: (code: string) => `https://sho.rt/${code}` }))
-vi.mock('./api', () => ({ listUrls: api.listUrls }))
+vi.mock('./api', () => ({ listUrls: api.listUrls, deactivateUrl: api.deactivateUrl }))
 
 function link(overrides: Partial<UrlSummary>): UrlSummary {
   return {
@@ -67,6 +68,7 @@ function rowCells(name: string): string[] {
 
 beforeEach(() => {
   api.listUrls.mockReset()
+  api.deactivateUrl.mockReset()
 })
 
 afterEach(cleanup)
@@ -231,5 +233,197 @@ describe('failures', () => {
 
     expect(screen.getByRole('link', { name: 'sho.rt/second' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'sho.rt/first' })).toBeNull()
+  })
+})
+
+describe('deactivating', () => {
+  const PAST = '2020-01-01T00:00:00Z'
+
+  function deactivateButton(name: string) {
+    return screen.queryByRole('button', { name: `Deactivate ${name}` })
+  }
+
+  async function askToDeactivate(name: string) {
+    await userEvent.click(deactivateButton(name)!)
+  }
+
+  test('is offered for active and expired links, not for deactivated ones', async () => {
+    api.listUrls.mockResolvedValue(
+      pageOf([
+        link({ shortCode: 'live' }),
+        link({ shortCode: 'old', expiresAt: PAST }),
+        link({ shortCode: 'gone', active: false }),
+      ]),
+    )
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    expect(deactivateButton('live')).toBeTruthy()
+    expect(deactivateButton('old')).toBeTruthy()
+    expect(deactivateButton('gone')).toBeNull()
+  })
+
+  test('asks first, with the focus on Cancel, and sends nothing until confirmed', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' })]))
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('abc')
+
+    expect(screen.getByText(/^Deactivate abc\? This cannot be undone/)).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
+    expect(api.deactivateUrl).not.toHaveBeenCalled()
+  })
+
+  test('goes back to the button on Cancel, without sending anything', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' })]))
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('abc')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(deactivateButton('abc')).toBeTruthy()
+    expect(api.deactivateUrl).not.toHaveBeenCalled()
+  })
+
+  test('sends the short code, even for a link shown by its alias', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc', customAlias: 'my-trip' })]))
+    api.deactivateUrl.mockResolvedValue({ ok: true, data: undefined })
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('my-trip')
+    expect(screen.getByText(/^Deactivate my-trip\?/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    expect(api.deactivateUrl).toHaveBeenCalledWith('abc')
+  })
+
+  test('shows the row as deactivated after the 204, without asking for the list again', async () => {
+    let answer: (result: ApiResult<void>) => void = () => {}
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' })]))
+    api.deactivateUrl.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('abc')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    // While the request is on its way neither button can be pressed.
+    expect(screen.getByRole('button', { name: 'Deactivating…' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
+    await act(async () => answer({ ok: true, data: undefined }))
+
+    expect(rowCells('sho.rt/abc')[4]).toBe('Deactivated')
+    expect(deactivateButton('abc')).toBeNull()
+    expect(screen.queryByText(/This cannot be undone/)).toBeNull()
+    expect(api.listUrls).toHaveBeenCalledTimes(1)
+  })
+
+  test('keeps the row deactivated after moving to another page and back', async () => {
+    // The list answers with the state it had when the page first loaded.
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' })], 0, 40))
+    api.deactivateUrl.mockResolvedValue({ ok: true, data: undefined })
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('abc')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await userEvent.click(screen.getByRole('link', { name: 'Next' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Previous' }))
+
+    await screen.findByRole('table')
+    expect(rowCells('sho.rt/abc')[4]).toBe('Deactivated')
+  })
+
+  test('says the outcome is unknown after a network failure, and lets the user press Confirm again', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' })]))
+    api.deactivateUrl.mockResolvedValueOnce({ ok: false, error: { kind: 'network' } })
+    api.deactivateUrl.mockResolvedValueOnce({ ok: true, data: undefined })
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('abc')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "Couldn't tell whether the link was deactivated. Trying again is safe.",
+    )
+    expect(rowCells('sho.rt/abc')[4]).toBe('Active')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    expect(rowCells('sho.rt/abc')[4]).toBe('Deactivated')
+    expect(api.deactivateUrl).toHaveBeenCalledTimes(2)
+  })
+
+  test('gives the request ID of an unexpected error', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' })]))
+    api.deactivateUrl.mockResolvedValue({
+      ok: false,
+      error: {
+        kind: 'http',
+        status: 500,
+        type: 'about:blank',
+        title: 'Internal Server Error',
+        detail: null,
+        requestId: 'rid-9',
+        retryAfterSeconds: null,
+        fieldErrors: [],
+      },
+    })
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('abc')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Something went wrong on our side. If it keeps happening, please report request ID rid-9.',
+    )
+    expect(rowCells('sho.rt/abc')[4]).toBe('Active')
+  })
+
+  test('closes the question when the login has ended: the guard moves to the login page', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' })]))
+    api.deactivateUrl.mockResolvedValue({ ok: false, error: { kind: 'loggedOut' } })
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('abc')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    expect(screen.queryByText(/This cannot be undone/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(rowCells('sho.rt/abc')[4]).toBe('Active')
+  })
+
+  test('asks on one row at a time', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'one' }), link({ shortCode: 'two' })]))
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('one')
+    await askToDeactivate('two')
+
+    expect(screen.getAllByText(/This cannot be undone/)).toHaveLength(1)
+    expect(screen.getByText(/^Deactivate two\?/)).toBeTruthy()
+    expect(deactivateButton('one')).toBeTruthy()
+  })
+
+  test('marks a link deactivated when its answer arrives after the question moved to another row', async () => {
+    let answer: (result: ApiResult<void>) => void = () => {}
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'one' }), link({ shortCode: 'two' })]))
+    api.deactivateUrl.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    renderAt('/links')
+    await screen.findByRole('table')
+
+    await askToDeactivate('one')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await askToDeactivate('two')
+    await act(async () => answer({ ok: true, data: undefined }))
+
+    expect(rowCells('sho.rt/one')[4]).toBe('Deactivated')
+    // The question on the other row is left as it was.
+    expect(screen.getByText(/^Deactivate two\?/)).toBeTruthy()
   })
 })

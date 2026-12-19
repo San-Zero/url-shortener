@@ -5,7 +5,7 @@ import { ExternalLink } from '../shared/ExternalLink'
 import { formatDateTime } from '../shared/formatDateTime'
 import { NETWORK_MESSAGE, unexpectedErrorMessage } from '../shared/formFailure'
 import { ShortLink } from '../shared/ShortLink'
-import { listUrls, type UrlPage, type UrlSummary } from './api'
+import { deactivateUrl, listUrls, type UrlPage, type UrlSummary } from './api'
 import { listSearch, readListParams, type ListParams } from './listParams'
 
 // The answer and the request it belongs to: a result for another page or order (an earlier,
@@ -18,6 +18,9 @@ export function LinksPage() {
   const { page, direction } = params
   const [reloads, setReloads] = useState(0)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  // Short codes deactivated from this page. Kept across pages and reloads of the list: a
+  // deactivation cannot be undone, so this can never go out of date.
+  const [deactivated, setDeactivated] = useState<ReadonlySet<string>>(new Set())
   const key = `${page}:${direction}:${reloads}`
 
   useEffect(() => {
@@ -48,7 +51,12 @@ export function LinksPage() {
       {result === null ? (
         <p>Loading your links…</p>
       ) : result.ok ? (
-        <LinkList data={result.data} params={params} />
+        <LinkList
+          data={result.data}
+          params={params}
+          deactivated={deactivated}
+          onDeactivated={(code) => setDeactivated((codes) => new Set(codes).add(code))}
+        />
       ) : result.error.kind === 'loggedOut' ? null : (
         <>
           <p role="alert" className="form-error">
@@ -63,7 +71,46 @@ export function LinksPage() {
   )
 }
 
-function LinkList({ data, params }: { data: UrlPage; params: ListParams }) {
+// The one row asking "are you sure?", and how its request is going. One row at a time: asking
+// on another row moves the question there.
+type Confirm = { code: string; sending: boolean; error: string | null }
+
+const UNKNOWN_OUTCOME = "Couldn't tell whether the link was deactivated. Trying again is safe."
+
+function LinkList({
+  data,
+  params,
+  deactivated,
+  onDeactivated,
+}: {
+  data: UrlPage
+  params: ListParams
+  deactivated: ReadonlySet<string>
+  onDeactivated: (code: string) => void
+}) {
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
+
+  async function deactivate(code: string) {
+    setConfirm({ code, sending: true, error: null })
+    const result = await deactivateUrl(code)
+    if (result.ok) {
+      // A 204 says what the link is now; asking for the list again would tell nothing new.
+      onDeactivated(code)
+    }
+    // The user may have moved the question to another row meanwhile: leave that one alone.
+    setConfirm((current) => {
+      if (current?.code !== code) {
+        return current
+      }
+      if (result.ok || result.error.kind === 'loggedOut') {
+        return null
+      }
+      // DELETE is idempotent (a repeat is a 204 again), so the same button can simply be pressed again.
+      const error = result.error.kind === 'network' ? UNKNOWN_OUTCOME : unexpectedErrorMessage(result.error.requestId)
+      return { code, sending: false, error }
+    })
+  }
+
   if (data.total === 0) {
     return (
       <p>
@@ -96,7 +143,14 @@ function LinkList({ data, params }: { data: UrlPage; params: ListParams }) {
         </thead>
         <tbody>
           {data.items.map((url) => (
-            <LinkRow key={url.shortCode} url={url} />
+            <LinkRow
+              key={url.shortCode}
+              url={deactivated.has(url.shortCode) ? { ...url, active: false } : url}
+              confirm={confirm?.code === url.shortCode ? confirm : null}
+              onAsk={() => setConfirm({ code: url.shortCode, sending: false, error: null })}
+              onCancel={() => setConfirm(null)}
+              onConfirm={() => void deactivate(url.shortCode)}
+            />
           ))}
         </tbody>
       </table>
@@ -113,12 +167,25 @@ function LinkList({ data, params }: { data: UrlPage; params: ListParams }) {
   )
 }
 
-function LinkRow({ url }: { url: UrlSummary }) {
+function LinkRow({
+  url,
+  confirm,
+  onAsk,
+  onCancel,
+  onConfirm,
+}: {
+  url: UrlSummary
+  confirm: Confirm | null
+  onAsk: () => void
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const name = url.customAlias ?? url.shortCode
   return (
     <tr>
       {/* The alias is the name the user chose; the short code works too and never changes. */}
       <td>
-        <ShortLink code={url.customAlias ?? url.shortCode} />
+        <ShortLink code={name} />
       </td>
       <td>
         <ExternalLink url={url.originalUrl} />
@@ -128,6 +195,32 @@ function LinkRow({ url }: { url: UrlSummary }) {
       <td>{status(url)}</td>
       <td>
         <Link to={`/links/${encodeURIComponent(url.shortCode)}/stats`}>Stats</Link>
+        {/* Expired links can be deactivated too: the status then says Deactivated, as the redirect does. */}
+        {url.active &&
+          (confirm === null ? (
+            <>
+              {' '}
+              <button type="button" onClick={onAsk} aria-label={`Deactivate ${name}`}>
+                Deactivate
+              </button>
+            </>
+          ) : (
+            <div className="confirm">
+              <p>Deactivate {name}? This cannot be undone: the link stops working and its code is never reused.</p>
+              <button type="button" onClick={onConfirm} disabled={confirm.sending}>
+                {confirm.sending ? 'Deactivating…' : 'Confirm'}
+              </button>{' '}
+              {/* Focus starts here, so Enter right after the first click does not deactivate. */}
+              <button type="button" onClick={onCancel} disabled={confirm.sending} autoFocus>
+                Cancel
+              </button>
+              {confirm.error !== null && (
+                <p role="alert" className="form-error">
+                  {confirm.error}
+                </p>
+              )}
+            </div>
+          ))}
       </td>
     </tr>
   )
