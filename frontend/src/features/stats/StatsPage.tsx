@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
 import type { ApiResult } from '../../api/client'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ErrorAlert } from '../shared/ErrorAlert'
 import { formatDateTime } from '../shared/formatDateTime'
 import { NETWORK_MESSAGE, unexpectedErrorMessage } from '../shared/formFailure'
 import { ShortLink } from '../shared/ShortLink'
@@ -38,28 +42,26 @@ export function StatsPage() {
   const result = loaded?.key === key ? loaded.result : null
 
   return (
-    <>
+    <div className="grid gap-4">
       <h1>Stats for {code}</h1>
       {result === null ? (
-        <p>Loading stats…</p>
+        <p className="text-muted-foreground">Loading stats…</p>
       ) : result.ok ? (
         <Stats code={code} stats={result.data} />
       ) : result.error.kind === 'loggedOut' ? null : result.error.kind === 'http' &&
         FINAL_FAILURES[result.error.type] !== undefined ? (
-        <p role="alert" className="form-error">
-          {FINAL_FAILURES[result.error.type]}
-        </p>
+        <ErrorAlert>{FINAL_FAILURES[result.error.type]}</ErrorAlert>
       ) : (
         <>
-          <p role="alert" className="form-error">
+          <ErrorAlert>
             {result.error.kind === 'network' ? NETWORK_MESSAGE : unexpectedErrorMessage(result.error.requestId)}
-          </p>
-          <button type="button" onClick={() => setReloads((count) => count + 1)}>
+          </ErrorAlert>
+          <Button type="button" variant="outline" className="w-fit" onClick={() => setReloads((count) => count + 1)}>
             Try again
-          </button>
+          </Button>
         </>
       )}
-    </>
+    </div>
   )
 }
 
@@ -68,38 +70,50 @@ function Stats({ code, stats }: { code: string; stats: UrlStats }) {
   const most = Math.max(0, ...buckets.map((bucket) => bucket.clicks))
   return (
     <>
-      <p>
-        <ShortLink code={code} />
-      </p>
-      <p>All-time clicks: {stats.allTimeClicks}</p>
-      <h2>Last 7 days ({timezone})</h2>
-      <DayStartNote timezone={timezone} newest={buckets.at(-1)} />
-      <table>
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>Clicks</th>
-          </tr>
-        </thead>
-        <tbody>
-          {buckets.map((bucket) => (
-            <tr key={bucket.date}>
-              <td>{formatUtcDate(bucket.date)}</td>
-              <td>
-                {/* A flex row inside the cell: display: flex on the td would stop it being a cell. */}
-                <div className="clicks">
-                  <span>{bucket.clicks}</span>
-                  {/* The bar repeats the number, so screen readers skip it. Its width is a share of
-                      the track, the same for every row, so the bars compare. */}
-                  <span className="bar-track" aria-hidden="true">
-                    <span className="bar" style={{ width: `${most === 0 ? 0 : (bucket.clicks / most) * 100}%` }} />
-                  </span>
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-4">
+          <ShortLink code={code} />
+          <p className="text-lg font-semibold">All-time clicks: {stats.allTimeClicks}</p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <h2>Last 7 days ({timezone})</h2>
+          <DayStartNote timezone={timezone} newest={buckets.at(-1)} />
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-32">Day</TableHead>
+                <TableHead>Clicks</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {buckets.map((bucket) => (
+                <TableRow key={bucket.date}>
+                  <TableCell>{formatUtcDate(bucket.date)}</TableCell>
+                  <TableCell>
+                    {/* A flex row inside the cell: display: flex on the td would stop it being a cell. */}
+                    <div className="flex items-center gap-3">
+                      <span className="w-10 text-right tabular-nums">{bucket.clicks}</span>
+                      {/* The bar repeats the number, so screen readers skip it. Its width is a share of
+                          the track, the same for every row, so the bars compare. bar and bar-track
+                          are hooks for the tests. */}
+                      <span className="bar-track h-3 max-w-80 flex-1" aria-hidden="true">
+                        <span
+                          className="bar block h-full rounded-sm bg-chart-2"
+                          style={{ width: `${most === 0 ? 0 : (bucket.clicks / most) * 100}%` }}
+                        />
+                      </span>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </>
   )
 }
@@ -113,7 +127,7 @@ function DayStartNote({ timezone, newest }: { timezone: string; newest: DayBucke
     return null
   }
   return (
-    <p>
+    <p className="text-sm text-muted-foreground">
       Days are counted in UTC, not in your time zone: {formatUtcDate(newest.date)} began at{' '}
       {formatDateTime(`${newest.date}T00:00:00Z`)} your time.
     </p>

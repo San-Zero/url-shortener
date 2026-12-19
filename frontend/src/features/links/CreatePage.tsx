@@ -3,7 +3,11 @@ import { Link } from 'react-router'
 import type { ApiError } from '../../api/client'
 import { useSessionState } from '../auth/useSessionState'
 import { ExternalLink } from '../shared/ExternalLink'
-import { Field } from '../shared/Field'
+import { Button } from '@/components/ui/button'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { ErrorAlert } from '../shared/ErrorAlert'
+import { Field, FieldLayout } from '../shared/Field'
+import { FormPage } from '../shared/FormPage'
 import { formatDateTime } from '../shared/formatDateTime'
 import { FormStatus } from '../shared/FormStatus'
 import { describeFailure, fieldFailure, type FormFailure } from '../shared/formFailure'
@@ -86,13 +90,12 @@ export function CreatePage() {
   }
 
   return (
-    <>
-      <h1>Create a short link</h1>
+    <FormPage title="Create a short link">
       {created !== null && <CreatedLink url={created} />}
-      <form onSubmit={handleSubmit} noValidate>
+      <form onSubmit={handleSubmit} noValidate className="grid gap-4">
         <FormStatus failure={failure} retryIn={retryIn} />
         {unknownOutcome !== undefined && (
-          <p role="alert" className="form-error">
+          <ErrorAlert>
             {UNKNOWN_OUTCOME}{' '}
             {loggedIn ? (
               <>
@@ -101,7 +104,7 @@ export function CreatePage() {
             ) : (
               'Trying again may create a second link.'
             )}
-          </p>
+          </ErrorAlert>
         )}
         <Field
           id="originalUrl"
@@ -127,17 +130,17 @@ export function CreatePage() {
             <ExpirySelect value={expiry} onChange={setExpiry} error={failure?.fields.expiresAt} />
           </>
         )}
-        <button type="submit" disabled={sending || retryIn > 0}>
+        <Button type="submit" size="lg" disabled={sending || retryIn > 0}>
           {sending ? 'Creating…' : 'Create'}
-        </button>
+        </Button>
       </form>
       {!loggedIn && (
-        <p>
+        <p className="text-sm text-muted-foreground">
           Links created without logging in expire within 24 hours and can't have an alias.{' '}
           <Link to="/login">Log in</Link> to choose both.
         </p>
       )}
-    </>
+    </FormPage>
   )
 }
 
@@ -170,8 +173,10 @@ function describeCreateFailure(
 
 function CreatedLink({ url }: { url: CreatedUrl }) {
   return (
-    <section aria-labelledby="created-heading" className="created">
-      <h2 id="created-heading">Your short link is ready</h2>
+    <section aria-labelledby="created-heading" className="grid gap-1 rounded-lg border bg-muted/50 p-4 text-sm">
+      <h2 id="created-heading" className="text-base">
+        Your short link is ready
+      </h2>
       <p>
         <ShortLink code={url.customAlias ?? url.shortCode} />
       </p>
@@ -184,7 +189,7 @@ function CreatedLink({ url }: { url: CreatedUrl }) {
   )
 }
 
-// Field renders an <input>; this is the same layout for a <select>.
+// Field renders an <input>; FieldLayout gives a <select> the same label and error.
 function ExpirySelect({
   value,
   onChange,
@@ -195,30 +200,27 @@ function ExpirySelect({
   error: string | undefined
 }) {
   return (
-    <div className="field">
-      <label htmlFor="expiresAt">Expires after</label>
-      <select
-        id="expiresAt"
-        value={value}
-        onChange={(event) => {
-          if (isExpiryChoice(event.target.value)) {
-            onChange(event.target.value)
-          }
-        }}
-        aria-invalid={error !== undefined}
-        aria-describedby={error === undefined ? undefined : 'expiresAt-error'}
-      >
-        {EXPIRY_CHOICES.map((choice) => (
-          <option key={choice.value} value={choice.value}>
-            {choice.label}
-          </option>
-        ))}
-      </select>
-      {error && (
-        <small id="expiresAt-error" className="field-error">
-          {error}
-        </small>
+    <FieldLayout id="expiresAt" label="Expires after" error={error}>
+      {(describedBy) => (
+        <NativeSelect
+          id="expiresAt"
+          className="w-full"
+          value={value}
+          onChange={(event) => {
+            if (isExpiryChoice(event.target.value)) {
+              onChange(event.target.value)
+            }
+          }}
+          aria-invalid={error !== undefined}
+          aria-describedby={describedBy}
+        >
+          {EXPIRY_CHOICES.map((choice) => (
+            <NativeSelectOption key={choice.value} value={choice.value}>
+              {choice.label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
       )}
-    </div>
+    </FieldLayout>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, Outlet, Route, Routes } from 'react-router'
 import { restoreSession } from './api/client'
+import { Button, buttonVariants } from './components/ui/button'
 import { RequireLoggedIn, RequireLoggedOut } from './features/auth/guards'
 import { LoginPage } from './features/auth/LoginPage'
 import { RegisterPage } from './features/auth/RegisterPage'
@@ -8,6 +9,7 @@ import { LOGOUT_TOAST, useLogout } from './features/auth/useLogout'
 import { useSessionState } from './features/auth/useSessionState'
 import { CreatePage } from './features/links/CreatePage'
 import { LinksPage } from './features/links/LinksPage'
+import { ThemeMenu } from './features/shared/ThemeMenu'
 import { dismissToast } from './features/shared/toasts'
 import { Toasts } from './features/shared/Toasts'
 import { StatsPage } from './features/stats/StatsPage'
@@ -18,8 +20,8 @@ function App() {
   // user to the login page for a moment on every page load.
   if (state === 'loading') {
     return (
-      <main>
-        <p>Loading…</p>
+      <main className={MAIN}>
+        <p className="text-muted-foreground">Loading…</p>
       </main>
     )
   }
@@ -68,6 +70,11 @@ function App() {
   )
 }
 
+// Every page's column. Form pages narrow themselves further (FormPage).
+const MAIN = 'mx-auto w-full max-w-4xl px-4 py-8'
+// The navigation links look like ghost buttons; no-underline undoes the base style for links.
+const NAV_LINK = buttonVariants({ variant: 'ghost', className: 'no-underline' })
+
 function Layout() {
   const state = useSessionState()
   const { logOut, sending } = useLogout()
@@ -80,26 +87,35 @@ function Layout() {
   }, [state])
   return (
     <>
-      <header>
-        <nav>
-          <Link to="/">URL Shortener</Link>
+      <header className="border-b">
+        <nav className="mx-auto flex h-14 max-w-4xl items-center gap-1 px-4">
+          <Link to="/" className="mr-auto text-base font-semibold no-underline hover:text-foreground">
+            URL Shortener
+          </Link>
           {state === 'loggedIn' ? (
             <>
-              <Link to="/links">My links</Link>
-              <button type="button" onClick={logOut} disabled={sending}>
+              <Link to="/links" className={NAV_LINK}>
+                My links
+              </Link>
+              <Button type="button" variant="outline" onClick={logOut} disabled={sending}>
                 {sending ? 'Logging out…' : 'Log out'}
-              </button>
+              </Button>
             </>
           ) : (
             <>
-              <Link to="/login">Log in</Link>
-              <Link to="/register">Register</Link>
+              <Link to="/login" className={NAV_LINK}>
+                Log in
+              </Link>
+              <Link to="/register" className={buttonVariants({ className: 'no-underline' })}>
+                Register
+              </Link>
             </>
           )}
+          <ThemeMenu />
         </nav>
       </header>
       <Toasts />
-      <main>
+      <main className={MAIN}>
         <Outlet />
       </main>
     </>
@@ -116,24 +132,26 @@ function Unavailable() {
     setRetrying(false)
   }
   return (
-    <main>
+    <main className={`${MAIN} grid max-w-md gap-4`}>
       <h1>Can't reach the server</h1>
-      <p>This is a problem on our side, not something you did. Please try again in a moment.</p>
-      <button type="button" onClick={retry} disabled={retrying}>
+      <p className="text-muted-foreground">
+        This is a problem on our side, not something you did. Please try again in a moment.
+      </p>
+      <Button type="button" className="w-fit" onClick={retry} disabled={retrying}>
         {retrying ? 'Trying…' : 'Try again'}
-      </button>
+      </Button>
     </main>
   )
 }
 
 function NotFound() {
   return (
-    <>
+    <div className="grid gap-4">
       <h1>Page not found</h1>
       <p>
         <Link to="/">Create a short link</Link>
       </p>
-    </>
+    </div>
   )
 }
 

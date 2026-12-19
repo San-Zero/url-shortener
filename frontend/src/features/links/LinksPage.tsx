@@ -1,6 +1,11 @@
+import { IconChartBar, IconLinkOff } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import type { ApiResult } from '../../api/client'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ErrorAlert } from '../shared/ErrorAlert'
 import { ExternalLink } from '../shared/ExternalLink'
 import { formatDateTime } from '../shared/formatDateTime'
 import { NETWORK_MESSAGE, unexpectedErrorMessage } from '../shared/formFailure'
@@ -41,16 +46,19 @@ export function LinksPage() {
   const otherDirection = direction === 'desc' ? 'asc' : 'desc'
 
   return (
-    <>
-      <h1>My links</h1>
-      <p>
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1>My links</h1>
         {/* A new order starts again from the first page. */}
-        <Link to={`/links${listSearch({ page: 0, direction: otherDirection })}`}>
+        <Link
+          to={`/links${listSearch({ page: 0, direction: otherDirection })}`}
+          className={buttonVariants({ variant: 'outline', size: 'sm', className: 'no-underline' })}
+        >
           {otherDirection === 'asc' ? 'Show oldest first' : 'Show newest first'}
         </Link>
-      </p>
+      </div>
       {result === null ? (
-        <p>Loading your links…</p>
+        <p className="text-muted-foreground">Loading your links…</p>
       ) : result.ok ? (
         <LinkList
           data={result.data}
@@ -60,15 +68,15 @@ export function LinksPage() {
         />
       ) : result.error.kind === 'loggedOut' ? null : (
         <>
-          <p role="alert" className="form-error">
+          <ErrorAlert>
             {result.error.kind === 'network' ? NETWORK_MESSAGE : unexpectedErrorMessage(result.error.requestId)}
-          </p>
-          <button type="button" onClick={() => setReloads((count) => count + 1)}>
+          </ErrorAlert>
+          <Button type="button" variant="outline" className="w-fit" onClick={() => setReloads((count) => count + 1)}>
             Try again
-          </button>
+          </Button>
         </>
       )}
-    </>
+    </div>
   )
 }
 
@@ -119,7 +127,7 @@ function LinkList({
 
   if (data.total === 0) {
     return (
-      <p>
+      <p className="text-muted-foreground">
         You have no links yet. <Link to="/">Create a short link</Link>
       </p>
     )
@@ -127,46 +135,54 @@ function LinkList({
   // A page past the last one is a 200 with no items: an old bookmark, or links deactivated since.
   if (data.items.length === 0) {
     return (
-      <p>
+      <p className="text-muted-foreground">
         No links on this page. <Link to={`/links${listSearch({ ...params, page: 0 })}`}>Go to the first page</Link>
       </p>
     )
   }
   return (
     <>
-      <table>
-        <thead>
-          <tr>
-            <th>Short link</th>
-            <th>Destination</th>
-            <th>Created</th>
-            <th>Expires</th>
-            <th>Status</th>
-            <th>
-              <span className="visually-hidden">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.items.map((url) => (
-            <LinkRow
-              key={url.shortCode}
-              url={deactivated.has(url.shortCode) ? { ...url, active: false } : url}
-              confirm={confirm?.code === url.shortCode ? confirm : null}
-              onAsk={() => setConfirm({ code: url.shortCode, sending: false })}
-              onCancel={() => setConfirm(null)}
-              onConfirm={() => void deactivate(url.shortCode, url.customAlias ?? url.shortCode)}
-            />
-          ))}
-        </tbody>
-      </table>
-      <nav aria-label="Pages" className="pager">
-        {params.page > 0 && <Link to={`/links${listSearch({ ...params, page: params.page - 1 })}`}>Previous</Link>}
-        <span>
+      <div className="rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Short link</TableHead>
+              <TableHead>Destination</TableHead>
+              <TableHead>Created</TableHead>
+              <TableHead>Expires</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data.items.map((url) => (
+              <LinkRow
+                key={url.shortCode}
+                url={deactivated.has(url.shortCode) ? { ...url, active: false } : url}
+                confirm={confirm?.code === url.shortCode ? confirm : null}
+                onAsk={() => setConfirm({ code: url.shortCode, sending: false })}
+                onCancel={() => setConfirm(null)}
+                onConfirm={() => void deactivate(url.shortCode, url.customAlias ?? url.shortCode)}
+              />
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <nav aria-label="Pages" className="flex items-center justify-end gap-2 text-sm">
+        {params.page > 0 && (
+          <Link to={`/links${listSearch({ ...params, page: params.page - 1 })}`} className={PAGER_LINK}>
+            Previous
+          </Link>
+        )}
+        <span className="text-muted-foreground">
           Page {params.page + 1} of {data.totalPages}
         </span>
         {params.page + 1 < data.totalPages && (
-          <Link to={`/links${listSearch({ ...params, page: params.page + 1 })}`}>Next</Link>
+          <Link to={`/links${listSearch({ ...params, page: params.page + 1 })}`} className={PAGER_LINK}>
+            Next
+          </Link>
         )}
       </nav>
     </>
@@ -188,47 +204,78 @@ function LinkRow({
 }) {
   const name = url.customAlias ?? url.shortCode
   return (
-    <tr>
+    <TableRow>
       {/* The alias is the name the user chose; the short code works too and never changes. */}
-      <td>
+      <TableCell>
         <ShortLink code={name} />
-      </td>
-      <td>
+      </TableCell>
+      {/* Long URLs wrap instead of widening the table past the page. */}
+      <TableCell className="max-w-64 whitespace-normal break-all">
         <ExternalLink url={url.originalUrl} />
-      </td>
-      <td>{formatDateTime(url.createdAt)}</td>
-      <td>{url.expiresAt === null ? 'Never' : formatDateTime(url.expiresAt)}</td>
-      <td>{status(url)}</td>
-      <td>
-        <Link to={`/links/${encodeURIComponent(url.shortCode)}/stats`}>Stats</Link>
-        {/* Expired links can be deactivated too: the status then says Deactivated, as the redirect does. */}
-        {url.active &&
-          (confirm === null ? (
-            <>
-              {' '}
-              <button type="button" onClick={onAsk} aria-label={`Deactivate ${name}`}>
-                Deactivate
-              </button>
-            </>
-          ) : (
-            <div className="confirm">
-              <p>Deactivate {name}? This cannot be undone: the link stops working and its code is never reused.</p>
-              <button type="button" onClick={onConfirm} disabled={confirm.sending}>
-                {confirm.sending ? 'Deactivating…' : 'Confirm'}
-              </button>{' '}
-              {/* Focus starts here, so Enter right after the first click does not deactivate. */}
-              <button type="button" onClick={onCancel} disabled={confirm.sending} autoFocus>
-                Cancel
-              </button>
-            </div>
-          ))}
-      </td>
-    </tr>
+      </TableCell>
+      <TableCell>{formatDateTime(url.createdAt)}</TableCell>
+      <TableCell>{url.expiresAt === null ? 'Never' : formatDateTime(url.expiresAt)}</TableCell>
+      <TableCell>
+        <StatusBadge status={status(url)} />
+      </TableCell>
+      <TableCell>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Named per row, like Copy and Deactivate: a screen reader lists every row's links. */}
+          <Link
+            to={`/links/${encodeURIComponent(url.shortCode)}/stats`}
+            className={buttonVariants({ variant: 'ghost', size: 'icon-xs', className: 'text-muted-foreground' })}
+            aria-label={`Stats for ${name}`}
+            title="Stats"
+          >
+            <IconChartBar aria-hidden="true" />
+          </Link>
+          {/* Expired links can be deactivated too: the status then says Deactivated, as the redirect does. */}
+          {url.active &&
+            (confirm === null ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground hover:text-destructive"
+                onClick={onAsk}
+                aria-label={`Deactivate ${name}`}
+                title="Deactivate"
+              >
+                {/* A broken link, not a bin: the row and its clicks stay, only the redirect stops. */}
+                <IconLinkOff aria-hidden="true" />
+              </Button>
+            ) : (
+              <div className="grid max-w-56 gap-2 whitespace-normal">
+                <p>Deactivate {name}? This cannot be undone: the link stops working and its code is never reused.</p>
+                <div className="flex gap-2">
+                  <Button type="button" variant="destructive" size="xs" onClick={onConfirm} disabled={confirm.sending}>
+                    {confirm.sending ? 'Deactivating…' : 'Confirm'}
+                  </Button>
+                  {/* Focus starts here, so Enter right after the first click does not deactivate. */}
+                  <Button type="button" variant="outline" size="xs" onClick={onCancel} disabled={confirm.sending} autoFocus>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ))}
+        </div>
+      </TableCell>
+    </TableRow>
   )
 }
 
+const PAGER_LINK = buttonVariants({ variant: 'outline', size: 'sm', className: 'no-underline' })
+
+type Status = 'Active' | 'Expired' | 'Deactivated'
+
+const STATUS_VARIANT = { Active: 'secondary', Expired: 'outline', Deactivated: 'destructive' } as const
+
+function StatusBadge({ status }: { status: Status }) {
+  return <Badge variant={STATUS_VARIANT[status]}>{status}</Badge>
+}
+
 // In the order the redirect checks them: a deactivated link says so even after it has expired.
-function status(url: UrlSummary): string {
+function status(url: UrlSummary): Status {
   if (!url.active) {
     return 'Deactivated'
   }

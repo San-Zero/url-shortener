@@ -109,7 +109,7 @@ describe('the query string', () => {
     renderAt('/links?page=3')
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('link', { name: 'Stats' }))
+    await user.click(await screen.findByRole('link', { name: 'Stats for abc' }))
     await user.click(screen.getByRole('button', { name: 'Back' }))
 
     await screen.findByRole('table')
@@ -144,7 +144,7 @@ describe('the list', () => {
     const cells = rowCells('sho.rt/my-alias')
     expect(cells[3]).toBe('Never')
     // Stats always go by the short code: it never changes.
-    expect(screen.getByRole('link', { name: 'Stats' }).getAttribute('href')).toBe('/links/abc/stats')
+    expect(screen.getByRole('link', { name: 'Stats for my-alias' }).getAttribute('href')).toBe('/links/abc/stats')
   })
 
   test('copies each row’s own full short URL', async () => {
@@ -354,7 +354,7 @@ describe('deactivating', () => {
 
     // The toast is not next to the row, so it names the link the way the row does.
     expect((await screen.findByRole('alert')).textContent).toBe(
-      "Couldn't tell whether my-trip was deactivated. Trying again is safe.×",
+      "Couldn't tell whether my-trip was deactivated. Trying again is safe.",
     )
     expect(rowCells('sho.rt/my-trip')[4]).toBe('Active')
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
@@ -386,7 +386,7 @@ describe('deactivating', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
 
     expect((await screen.findByRole('alert')).textContent).toBe(
-      "Couldn't deactivate abc. Something went wrong on our side. If it keeps happening, please report request ID rid-9.×",
+      "Couldn't deactivate abc. Something went wrong on our side. If it keeps happening, please report request ID rid-9.",
     )
     // The question stays: Confirm can be pressed again.
     expect(screen.getByRole('button', { name: 'Confirm' }).hasAttribute('disabled')).toBe(false)

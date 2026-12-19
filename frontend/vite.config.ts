@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 
@@ -25,7 +27,10 @@ export default defineConfig(({ mode }) => {
   checkApiBaseUrl(loadEnv(mode, process.cwd(), 'VITE_').VITE_API_BASE_URL)
 
   return {
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
+    resolve: {
+      alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    },
     server: {
       // The default host 'localhost' binds only [::1] under WSL2, which a Windows browser cannot
       // reach (it times out). Still open http://localhost:5173: 127.0.0.1 is another origin for

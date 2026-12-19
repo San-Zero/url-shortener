@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router'
 import { login } from '../../api/client'
+import { Button } from '@/components/ui/button'
 import { Field } from '../shared/Field'
+import { FormPage } from '../shared/FormPage'
 import { FormStatus } from '../shared/FormStatus'
 import { describeFailure, fieldFailure, type FormFailure } from '../shared/formFailure'
 import { useCountdown } from '../shared/useCountdown'
@@ -40,9 +42,8 @@ export function LoginPage() {
   }
 
   return (
-    <>
-      <h1>Log in</h1>
-      <form onSubmit={handleSubmit} noValidate>
+    <FormPage title="Log in">
+      <form onSubmit={handleSubmit} noValidate className="grid gap-4">
         <FormStatus failure={failure} retryIn={retryIn} />
         <Field
           id="email"
@@ -63,17 +64,17 @@ export function LoginPage() {
           onChange={(event) => setPassword(event.target.value)}
           error={failure?.fields.password}
         />
-        <button type="submit" disabled={sending || retryIn > 0}>
+        <Button type="submit" size="lg" disabled={sending || retryIn > 0}>
           {sending ? 'Logging in…' : 'Log in'}
-        </button>
+        </Button>
       </form>
-      <p>
+      <p className="text-sm text-muted-foreground">
         No account yet?{' '}
         {/* Passes on where the user was going, so registering still ends there. */}
         <Link to="/register" state={location.state}>
           Register
         </Link>
       </p>
-    </>
+    </FormPage>
   )
 }

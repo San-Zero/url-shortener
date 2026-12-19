@@ -8,8 +8,9 @@ export function ShortLink({ code }: { code: string }) {
   const url = shortLinkUrl(code)
   const label = url.replace(/^https?:\/\//, '')
   return (
-    <>
-      <ExternalLink url={url} label={label} /> <CopyButton text={url} label={label} />
-    </>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <ExternalLink url={url} label={label} />
+      <CopyButton text={url} label={label} />
+    </span>
   )
 }

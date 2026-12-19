@@ -243,6 +243,8 @@ describe('after a link is created', () => {
 
     expect(await navigator.clipboard.readText()).toBe('https://sho.rt/dk')
     expect(screen.getByRole('status').textContent).toBe(' Copied')
+    // The button's icon turns into a check (Tabler names its SVGs by icon).
+    expect(screen.getByRole('button', { name: 'Copy sho.rt/dk' }).querySelector('.tabler-icon-check')).not.toBeNull()
   })
 
   test('asks the user to copy by hand when the browser refuses', async () => {
@@ -254,7 +256,7 @@ describe('after a link is created', () => {
 
     await user.click(screen.getByRole('button', { name: 'Copy sho.rt/dk' }))
 
-    expect(alerts()).toEqual(["Couldn't copy sho.rt/dk. Select the link and copy it yourself.×"])
+    expect(alerts()).toEqual(["Couldn't copy sho.rt/dk. Select the link and copy it yourself."])
     expect(screen.getByRole('status').textContent).toBe('')
   })
 

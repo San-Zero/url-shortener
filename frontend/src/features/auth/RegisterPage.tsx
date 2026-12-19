@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router'
 import { login } from '../../api/client'
+import { Button } from '@/components/ui/button'
 import { Field } from '../shared/Field'
+import { FormPage } from '../shared/FormPage'
 import { FormStatus } from '../shared/FormStatus'
 import { describeFailure, fieldFailure, type FormFailure } from '../shared/formFailure'
 import { useCountdown } from '../shared/useCountdown'
@@ -59,22 +61,20 @@ export function RegisterPage() {
 
   if (created) {
     return (
-      <>
-        <h1>Register</h1>
+      <FormPage title="Register">
         <p role="status">Your account was created, but we couldn't log you in. Please log in to continue.</p>
         <p>
           <Link to="/login" state={location.state}>
             Log in
           </Link>
         </p>
-      </>
+      </FormPage>
     )
   }
 
   return (
-    <>
-      <h1>Register</h1>
-      <form onSubmit={handleSubmit} noValidate>
+    <FormPage title="Register">
+      <form onSubmit={handleSubmit} noValidate className="grid gap-4">
         <FormStatus failure={failure} retryIn={retryIn} />
         <Field
           id="email"
@@ -96,16 +96,16 @@ export function RegisterPage() {
           onChange={(event) => setPassword(event.target.value)}
           error={failure?.fields.password}
         />
-        <button type="submit" disabled={sending || retryIn > 0}>
+        <Button type="submit" size="lg" disabled={sending || retryIn > 0}>
           {sending ? 'Creating your account…' : 'Register'}
-        </button>
+        </Button>
       </form>
-      <p>
+      <p className="text-sm text-muted-foreground">
         Already have an account?{' '}
         <Link to="/login" state={location.state}>
           Log in
         </Link>
       </p>
-    </>
+    </FormPage>
   )
 }
