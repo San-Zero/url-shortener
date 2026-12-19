@@ -38,6 +38,10 @@
 | UTC | Coordinated Universal Time，世界標準時間 | 各地時間的基準；台灣比它快 8 小時（`GMT+8`） | §8 |
 | 冪等金鑰 | idempotency key | 同一個操作帶同一把 key，送幾次都只執行一次、回同一個結果（Stripe 的 `Idempotency-Key`，B-29） | §8 |
 | `navigator.clipboard` | Clipboard API | 瀏覽器的剪貼簿功能；只在 https 和 localhost 存在，寫入也可能被拒絕 | §8 |
+| bucket | 分組 | 統計裡「一天一格」的點擊數；後端固定給 7 格，沒有點擊補 0 | §9 |
+| `aria-hidden` | — | `aria-hidden="true"` 讓螢幕閱讀器跳過這個元素（例：重複數字的長條） | §9 |
+| CSS 長條 | — | 一般的 `div`／`span` 加背景色、寬度用百分比畫成的長條，不用圖表套件 | §9 |
+| `vi.stubEnv` | — | Vitest 的函式，測試中暫時改環境變數（例：`TZ`），`vi.unstubAllEnvs()` 還原 | §9 |
 
 ---
 
@@ -369,6 +373,60 @@ useState 版本 ─────────────────────�
 
 ---
 
+## 9. 統計頁：日期是 UTC 的標籤，要在頁面上說清楚
+
+**核心概念**
+後端用 UTC 決定一次點擊算哪一天；前端沒辦法把這些格子改成使用者的日期，只能把「這是 UTC 的日子、在你那裡從幾點開始」寫在頁面上。
+
+**運作原理**
+- 台灣 12/19 早上 7:30 = UTC 12/18 23:30 → 算進 12/18 那格。台灣每天早上 8 點前，7 格的最後一格是「昨天」（預測題答對 B）。
+- 前端換不了：台灣的一天橫跨兩個 UTC 格子，而格子只剩「一天的總數」，看不出每次點擊幾點。同一份 `12/18: 2` 可能是台灣的「12/18 兩次」，也可能是「12/18、12/19 各一次」。要換只能在**加總之前**：後端回傳每次點擊（A），或後端用使用者的時區分組（B，`?tz=`）——兩個都行（插曲題答 A，正解 C）。
+- 格子的日期（`"2026-12-13"`）是**標籤**，不是時間點。`new Date` 讀進來再用瀏覽器時區顯示，比 UTC 慢的地方（紐約）會變成 `Dec 12`（預測題答對 B）。顯示時要指定 `timeZone: 'UTC'`。我的連結頁的 `createdAt` 相反：它是時間點，要換成使用者的時區。
+- 在台北跑測試，有沒有 `timeZone: 'UTC'` 都是 `Dec 13`（追問答對 B）→ 測試要用 `vi.stubEnv('TZ', 'America/New_York')` 換到 UTC 以西才抓得到。
+- 換到另一個連結的統計頁時，React 沿用同一個 `StatsPage` 和它的 state。兩道防線：`current` 旗標擋「換頁後才到的舊回應」；`loaded?.key === key` 擋「換頁前已經到、還在 state 裡的舊結果」。
+
+**實際應用**
+```tsx
+// 📍 Where: frontend/src/features/stats/formatUtcDate.ts
+// 🎯 Why: 格子的日期是「UTC 的某一天」，顯示時不能換時區
+// ⚠️ What to notice: 拿掉 timeZone: 'UTC'，台北看不出差別，紐約少一天
+new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+  .format(new Date(`${date}T00:00:00Z`))
+```
+
+```
+UTC     |------- Dec 18 -------|------- Dec 19 -------|
+        00:00             16:00 00:00            16:00
+Taiwan          |------- Dec 19 (GMT+8) -------|
+                08:00 Dec 19                   08:00 Dec 20
+```
+
+**決策**
+
+| 題 | 選擇 | 接受什麼 | 否決 |
+|---|---|---|---|
+| 8a 說明 UTC | 標題 `Last 7 days (UTC)`＋一句「最新的一天從你的幾點開始」 | 多一句話；日光節約時間的地區只對今天準 | 只標 `(UTC)`、每列寫範圍；`?tz=` → **B-30** |
+| 8b 呈現 | 表格＋CSS 長條（寬度＝這格 ÷ 7 格最大值，`aria-hidden`） | 十幾行程式碼；以後想換圖表套件再換 | 只有表格、圖表套件、自己畫 SVG |
+| 8c 錯誤 | 404、403 各一句，不給 Try again | 看得出連結存在（轉址本來就公開） | 合成一句、後端 403 改 404（GitHub 的做法，前提是存在與否是秘密） |
+
+**設計權衡**
+
+| 優點 | 缺點 |
+|------|------|
+| 不用改後端，說明句讓使用者自己對得上 | 日期仍不是使用者的日期，要看說明 |
+| 長條不加依賴，數字仍是文字（測試、螢幕閱讀器讀得到） | 只有 7 個點，沒有座標軸 |
+
+**常見誤解**
+- ❌ 誤解：前端拿到 UTC 的每日總數，換算一下就能變成台灣的每日總數。
+- ✅ 正解：總數已經丟掉了每次點擊的時刻；換時區只能在加總之前做。
+- ❌ 誤解：日期字串用 `Intl.DateTimeFormat` 格式化就好，台北測過沒問題。
+- ✅ 正解：日期標籤要固定 `timeZone: 'UTC'`；台北在 UTC 以東，測不出這個錯。
+
+**一句話記憶法**
+> 加總之後就換不了時區；換不了，就把時區寫在頁面上。
+
+---
+
 ## 附錄：查證紀錄
 
 - **版本：** react-router 8.5.4、@testing-library/react 16.3.3、@testing-library/dom 10.4.2、@testing-library/user-event 14.6.15、jsdom 31.1.0、Vitest 5.1.2、React 19.3.1。
@@ -392,3 +450,6 @@ useState 版本 ─────────────────────�
 
 - **導師查證（Step 5）：** Node（`TZ=Asia/Taipei`）：`new Date('2026-12-26').toISOString()` → `2026-12-26T00:00:00.000Z`、`new Date('2026-12-26T00:00')` → `2026-12-25T16:00:00.000Z`；`2028-02-29` 用 `setUTCFullYear(2029)` 進位到 `2029-03-01`（Java `plusYears` 是 2/28），所以「一年減一天」在閏日剛好等於上限 → 改用 364 天。後端規則取自 `CreateUrlRequest`（alias `@Size(max = 50)`、`@Pattern("^[a-zA-Z0-9_-]+$")`）、`MaxYearsFromNowValidator`、`UrlService.RESERVED`。scratchpad 改壞 17 種，各至少 1 紅（含 1 year 改 365 天、未登入照送 alias／期限、409 的「可能是你的」判斷寫死 true／false、`network` 後不清除、Copy 不接例外、複製不含 scheme）。
 - **學習者實測（Chrome，Step 5）：** 第 1 步先看到 `Too many attempts. Try again in 1653 s.`——Step 4 在 Console 送的 5 個匿名 POST（23:46）用完了 `anonymous-create` 限流（5 次、每小時補 1 次）；00:46 補回後重做，看到「請登入」。其餘 8 步學習者回「如預期」，導師讀 nginx log 對到：建立 201 → `GET /trip-1219` 302 → 同 alias 409 → `api` 400 → 1 year 201 → 列表 200；00:46:40 匿名 429、00:46:45 匿名 401。
+
+- **導師查證（Step 6）：** GitHub REST 文件：Traffic 的每一格從 00:00 UTC 開始；存取私有 repo 沒有權限時回 404 而不是 403，為了不確認 repo 存在。Google Analytics：報表時區是資源（property）層級的一個設定，決定一天的邊界，改了不回溯。Bitly 的說明頁擋自動讀取（403），沒有採用。Node 26：`TZ=America/New_York` 時 `new Date('2026-12-13')` 顯示 `Dec 12`，指定 `timeZone: 'UTC'` 顯示 `Dec 13`；執行中改 `process.env.TZ` 會生效（`vi.stubEnv` 靠這個）。scratchpad 改壞 16 種，各至少 1 紅（含拿掉 `timeZone: 'UTC'`、長條改除以 `allTimeClicks`、全 0 時除以 0、拿掉 `aria-hidden`、說明句用最舊的一天、API 不編碼代碼）；之後發現「拿掉 key 比對」兩頁都沒有測試抓得到 → 兩頁各補一個「換頁等待中顯示 Loading」的測試，拿掉後各 1 紅。
+- **學習者實測（Chrome，Step 6）：** 6 步學習者回「都如預期」（統計、轉址後 +1、DevTools Sensors 換到舊金山時說明句變 GMT-8 而列的日期不變、404、403、換連結）。導師讀 nginx log 對到：`GET /trip-1219` 302 → `dl/stats` 200、`nope999/stats` 404、無痕視窗 refresh 401 → register 201 → login 200 → 建立 201、`p50501/stats` 403、`dk/stats` 200。每個 GET 在 log 裡出現兩次：開發模式的 `StrictMode` 會把 effect 跑兩遍（掛上、拆掉、再掛上），`current` 旗標丟掉第一個回應；正式 build 不會。
