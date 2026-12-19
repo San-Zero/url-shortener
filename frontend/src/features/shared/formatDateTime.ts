@@ -14,3 +14,14 @@ const OPTIONS: Intl.DateTimeFormatOptions = {
 export function formatDateTime(iso: string, locale?: string, timeZone?: string): string {
   return new Intl.DateTimeFormat(locale, { ...OPTIONS, timeZone }).format(new Date(iso))
 }
+
+// The same instant in two lines for a narrow table column: ["Dec 18, 2026", "3:30 PM GMT+8"].
+// Two formatters rather than splitting the one above: where the comma falls depends on the locale.
+export function formatDateTimeLines(iso: string, locale?: string, timeZone?: string): [date: string, time: string] {
+  const instant = new Date(iso)
+  const { year, month, day, hour, minute, timeZoneName } = OPTIONS
+  return [
+    new Intl.DateTimeFormat(locale, { year, month, day, timeZone }).format(instant),
+    new Intl.DateTimeFormat(locale, { hour, minute, timeZoneName, timeZone }).format(instant),
+  ]
+}

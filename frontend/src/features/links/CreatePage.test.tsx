@@ -78,6 +78,12 @@ function renderPage(state: SessionSnapshot) {
   )
 }
 
+// The expiry is a Base UI Select, not a native <select>: open it, then pick the option.
+async function chooseExpiry(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(screen.getByLabelText('Expires after'))
+  await user.click(await screen.findByRole('option', { name: label }))
+}
+
 type Input = { url?: string; alias?: string; expiry?: string }
 
 async function create(user: ReturnType<typeof userEvent.setup>, { url, alias, expiry }: Input) {
@@ -88,7 +94,7 @@ async function create(user: ReturnType<typeof userEvent.setup>, { url, alias, ex
     await user.type(screen.getByLabelText('Alias (optional)'), alias)
   }
   if (expiry) {
-    await user.selectOptions(screen.getByLabelText('Expires after'), expiry)
+    await chooseExpiry(user, expiry)
   }
   await user.click(screen.getByRole('button', { name: 'Create' }))
 }
@@ -197,7 +203,7 @@ describe('what is sent', () => {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText('Long URL'), 'https://example.com/a')
     await user.type(screen.getByLabelText('Alias (optional)'), 'my-trip')
-    await user.selectOptions(screen.getByLabelText('Expires after'), '7 days')
+    await chooseExpiry(user, '7 days')
 
     act(() => session.set('loggedOut'))
     await user.click(screen.getByRole('button', { name: 'Create' }))
@@ -220,7 +226,8 @@ describe('after a link is created', () => {
     expect(screen.getByText(`Expires ${formatDateTime(stored)}.`)).toBeTruthy()
     expect(screen.getByLabelText('Long URL')).toHaveProperty('value', '')
     expect(screen.getByLabelText('Alias (optional)')).toHaveProperty('value', '')
-    expect(screen.getByLabelText('Expires after')).toHaveProperty('value', 'never')
+    // The trigger button shows the chosen label (its icon carries a hidden "▼" of its own).
+    expect(screen.getByLabelText('Expires after').querySelector('[data-slot="select-value"]')?.textContent).toBe('Never')
   })
 
   test('shows the generated code when there is no alias, and a link that never expires', async () => {

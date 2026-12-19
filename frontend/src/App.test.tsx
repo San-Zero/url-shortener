@@ -32,6 +32,7 @@ const session = vi.hoisted(() => {
 })
 
 vi.mock('./api/client', () => ({
+  getUserEmail: () => 'a@example.com',
   getSessionState: session.getSessionState,
   subscribe: session.subscribe,
   restoreSession: session.restoreSession,
@@ -158,6 +159,17 @@ describe('pages open to everyone', () => {
     renderAt('/no/such/page', 'loggedOut')
 
     expect(heading()).toBe('Page not found')
+  })
+})
+
+describe('navigation bar', () => {
+  test('shows who is logged in, and nothing of the kind when logged out', () => {
+    renderAt('/', 'loggedIn')
+    expect(screen.getByText('a@example.com')).toBeTruthy()
+
+    changeStateTo('loggedOut')
+
+    expect(screen.queryByText('a@example.com')).toBeNull()
   })
 })
 

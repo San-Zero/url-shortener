@@ -763,3 +763,51 @@ describe('shortLinkUrl', () => {
     expect(client.shortLinkUrl('a/b?c')).toBe('http://api.test/a%2Fb%3Fc')
   })
 })
+
+describe('getUserEmail', () => {
+  // A token as the backend shapes it: base64url header, payload and signature, no padding.
+  function jwt(payload: object): string {
+    const part = (value: object) => {
+      const bytes = new TextEncoder().encode(JSON.stringify(value))
+      const base64 = btoa(String.fromCharCode(...bytes))
+      return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    }
+    return `${part({ alg: 'HS256' })}.${part(payload)}.signature`
+  }
+
+  test('is null before login', () => {
+    expect(client.getUserEmail()).toBeNull()
+  })
+
+  test("reads the email from the access token's sub claim", async () => {
+    await loginWith(jwt({ sub: 'a@example.com', userId: 3 }))
+
+    expect(client.getUserEmail()).toBe('a@example.com')
+  })
+
+  test('decodes the claim as UTF-8, so an email with accents survives', async () => {
+    await loginWith(jwt({ sub: 'café@example.com' }))
+
+    expect(client.getUserEmail()).toBe('café@example.com')
+  })
+
+  test.each([
+    ['not a JWT at all', 'abc'],
+    ['a payload that is not base64', 'a.!!!.c'],
+    ['a payload without sub', jwt({ userId: 3 })],
+    ['a sub that is not a string', jwt({ sub: 3 })],
+  ])('is null for %s', async (_name, token) => {
+    await loginWith(token)
+
+    expect(client.getUserEmail()).toBeNull()
+  })
+
+  test('is null again after logout', async () => {
+    await loginWith(jwt({ sub: 'a@example.com' }))
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    await client.logout()
+
+    expect(client.getUserEmail()).toBeNull()
+  })
+})

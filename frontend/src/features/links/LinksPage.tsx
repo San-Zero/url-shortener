@@ -7,7 +7,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ErrorAlert } from '../shared/ErrorAlert'
 import { ExternalLink } from '../shared/ExternalLink'
-import { formatDateTime } from '../shared/formatDateTime'
+import { formatDateTimeLines } from '../shared/formatDateTime'
 import { NETWORK_MESSAGE, unexpectedErrorMessage } from '../shared/formFailure'
 import { ShortLink } from '../shared/ShortLink'
 import { dismissToast, showToast } from '../shared/toasts'
@@ -209,17 +209,22 @@ function LinkRow({
       <TableCell>
         <ShortLink code={name} />
       </TableCell>
-      {/* Long URLs wrap instead of widening the table past the page. */}
-      <TableCell className="max-w-64 whitespace-normal break-all">
-        <ExternalLink url={url.originalUrl} />
+      {/* One line, cut with an ellipsis; the full URL shows on hover and the link opens it whole. */}
+      <TableCell className="max-w-xs">
+        <div className="truncate" title={url.originalUrl}>
+          <ExternalLink url={url.originalUrl} />
+        </div>
       </TableCell>
-      <TableCell>{formatDateTime(url.createdAt)}</TableCell>
-      <TableCell>{url.expiresAt === null ? 'Never' : formatDateTime(url.expiresAt)}</TableCell>
+      <TableCell>
+        <DateTime iso={url.createdAt} />
+      </TableCell>
+      <TableCell>{url.expiresAt === null ? 'Never' : <DateTime iso={url.expiresAt} />}</TableCell>
       <TableCell>
         <StatusBadge status={status(url)} />
       </TableCell>
       <TableCell>
-        <div className="flex flex-wrap items-center gap-2">
+        {/* nowrap: the two icons stay side by side however narrow the column gets. */}
+        <div className="flex items-center gap-1">
           {/* Named per row, like Copy and Deactivate: a screen reader lists every row's links. */}
           <Link
             to={`/links/${encodeURIComponent(url.shortCode)}/stats`}
@@ -261,6 +266,17 @@ function LinkRow({
         </div>
       </TableCell>
     </TableRow>
+  )
+}
+
+// The date on one line and the time, with its offset, under it.
+function DateTime({ iso }: { iso: string }) {
+  const [date, time] = formatDateTimeLines(iso)
+  return (
+    <>
+      <span className="block">{date}</span>
+      <span className="block text-xs text-muted-foreground">{time}</span>
+    </>
   )
 }
 

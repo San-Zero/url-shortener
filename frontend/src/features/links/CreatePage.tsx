@@ -4,7 +4,7 @@ import type { ApiError } from '../../api/client'
 import { useSessionState } from '../auth/useSessionState'
 import { ExternalLink } from '../shared/ExternalLink'
 import { Button } from '@/components/ui/button'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ErrorAlert } from '../shared/ErrorAlert'
 import { Field, FieldLayout } from '../shared/Field'
 import { FormPage } from '../shared/FormPage'
@@ -189,7 +189,9 @@ function CreatedLink({ url }: { url: CreatedUrl }) {
   )
 }
 
-// Field renders an <input>; FieldLayout gives a <select> the same label and error.
+// Field renders an <input>; FieldLayout gives this select the same label and error. shadcn's
+// Select (Base UI), not a native <select>: its open list follows the theme, where the browser's
+// own list cannot be styled. The trigger is a button, which the label names.
 function ExpirySelect({
   value,
   onChange,
@@ -202,24 +204,31 @@ function ExpirySelect({
   return (
     <FieldLayout id="expiresAt" label="Expires after" error={error}>
       {(describedBy) => (
-        <NativeSelect
-          id="expiresAt"
-          className="w-full"
+        <Select
+          items={EXPIRY_CHOICES}
           value={value}
-          onChange={(event) => {
-            if (isExpiryChoice(event.target.value)) {
-              onChange(event.target.value)
+          onValueChange={(next) => {
+            if (typeof next === 'string' && isExpiryChoice(next)) {
+              onChange(next)
             }
           }}
-          aria-invalid={error !== undefined}
-          aria-describedby={describedBy}
         >
-          {EXPIRY_CHOICES.map((choice) => (
-            <NativeSelectOption key={choice.value} value={choice.value}>
-              {choice.label}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+          <SelectTrigger
+            id="expiresAt"
+            className="w-full"
+            aria-invalid={error !== undefined}
+            aria-describedby={describedBy}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {EXPIRY_CHOICES.map((choice) => (
+              <SelectItem key={choice.value} value={choice.value}>
+                {choice.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
     </FieldLayout>
   )

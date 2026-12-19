@@ -239,6 +239,32 @@ export async function login(email: string, password: string): Promise<ApiResult<
   return { ok: true, data: undefined }
 }
 
+// The email of the logged-in user, for display: the backend puts it in the access token's sub
+// claim (JwtTokenProvider). The signature is not checked here, and an access token is meant to be
+// opaque to clients (RFC 6749 §1.4), so this leans on our own backend's format: if sub ever means
+// something else, the page shows the wrong text, nothing more. B-32 replaces it with an endpoint.
+// null when logged out or when the token cannot be read.
+export function getUserEmail(): string | null {
+  return accessToken === null ? null : readSubject(accessToken)
+}
+
+function readSubject(token: string): string | null {
+  const payload = token.split('.')[1]
+  if (payload === undefined) {
+    return null
+  }
+  try {
+    // base64url without padding; atob accepts missing padding. The bytes are UTF-8 (an email
+    // may hold any Unicode letter), so they are decoded as such rather than read as Latin-1.
+    const bytes = Uint8Array.from(atob(payload.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+    const claims: unknown = JSON.parse(new TextDecoder().decode(bytes))
+    const sub = typeof claims === 'object' && claims !== null ? (claims as { sub?: unknown }).sub : undefined
+    return typeof sub === 'string' ? sub : null
+  } catch {
+    return null
+  }
+}
+
 // Logs out on the server first: the refresh cookie is HttpOnly, so only the server's Set-Cookie
 // removes it, and only the server can revoke the login. On any failure this tab stays logged in
 // and the caller gets the error: clearing only the access token would look logged out, and the
