@@ -5,6 +5,7 @@ import { MemoryRouter, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ApiResult, SessionSnapshot } from './api/client'
 import App from './App'
+import { dismissAllToasts } from './features/shared/toasts'
 
 // Stands in for src/api's login state: each test sets the state and decides when it changes,
 // the way a login, a logout in another tab or a refresh would.
@@ -74,7 +75,10 @@ beforeEach(() => {
   session.logout.mockReset()
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  dismissAllToasts()
+})
 
 describe('before the login is known', () => {
   test('shows only the loading screen, never the login page', () => {
@@ -181,6 +185,18 @@ describe('log out', () => {
 
     expect(screen.getByRole('alert').textContent).toContain(STILL_LOGGED_IN)
     expect(heading()).toBe('My links')
+  })
+
+  test('closes that message with its Dismiss button, and keeps one message after a second failure', async () => {
+    session.logout.mockResolvedValue({ ok: false, error: { kind: 'network' } })
+    renderAt('/', 'loggedIn')
+    await userEvent.click(screen.getByRole('button', { name: 'Log out' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Log out' }))
+
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   test('drops that message once a logout in another tab has logged this one out', async () => {

@@ -5,6 +5,8 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ApiResult, HttpError, SessionSnapshot } from '../../api/client'
 import { formatDateTime } from '../shared/formatDateTime'
+import { dismissAllToasts } from '../shared/toasts'
+import { Toasts } from '../shared/Toasts'
 import type { CreatedUrl, CreateUrlRequest } from './api'
 import { CreatePage } from './CreatePage'
 
@@ -71,6 +73,7 @@ function renderPage(state: SessionSnapshot) {
   render(
     <MemoryRouter>
       <CreatePage />
+      <Toasts />
     </MemoryRouter>,
   )
 }
@@ -106,6 +109,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  dismissAllToasts()
 })
 
 describe('what is sent', () => {
@@ -250,7 +254,22 @@ describe('after a link is created', () => {
 
     await user.click(screen.getByRole('button', { name: 'Copy sho.rt/dk' }))
 
-    expect(screen.getByRole('status').textContent).toBe(" Couldn't copy. Select the link and copy it yourself.")
+    expect(alerts()).toEqual(["Couldn't copy sho.rt/dk. Select the link and copy it yourself.×"])
+    expect(screen.getByRole('status').textContent).toBe('')
+  })
+
+  test('removes that request once a copy of the same link succeeds', async () => {
+    api.createUrl.mockResolvedValue(created())
+    renderPage('loggedOut')
+    const user = userEvent.setup()
+    await create(user, { url: 'https://example.com/a' })
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'))
+    await user.click(screen.getByRole('button', { name: 'Copy sho.rt/dk' }))
+
+    await user.click(screen.getByRole('button', { name: 'Copy sho.rt/dk' }))
+
+    expect(alerts()).toEqual([])
+    expect(screen.getByRole('status').textContent).toBe(' Copied')
   })
 })
 
@@ -366,6 +385,16 @@ describe('other failures', () => {
     expect(alerts()).toEqual([])
     expect(screen.getByText('expiresAt must be a future date and time')).toBeTruthy()
     expect(screen.getByLabelText('Expires after').getAttribute('aria-invalid')).toBe('true')
+  })
+
+  test('shows a wait of over a minute in minutes, rounded up', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    api.createUrl.mockResolvedValue(failure({ status: 429, title: 'Too Many Requests', retryAfterSeconds: 1653 }))
+    renderPage('loggedIn')
+
+    await create(userEvent.setup(), { url: 'https://example.com/a' })
+
+    expect(alerts()).toEqual(['Too many attempts. Try again in 28 min.'])
   })
 
   test('counts down a 429 and refuses to send until it is over', async () => {

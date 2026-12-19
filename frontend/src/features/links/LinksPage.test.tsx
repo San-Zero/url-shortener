@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ApiResult } from '../../api/client'
 import type { SortDirection, UrlPage, UrlSummary } from './api'
+import { dismissAllToasts } from '../shared/toasts'
+import { Toasts } from '../shared/Toasts'
 import { LinksPage } from './LinksPage'
 
 const api = vi.hoisted(() => ({
@@ -55,6 +57,7 @@ function renderAt(path: string) {
           }
         />
       </Routes>
+      <Toasts />
     </MemoryRouter>,
   )
 }
@@ -71,7 +74,10 @@ beforeEach(() => {
   api.deactivateUrl.mockReset()
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  dismissAllToasts()
+})
 
 describe('the query string', () => {
   test('asks for the first page, newest first, by default', async () => {
@@ -336,24 +342,26 @@ describe('deactivating', () => {
     expect(rowCells('sho.rt/abc')[4]).toBe('Deactivated')
   })
 
-  test('says the outcome is unknown after a network failure, and lets the user press Confirm again', async () => {
-    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc' })]))
+  test('says the outcome is unknown after a network failure, lets the user press Confirm again, then drops the message', async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: 'abc', customAlias: 'my-trip' })]))
     api.deactivateUrl.mockResolvedValueOnce({ ok: false, error: { kind: 'network' } })
     api.deactivateUrl.mockResolvedValueOnce({ ok: true, data: undefined })
     renderAt('/links')
     await screen.findByRole('table')
 
-    await askToDeactivate('abc')
+    await askToDeactivate('my-trip')
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
 
+    // The toast is not next to the row, so it names the link the way the row does.
     expect((await screen.findByRole('alert')).textContent).toBe(
-      "Couldn't tell whether the link was deactivated. Trying again is safe.",
+      "Couldn't tell whether my-trip was deactivated. Trying again is safe.×",
     )
-    expect(rowCells('sho.rt/abc')[4]).toBe('Active')
+    expect(rowCells('sho.rt/my-trip')[4]).toBe('Active')
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
 
-    expect(rowCells('sho.rt/abc')[4]).toBe('Deactivated')
+    expect(rowCells('sho.rt/my-trip')[4]).toBe('Deactivated')
     expect(api.deactivateUrl).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   test('gives the request ID of an unexpected error', async () => {
@@ -378,8 +386,10 @@ describe('deactivating', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
 
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Something went wrong on our side. If it keeps happening, please report request ID rid-9.',
+      "Couldn't deactivate abc. Something went wrong on our side. If it keeps happening, please report request ID rid-9.×",
     )
+    // The question stays: Confirm can be pressed again.
+    expect(screen.getByRole('button', { name: 'Confirm' }).hasAttribute('disabled')).toBe(false)
     expect(rowCells('sho.rt/abc')[4]).toBe('Active')
   })
 

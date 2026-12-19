@@ -1,13 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Outlet, Route, Routes } from 'react-router'
 import { restoreSession } from './api/client'
 import { RequireLoggedIn, RequireLoggedOut } from './features/auth/guards'
 import { LoginPage } from './features/auth/LoginPage'
 import { RegisterPage } from './features/auth/RegisterPage'
-import { useLogout } from './features/auth/useLogout'
+import { LOGOUT_TOAST, useLogout } from './features/auth/useLogout'
 import { useSessionState } from './features/auth/useSessionState'
 import { CreatePage } from './features/links/CreatePage'
 import { LinksPage } from './features/links/LinksPage'
+import { dismissToast } from './features/shared/toasts'
+import { Toasts } from './features/shared/Toasts'
 import { StatsPage } from './features/stats/StatsPage'
 
 function App() {
@@ -68,7 +70,14 @@ function App() {
 
 function Layout() {
   const state = useSessionState()
-  const { logOut, sending, failed } = useLogout()
+  const { logOut, sending } = useLogout()
+
+  // "You are still logged in" stops being true once the login ends, here or in another tab.
+  useEffect(() => {
+    if (state !== 'loggedIn') {
+      dismissToast(LOGOUT_TOAST)
+    }
+  }, [state])
   return (
     <>
       <header>
@@ -88,14 +97,8 @@ function Layout() {
             </>
           )}
         </nav>
-        {/* Only while still logged in: a logout in another tab after this failure makes it untrue. */}
-        {failed && state === 'loggedIn' && (
-          <p role="alert" className="form-error">
-            This is a problem on our side, not something you did. You are still logged in: please
-            try logging out again in a moment.
-          </p>
-        )}
       </header>
+      <Toasts />
       <main>
         <Outlet />
       </main>

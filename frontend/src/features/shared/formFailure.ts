@@ -79,3 +79,9 @@ export function unexpectedErrorMessage(requestId: string | null): string {
   const reference = requestId === null ? '' : ` If it keeps happening, please report request ID ${requestId}.`
   return `Something went wrong on our side.${reference}`
 }
+
+// A 429's wait. Over a minute it is shown in minutes, rounded up so the wait is never understated:
+// the anonymous-create limit refills one link an hour, and "1653 s" means little to anyone.
+export function formatWait(seconds: number): string {
+  return seconds > 60 ? `${Math.ceil(seconds / 60)} min` : `${seconds} s`
+}

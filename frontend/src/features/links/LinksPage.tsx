@@ -5,6 +5,7 @@ import { ExternalLink } from '../shared/ExternalLink'
 import { formatDateTime } from '../shared/formatDateTime'
 import { NETWORK_MESSAGE, unexpectedErrorMessage } from '../shared/formFailure'
 import { ShortLink } from '../shared/ShortLink'
+import { dismissToast, showToast } from '../shared/toasts'
 import { deactivateUrl, listUrls, type UrlPage, type UrlSummary } from './api'
 import { listSearch, readListParams, type ListParams } from './listParams'
 
@@ -71,11 +72,9 @@ export function LinksPage() {
   )
 }
 
-// The one row asking "are you sure?", and how its request is going. One row at a time: asking
-// on another row moves the question there.
-type Confirm = { code: string; sending: boolean; error: string | null }
-
-const UNKNOWN_OUTCOME = "Couldn't tell whether the link was deactivated. Trying again is safe."
+// The one row asking "are you sure?", and whether its request is on its way. One row at a time:
+// asking on another row moves the question there.
+type Confirm = { code: string; sending: boolean }
 
 function LinkList({
   data,
@@ -90,24 +89,31 @@ function LinkList({
 }) {
   const [confirm, setConfirm] = useState<Confirm | null>(null)
 
-  async function deactivate(code: string) {
-    setConfirm({ code, sending: true, error: null })
+  // name is what the row shows (the alias, if any): a toast is not next to the row.
+  async function deactivate(code: string, name: string) {
+    setConfirm({ code, sending: true })
     const result = await deactivateUrl(code)
+    const toastKey = `deactivate:${code}`
     if (result.ok) {
       // A 204 says what the link is now; asking for the list again would tell nothing new.
       onDeactivated(code)
+      dismissToast(toastKey)
+    } else if (result.error.kind !== 'loggedOut') {
+      // DELETE is idempotent (a repeat is a 204 again), so the same button can simply be pressed again.
+      showToast(
+        toastKey,
+        result.error.kind === 'network'
+          ? `Couldn't tell whether ${name} was deactivated. Trying again is safe.`
+          : `Couldn't deactivate ${name}. ${unexpectedErrorMessage(result.error.requestId)}`,
+      )
     }
     // The user may have moved the question to another row meanwhile: leave that one alone.
     setConfirm((current) => {
       if (current?.code !== code) {
         return current
       }
-      if (result.ok || result.error.kind === 'loggedOut') {
-        return null
-      }
-      // DELETE is idempotent (a repeat is a 204 again), so the same button can simply be pressed again.
-      const error = result.error.kind === 'network' ? UNKNOWN_OUTCOME : unexpectedErrorMessage(result.error.requestId)
-      return { code, sending: false, error }
+      // After a failure the question stays, so Confirm can be pressed again.
+      return result.ok || result.error.kind === 'loggedOut' ? null : { code, sending: false }
     })
   }
 
@@ -147,9 +153,9 @@ function LinkList({
               key={url.shortCode}
               url={deactivated.has(url.shortCode) ? { ...url, active: false } : url}
               confirm={confirm?.code === url.shortCode ? confirm : null}
-              onAsk={() => setConfirm({ code: url.shortCode, sending: false, error: null })}
+              onAsk={() => setConfirm({ code: url.shortCode, sending: false })}
               onCancel={() => setConfirm(null)}
-              onConfirm={() => void deactivate(url.shortCode)}
+              onConfirm={() => void deactivate(url.shortCode, url.customAlias ?? url.shortCode)}
             />
           ))}
         </tbody>
@@ -214,11 +220,6 @@ function LinkRow({
               <button type="button" onClick={onCancel} disabled={confirm.sending} autoFocus>
                 Cancel
               </button>
-              {confirm.error !== null && (
-                <p role="alert" className="form-error">
-                  {confirm.error}
-                </p>
-              )}
             </div>
           ))}
       </td>

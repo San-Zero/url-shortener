@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { HttpError } from '../../api/client'
-import { describeFailure, fieldFailure, NETWORK_MESSAGE } from './formFailure'
+import { describeFailure, fieldFailure, formatWait, NETWORK_MESSAGE } from './formFailure'
 
 function httpError(overrides: Partial<HttpError>): HttpError {
   return {
@@ -92,5 +92,19 @@ describe('fieldFailure', () => {
     expect(fieldFailure({ email: 'Enter your email.', password: null })?.fields).toEqual({
       email: 'Enter your email.',
     })
+  })
+})
+
+describe('formatWait', () => {
+  test.each([
+    [1, '1 s'],
+    [60, '60 s'],
+    // Rounded up: never shows less time than is left.
+    [61, '2 min'],
+    [120, '2 min'],
+    [1653, '28 min'],
+    [3600, '60 min'],
+  ])('shows %i seconds as %s', (seconds, expected) => {
+    expect(formatWait(seconds)).toBe(expected)
   })
 })
