@@ -1,7 +1,7 @@
-# 📚 學習筆記：前端頁面（P5-05）——進行中
+# 📚 學習筆記：前端頁面（P5-05）
 
-> **學習日期：** 2026-12-18 起
-> **涵蓋主題：** P5-05 範圍、前端路由、守門元件與登入後去哪、頁面的驗證方式、登入／註冊／登出、輸出跳脫、我的連結、建立頁（之後的 Step 會往下補）
+> **學習日期：** 2026-12-18 ～ 2026-12-19
+> **涵蓋主題：** P5-05 範圍、前端路由、守門元件與登入後去哪、頁面的驗證方式、登入／註冊／登出、輸出跳脫、我的連結、建立頁、統計頁、停用、單一動作失敗的 toast
 > **學習者程度：** Intermediate（TypeScript 自評 B；`frontend/` 由導師寫、學習者逐段審，設計決策學習者拍板）
 
 ---
@@ -44,6 +44,9 @@
 | `vi.stubEnv` | — | Vitest 的函式，測試中暫時改環境變數（例：`TZ`），`vi.unstubAllEnvs()` 還原 | §9 |
 | 冪等 | idempotent | 同一個請求送一次和送很多次，結果一樣（DELETE 是，POST 不是） | §10 |
 | 函式形式的 setState | functional update | `setX((current) => …)`：React 傳入最新的 state，避免用到 `await` 之前拿到的舊值 | §10 |
+| toast | — | 浮在畫面角落的小通知；這個專案只用在單一動作的失敗，不會自己消失 | §11 |
+| `role="alert"` | ARIA alert | 元素一出現，螢幕閱讀器就念出來，焦點不移動 | §11 |
+| WCAG | Web Content Accessibility Guidelines，網頁內容無障礙指引 | W3C 的無障礙標準；2.2.1 談「有時間限制的內容」 | §11 |
 
 ---
 
@@ -476,6 +479,88 @@ setConfirm((current) => (current?.code !== code ? current : /* 關掉或顯示�
 
 ---
 
+## 11. Toast：只給「單一動作失敗」，不自己消失
+
+**核心概念**
+訊息放在使用者接下來要做事的地方：表單錯誤留在表單，頁面載入失敗留在頁面，只有停用、Copy、登出這種單一動作的失敗才浮到右上角。
+
+**運作原理**
+- 查到的依據：GOV.UK 把表單錯誤放在頁面上方的錯誤摘要和欄位旁；Material 的 snackbar 只給低優先度、動作輕的回饋（這條只找到二手整理）；W3C 的討論對「會自己消失的 toast」沒有共識，比較一致的是：使用者需要看完並行動的資訊，不要讓它自己消失。
+- 錯誤 toast 不會自己消失，按 × 才關；**資訊不成立了就由程式拿掉**：停用重按成功、同一個連結複製成功、登入狀態不再是 `loggedIn`（審查題答對 B：另一個分頁登出時，這個分頁的 `useLogout` 不會執行，只有監看狀態的 `Layout` 看得到）。
+- 用 key 決定「哪則 toast 屬於哪個動作」（`logout`、`deactivate:<代碼>`、`copy:<網址>`）：同一個 key 只會有一則，再顯示一次就取代。
+- 取代時給新的 id 當 React 的 `key`：React 會換一個新的元素，`role="alert"` 才會被螢幕閱讀器再念一次。
+- 和登入狀態同樣的寫法：模組裡的變數＋`subscribe`／`getSnapshot`，元件用 `useSyncExternalStore` 讀，任何元件都能顯示或關掉 toast。
+- 429 的等待超過 60 秒改用分鐘，無條件進位（不讓等待看起來比實際短）：1653 秒 → `28 min`。
+
+**實際應用**
+```ts
+// 📍 Where: frontend/src/App.tsx（Layout）
+// 🎯 Why: 「你還在登入」在登入結束時就不成立，不管是哪個分頁登出的
+// ⚠️ What to notice: 放在 useLogout 的成功分支，別的分頁登出時抓不到
+useEffect(() => {
+  if (state !== 'loggedIn') {
+    dismissToast(LOGOUT_TOAST)
+  }
+}, [state])
+```
+
+**決策**
+
+| 題 | 選擇 | 接受什麼 | 否決 |
+|---|---|---|---|
+| 8-1 範圍 | 只有單一動作的失敗（停用、Copy、登出） | 錯誤分成兩種顯示方式 | 全部、表單＋單一動作、撤回 |
+| 8-2 消失 | 錯誤不會自己消失，× 關掉；資訊不成立時程式關掉 | 多按一下；要定好 key | 8 秒自動消失、全部不自動關 |
+| 8-3 實作 | 自己寫（store＋`<Toasts>`，約 60 行） | 自己審、沒有動畫 | sonner、react-hot-toast、react-toastify |
+
+**設計權衡**
+
+| 優點 | 缺點 |
+|------|------|
+| 不會錯過需要行動的錯誤；不成立的話會被拿掉 | 使用者要自己關掉 |
+| 沒有新依賴，寫法和登入狀態一樣 | 沒有動畫、沒有數量上限（三種動作，每種一則） |
+
+**常見誤解**
+- ❌ 誤解：toast 就是放錯誤訊息的地方，越多錯誤用 toast 越一致。
+- ✅ 正解：訊息要在使用者接下來要做事的地方；表單錯誤離開表單，使用者就不知道為什麼送不出去。
+- ❌ 誤解：動作成功時關掉舊的錯誤就夠了。
+- ✅ 正解：別的分頁也會改變狀態；看狀態的地方才抓得到全部情況。
+
+**一句話記憶法**
+> 訊息跟著下一步走；不成立的訊息要收回。
+
+---
+
+## 12. 主題關聯圖
+
+```
+                     src/api (P5-04: token, refresh, apiFetch)
+                                   │
+            ┌──────────────────────┼─────────────────────────┐
+            ▼                      ▼                         ▼
+  useSessionState ──► guards (§3) ──► pages        shared/ (formFailure,
+   (登入狀態)             │                          FormStatus, Field,
+                         ├─ Login / Register (§5)    ExternalLink §6,
+                         ├─ Create (§8) ── POST: 不冪等 → B-29
+                         ├─ My links (§7) ── DELETE: 冪等 (§10)
+                         └─ Stats (§9) ── UTC 標籤 → B-30
+                                   │
+            toasts store (§11) ◄───┘ 單一動作失敗（停用、Copy、登出）
+
+  後端還要補的：B-28（完整短網址）、B-29（冪等金鑰）、B-30（?tz=）、
+                B-31（短網址失效時給瀏覽器看的頁面）
+  下一步：P5-06 部署 url-app.sanzero.me → P5-07 打開匿名建立
+```
+
+---
+
+## 13. 建議的下一步
+
+1. **實作（下一個 P-task）：** P5-06——把前端部署到 `url-app.sanzero.me`（nginx 新的 server block、Origin CA 憑證、`index.html` fallback 給路徑式網址、正式站的 CORS 釘選）。
+2. **閱讀：** GOV.UK Design System 的 [Validation pattern](https://design-system.service.gov.uk/patterns/validation)；W3C [Understanding SC 2.2.1](https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html)；RFC 9110 §9.2.2（Idempotent Methods）。
+3. **思考：** B-30 做完後，同一個連結在台北和紐約看到的統計數字不同。兩個人截圖比對時，頁面要提供什麼，才讓他們知道兩張圖都是對的？
+
+---
+
 ## 附錄：查證紀錄
 
 - **版本：** react-router 8.5.4、@testing-library/react 16.3.3、@testing-library/dom 10.4.2、@testing-library/user-event 14.6.15、jsdom 31.1.0、Vitest 5.1.2、React 19.3.1。
@@ -504,3 +589,5 @@ setConfirm((current) => (current?.code !== code ? current : /* 關掉或顯示�
 - **學習者實測（Chrome，Step 6）：** 6 步學習者回「都如預期」（統計、轉址後 +1、DevTools Sensors 換到舊金山時說明句變 GMT-8 而列的日期不變、404、403、換連結）。導師讀 nginx log 對到：`GET /trip-1219` 302 → `dl/stats` 200、`nope999/stats` 404、無痕視窗 refresh 401 → register 201 → login 200 → 建立 201、`p50501/stats` 403、`dk/stats` 200。每個 GET 在 log 裡出現兩次：開發模式的 `StrictMode` 會把 effect 跑兩遍（掛上、拆掉、再掛上），`current` 旗標丟掉第一個回應；正式 build 不會。
 - **導師查證（Step 7）：** jsdom 31.1：`window.confirm` 印 `Not implemented` 並回 `undefined`；`HTMLDialogElement` 沒有 `showModal`（呼叫丟 `TypeError`）。GitHub 文件：刪除 repository 要在文字框輸入 repo 名稱確認、無法復原。`client.ts` 的 `toResult` 把 204 的空 body 變成 `data: undefined`。scratchpad 改壞 13 種，各至少 1 紅（含拿掉確認、送 alias、成功後不標記、拿掉「確認已移到別列」的檢查、`loggedOut` 不關確認、送出中可再按、拿掉 `autoFocus`、換頁清掉已停用紀錄、改成 POST、不編碼）。導師在 scratchpad 用 `pnpm` 跑測試，改壞了專案 `node_modules` 的中繼資料（`traps.md`）。
 - **學習者實測（Chrome，Step 7）：** 7 步學習者回「都如預期」；導師讀 nginx log 對到 `DELETE /api/urls/dm` 204 → `GET /dm` 410 → Offline 那次沒有紀錄 → `DELETE /api/urls/dk` 204；另有 `GET /favicon.ico` 401。學習者指出 410 給訪客看 JSON 不好 → 登記 B-31。
+- **導師查證（Step 8）：** GOV.UK Design System（Validation pattern、Error summary）、W3C Understanding SC 2.2.1 與 WAI-IG 郵件論壇 2025 的討論；Material 的 snackbar 原則只找到二手整理（Flutter 的 breaking-change 說明等）。`npm view`：sonner 2.0.8（沒有 runtime 依賴，peer React 18／19）、react-hot-toast 2.6.1（`goober`、`csstype`）、react-toastify 11.2.0（`clsx`）。scratchpad 改壞 13 種，各至少 1 紅（含同 key 不取代、取代時沿用舊 id、拿掉 `Layout` 的 effect、成功後不關 toast、`loggedOut` 也顯示 toast、失敗後關掉確認、`>= 60`、`Math.floor`、拿掉 `role="alert"`）。
+- **學習者實測（Chrome，Step 8）：** 7 步學習者回「都如預期」；導師讀 nginx log 對到 `DELETE /api/urls/dl` 204（Offline 那次沒有紀錄）、另一個分頁 `logout` 204、匿名 `POST /api/urls` 401×5 → 429。
