@@ -4,22 +4,22 @@
 // label replaces only the text shown; the link always goes to the full url.
 export function ExternalLink({ url, label = url }: { url: string; label?: string }) {
   if (!isWebUrl(url)) {
-    return <span>{label}</span>
+    return <span>{label}</span>;
   }
   // A new tab, without our window (noopener) or this page's address (noreferrer) for the target.
   return (
     <a href={url} target="_blank" rel="noopener noreferrer">
       {label}
     </a>
-  )
+  );
 }
 
 function isWebUrl(url: string): boolean {
   try {
-    const { protocol } = new URL(url)
-    return protocol === 'http:' || protocol === 'https:'
+    const { protocol } = new URL(url);
+    return protocol === "http:" || protocol === "https:";
   } catch {
     // Not an absolute URL at all.
-    return false
+    return false;
   }
 }

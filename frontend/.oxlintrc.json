@@ -1,10 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": [
-    "react",
-    "typescript",
-    "oxc"
-  ],
+  "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": [
@@ -19,28 +15,18 @@
   },
   "overrides": [
     {
-      "files": [
-        "src/api/**"
-      ],
+      "files": ["src/api/**"],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": [
-                  "react",
-                  "react/*",
-                  "react-dom",
-                  "react-dom/*"
-                ],
+                "group": ["react", "react/*", "react-dom", "react-dom/*"],
                 "message": "src/api is plain TypeScript: features depend on it, never the reverse."
               },
               {
-                "group": [
-                  "**/features",
-                  "**/features/**"
-                ],
+                "group": ["**/features", "**/features/**"],
                 "message": "src/api must not import features: features depend on it, never the reverse."
               }
             ]
@@ -49,9 +35,7 @@
       }
     },
     {
-      "files": [
-        "src/components/ui/**"
-      ],
+      "files": ["src/components/ui/**"],
       "rules": {
         "react/only-export-components": "off"
       }

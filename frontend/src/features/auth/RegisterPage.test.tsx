@@ -1,117 +1,121 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { ApiResult } from '../../api/client'
-import type { RegisteredUser } from './api'
-import { RegisterPage } from './RegisterPage'
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { ApiResult } from "../../api/client";
+import type { RegisteredUser } from "./api";
+import { RegisterPage } from "./RegisterPage";
 
 const api = vi.hoisted(() => ({
   login: vi.fn<(email: string, password: string) => Promise<ApiResult<void>>>(),
   register: vi.fn<(email: string, password: string) => Promise<ApiResult<RegisteredUser>>>(),
-}))
+}));
 
-vi.mock('../../api/client', () => ({ login: api.login }))
-vi.mock('./api', () => ({ register: api.register }))
+vi.mock("../../api/client", () => ({ login: api.login }));
+vi.mock("./api", () => ({ register: api.register }));
 
 function problem(status: number, type: string): ApiResult<never> {
   return {
     ok: false,
     error: {
-      kind: 'http',
+      kind: "http",
       status,
       type,
-      title: '',
-      detail: 'the backend’s own wording',
+      title: "",
+      detail: "the backend’s own wording",
       requestId: null,
       retryAfterSeconds: null,
       fieldErrors: [],
     },
-  }
+  };
 }
 
 function renderPage() {
   render(
-    <MemoryRouter initialEntries={['/register']}>
+    <MemoryRouter initialEntries={["/register"]}>
       <RegisterPage />
     </MemoryRouter>,
-  )
+  );
 }
 
 async function registerAs(email: string, password: string) {
-  const user = userEvent.setup()
-  await user.type(screen.getByLabelText('Email'), email)
-  await user.type(screen.getByLabelText('Password'), password)
-  await user.click(screen.getByRole('button', { name: 'Register' }))
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Email"), email);
+  await user.type(screen.getByLabelText("Password"), password);
+  await user.click(screen.getByRole("button", { name: "Register" }));
 }
 
 function alerts(): string[] {
-  return screen.queryAllByRole('alert').map((element) => element.textContent ?? '')
+  return screen.queryAllByRole("alert").map((element) => element.textContent ?? "");
 }
 
 beforeEach(() => {
-  api.login.mockReset()
-  api.register.mockReset()
-})
+  api.login.mockReset();
+  api.register.mockReset();
+});
 
-afterEach(cleanup)
+afterEach(cleanup);
 
-test('refuses a password shorter than 8 characters without sending anything', async () => {
-  renderPage()
+test("refuses a password shorter than 8 characters without sending anything", async () => {
+  renderPage();
 
-  await registerAs('a@b.com', '1234567')
+  await registerAs("a@b.com", "1234567");
 
-  expect(api.register).not.toHaveBeenCalled()
-  expect(screen.getByText('Use at least 8 characters.')).toBeTruthy()
-})
+  expect(api.register).not.toHaveBeenCalled();
+  expect(screen.getByText("Use at least 8 characters.")).toBeTruthy();
+});
 
-describe('after the account is created', () => {
-  test('logs in with the same email and password', async () => {
-    api.register.mockResolvedValue({ ok: true, data: { id: 1, email: 'a@b.com' } })
-    api.login.mockResolvedValue({ ok: true, data: undefined })
-    renderPage()
+describe("after the account is created", () => {
+  test("logs in with the same email and password", async () => {
+    api.register.mockResolvedValue({ ok: true, data: { id: 1, email: "a@b.com" } });
+    api.login.mockResolvedValue({ ok: true, data: undefined });
+    renderPage();
 
-    await registerAs('a@b.com', 'password1')
+    await registerAs("a@b.com", "password1");
 
-    expect(api.login).toHaveBeenCalledWith('a@b.com', 'password1')
-  })
+    expect(api.login).toHaveBeenCalledWith("a@b.com", "password1");
+  });
 
-  test('says the account exists and links to log in when that login fails', async () => {
-    api.register.mockResolvedValue({ ok: true, data: { id: 1, email: 'a@b.com' } })
-    api.login.mockResolvedValue({ ok: false, error: { kind: 'network' } })
-    renderPage()
+  test("says the account exists and links to log in when that login fails", async () => {
+    api.register.mockResolvedValue({ ok: true, data: { id: 1, email: "a@b.com" } });
+    api.login.mockResolvedValue({ ok: false, error: { kind: "network" } });
+    renderPage();
 
-    await registerAs('a@b.com', 'password1')
+    await registerAs("a@b.com", "password1");
 
-    expect(screen.getByRole('status').textContent).toContain('Your account was created')
-    expect(screen.getByRole('link', { name: 'Log in' }).getAttribute('href')).toBe('/login')
+    expect(screen.getByRole("status").textContent).toContain("Your account was created");
+    expect(screen.getByRole("link", { name: "Log in" }).getAttribute("href")).toBe("/login");
     // The form is gone: sending it again would only answer "already exists".
-    expect(screen.queryByRole('button', { name: 'Register' })).toBeNull()
-  })
-})
+    expect(screen.queryByRole("button", { name: "Register" })).toBeNull();
+  });
+});
 
-describe('when the account is not created', () => {
+describe("when the account is not created", () => {
   test.each([
-    [409, '/problems/duplicate-email', 'An account with this email already exists. Log in instead.'],
-    [403, '/problems/registration-closed', 'Registration is temporarily closed.'],
-  ])('shows the page’s own sentence for %i %s', async (status, type, message) => {
-    api.register.mockResolvedValue(problem(status, type))
-    renderPage()
+    [
+      409,
+      "/problems/duplicate-email",
+      "An account with this email already exists. Log in instead.",
+    ],
+    [403, "/problems/registration-closed", "Registration is temporarily closed."],
+  ])("shows the page’s own sentence for %i %s", async (status, type, message) => {
+    api.register.mockResolvedValue(problem(status, type));
+    renderPage();
 
-    await registerAs('a@b.com', 'password1')
+    await registerAs("a@b.com", "password1");
 
-    expect(alerts()).toEqual([message])
-    expect(api.login).not.toHaveBeenCalled()
-  })
+    expect(alerts()).toEqual([message]);
+    expect(api.login).not.toHaveBeenCalled();
+  });
 
-  test('says the account may exist when no response came back, and suggests logging in first', async () => {
-    api.register.mockResolvedValue({ ok: false, error: { kind: 'network' } })
-    renderPage()
+  test("says the account may exist when no response came back, and suggests logging in first", async () => {
+    api.register.mockResolvedValue({ ok: false, error: { kind: "network" } });
+    renderPage();
 
-    await registerAs('a@b.com', 'password1')
+    await registerAs("a@b.com", "password1");
 
-    expect(alerts()[0]).toContain("can't tell whether your account was created")
-    expect(api.login).not.toHaveBeenCalled()
-  })
-})
+    expect(alerts()[0]).toContain("can't tell whether your account was created");
+    expect(api.login).not.toHaveBeenCalled();
+  });
+});

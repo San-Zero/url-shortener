@@ -1,29 +1,29 @@
-import type { ApiError } from '../../api/client'
+import type { ApiError } from "../../api/client";
 
-export const NETWORK_MESSAGE = "Can't reach the server. Please try again in a moment."
+export const NETWORK_MESSAGE = "Can't reach the server. Please try again in a moment.";
 
-const VALIDATION_ERROR = '/problems/validation-error'
+const VALIDATION_ERROR = "/problems/validation-error";
 
 // What a form shows after a failed request, or after its own checks refused the input.
 export type FormFailure = {
   // Shown above the form; null when the messages next to the fields say it all.
-  message: string | null
+  message: string | null;
   // Shown next to the inputs, by field name.
-  fields: Partial<Record<string, string>>
+  fields: Partial<Record<string, string>>;
   // A 429 that said how long to wait: the form counts down and refuses to send until then.
-  retryAfterSeconds: number | null
-}
+  retryAfterSeconds: number | null;
+};
 
 export function fieldFailure(fields: Partial<Record<string, string | null>>): FormFailure | null {
-  const messages: Partial<Record<string, string>> = {}
+  const messages: Partial<Record<string, string>> = {};
   for (const [name, message] of Object.entries(fields)) {
     if (message) {
-      messages[name] = message
+      messages[name] = message;
     }
   }
   return Object.keys(messages).length === 0
     ? null
-    : { message: null, fields: messages, retryAfterSeconds: null }
+    : { message: null, fields: messages, retryAfterSeconds: null };
 }
 
 // knownTypes holds the form's own sentence for each problem type it expects. Only the type is
@@ -35,53 +35,62 @@ export function describeFailure(
   knownTypes: Readonly<Partial<Record<string, string>>>,
   fieldNames: readonly string[],
 ): FormFailure {
-  if (error.kind === 'network') {
-    return { message: NETWORK_MESSAGE, fields: {}, retryAfterSeconds: null }
+  if (error.kind === "network") {
+    return { message: NETWORK_MESSAGE, fields: {}, retryAfterSeconds: null };
   }
-  if (error.kind === 'loggedOut') {
-    return { message: 'Your login has ended. Please log in again.', fields: {}, retryAfterSeconds: null }
+  if (error.kind === "loggedOut") {
+    return {
+      message: "Your login has ended. Please log in again.",
+      fields: {},
+      retryAfterSeconds: null,
+    };
   }
-  const retryAfterSeconds = error.status === 429 ? error.retryAfterSeconds : null
-  const known = knownTypes[error.type]
+  const retryAfterSeconds = error.status === 429 ? error.retryAfterSeconds : null;
+  const known = knownTypes[error.type];
   if (known !== undefined) {
-    return { message: known, fields: {}, retryAfterSeconds }
+    return { message: known, fields: {}, retryAfterSeconds };
   }
   if (error.status === 429) {
     // With a number the form shows its countdown instead of a message.
     return {
-      message: retryAfterSeconds === null ? 'Too many attempts. Please wait a moment and try again.' : null,
+      message:
+        retryAfterSeconds === null
+          ? "Too many attempts. Please wait a moment and try again."
+          : null,
       fields: {},
       retryAfterSeconds,
-    }
+    };
   }
   if (error.type === VALIDATION_ERROR) {
-    const fields: Partial<Record<string, string>> = {}
-    let unmatched = false
+    const fields: Partial<Record<string, string>> = {};
+    let unmatched = false;
     for (const { field, detail } of error.fieldErrors) {
       if (field !== null && detail !== null && fieldNames.includes(field)) {
-        const earlier = fields[field]
-        fields[field] = earlier === undefined ? detail : `${earlier} ${detail}`
+        const earlier = fields[field];
+        fields[field] = earlier === undefined ? detail : `${earlier} ${detail}`;
       } else {
-        unmatched = true
+        unmatched = true;
       }
     }
     return {
-      message: unmatched || Object.keys(fields).length === 0 ? 'Please check what you entered.' : null,
+      message:
+        unmatched || Object.keys(fields).length === 0 ? "Please check what you entered." : null,
       fields,
       retryAfterSeconds: null,
-    }
+    };
   }
-  return { message: unexpectedErrorMessage(error.requestId), fields: {}, retryAfterSeconds: null }
+  return { message: unexpectedErrorMessage(error.requestId), fields: {}, retryAfterSeconds: null };
 }
 
 // The request id finds this request in nginx's and the app's logs when the user reports it.
 export function unexpectedErrorMessage(requestId: string | null): string {
-  const reference = requestId === null ? '' : ` If it keeps happening, please report request ID ${requestId}.`
-  return `Something went wrong on our side.${reference}`
+  const reference =
+    requestId === null ? "" : ` If it keeps happening, please report request ID ${requestId}.`;
+  return `Something went wrong on our side.${reference}`;
 }
 
 // A 429's wait. Over a minute it is shown in minutes, rounded up so the wait is never understated:
 // the anonymous-create limit refills one link an hour, and "1653 s" means little to anyone.
 export function formatWait(seconds: number): string {
-  return seconds > 60 ? `${Math.ceil(seconds / 60)} min` : `${seconds} s`
+  return seconds > 60 ? `${Math.ceil(seconds / 60)} min` : `${seconds} s`;
 }
