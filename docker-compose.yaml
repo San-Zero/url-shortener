@@ -115,6 +115,8 @@ services:
     depends_on:
       app:
         condition: service_healthy    # nginx 啟動時就要解析得到 "app"，解析不到會直接退出
+      frontend:
+        condition: service_started    # 同上，要解析得到 "frontend"；frontend 沒有 healthcheck
     networks:
       - app_network
 

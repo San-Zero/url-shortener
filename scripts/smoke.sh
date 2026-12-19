@@ -63,3 +63,8 @@ expect 204 "logout" -X POST "$BASE/api/auth/logout" -b "$jar" -c "$jar" -H "$CSR
 # 明送剛登出的那個 token，不用 cookie 檔：logout 已把檔裡的 cookie 清掉，沒帶 cookie 本來就是 401，證明不了伺服器撤銷了它
 expect 401 "refresh after logout" -X POST "$BASE/api/auth/refresh" \
   -b "$COOKIE=$REFRESH" -H "$CSRF"
+
+# 7. The frontend: nginx hands url-app.sanzero.me to the frontend container
+expect 200 "frontend page" "$BASE/login" -H "Host: url-app.sanzero.me"
+grep -q 'id="root"' "$body" || { echo "FAIL frontend page: not the frontend's index.html" >&2; exit 1; }
+expect 404 "frontend missing asset" "$BASE/assets/missing.js" -H "Host: url-app.sanzero.me"
