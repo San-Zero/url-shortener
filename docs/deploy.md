@@ -106,7 +106,7 @@ Compose reads the whole file before it runs any command, so a `${VAR:?}` missing
 
 Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION_ENABLED: "false"`, so it stays closed whatever the VM's `.env` says (the app's own default is closed too). To reopen it temporarily, change that line, `scp` the file and run `docker compose up -d --wait` — read B-17 first: anyone who can register can create redirects on this domain.
 
-Anonymous link creation is pinned the same way: `docker-compose.prod.yaml` sets `APP_ANONYMOUS_LINKS_ENABLED`, whatever the VM's `.env` says (the app's own default is off). Turning it on is a pull request that changes that line; turning it off in a hurry is [Turn off anonymous links](#turn-off-anonymous-links).
+Anonymous link creation is pinned the same way: `docker-compose.prod.yaml` sets `APP_ANONYMOUS_LINKS_ENABLED: "true"` (on since P5-07), whatever the VM's `.env` says (the app's own default is off). Turning it off in a hurry is [Turn off anonymous links](#turn-off-anonymous-links); turning it back on is a pull request that changes that line.
 
 The frontend's origin is pinned the same way: `docker-compose.prod.yaml` sets `APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"` (the app's own default allows no cross-origin requests at all). Change it only with the frontend's address, and only to exact origins: a wildcard or a trailing slash stops the app at startup, and `localhost` must never be listed here.
 
@@ -160,14 +160,14 @@ curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/hello     # 302
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth/register \
   -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
-  -H 'Content-Type: application/json' -d '{"originalUrl":"https://example.com/deploy-check"}'           # 401
+  -H 'Content-Type: application/json' -d '{}'                                                         # 400
 curl -s -o /dev/null -w '%{http_code}\n' https://url-app.sanzero.me/login                               # 200
 curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'content-security-policy|strict-transport|nosniff'   # 3
 ```
 
 Use GET, not `curl -I`: the security rules permit only GET on short codes, so a HEAD request gets `401` (B-18). The last two lines check the frontend through Cloudflare: its page, and its three security headers — a missing header breaks nothing visible, so only a check finds it. After a frontend deploy, also open <https://url-app.sanzero.me> in Chrome with DevTools → Console filtered on `Refused`, log in, open the expiry list and create a link: a CSP that blocks something shows up only there. If the register check returns `201`, registration is open and an account was just created — find out why, then delete it in psql (see [Take down a link](#take-down-a-link) for how to connect): `DELETE FROM users WHERE email = 'deploy-check@example.com';`.
 
-The last check is the same idea for anonymous links, which are off in production (B-19). A `201` means anonymous creation is on, so the VM's files no longer say what `main` says, and the check has just created a link. Turn it off with step 1 of [Turn off anonymous links](#turn-off-anonymous-links), which saves the creation lines before the app is recreated, and find out why the VM differed. Then take the link down ([Take down a link](#take-down-a-link)): the query in [Anonymous links](#anonymous-links-list-them-find-who-created-one) shows its code, and its `original_url` is `https://example.com/deploy-check`. Once anonymous links are turned on in production, this check must change: a `201` there would leave a link on every deploy.
+The last check is the same idea for anonymous links, which are on in production (P5-07), without creating one: a request with no `Authorization` header and an empty body passes the security rule and stops at validation, so `400` (`/problems/validation-error`) means anonymous creation is on and nothing was written. A `401` means it is off: unless it was turned off on purpose ([Turn off anonymous links](#turn-off-anonymous-links), and then `main` says so too), the VM's files no longer say what `main` says — find out why. Never send a valid body here: a `201` would leave a link on every deploy. Each run spends one of your address's anonymous tokens (five, one back per hour).
 
 These checks cover only what CI cannot see: Cloudflare, the origin certificate, the production override and the VM. The full main flow already ran against this commit in CI (`image` waits for `smoke`), and it must not run here: registration is closed in production, so `scripts/smoke.sh` would stop at step 1 with `403` — and even with registration open, every run would leave an account and a link in the production database.
 
@@ -391,13 +391,13 @@ Points that differ from a normal setup:
 
 - `DB_NAME` and `DB_USER` are `urlshortener`, the restored database's; `DB_PASSWORD` is new (step 5 sets it).
 - `JWT_SECRET` is new. That ends every access token; refresh tokens are checked against the database, not the secret, so step 6 revokes them.
-- **Rehearsal:** also `BACKUP_BUCKET` and `VAULT_BUCKET` set to the temporary buckets, the temporary token in both `BACKUP_R2_*` and `VAULT_R2_*`, and an override that opens registration for `scripts/smoke.sh`. It exists only on this VM: never copy it to production. Write it with `printf`: a pasted heredoc can lose its leading spaces, and YAML then reads `app:` as a sibling of `services:`.
+- **Rehearsal:** also `BACKUP_BUCKET` and `VAULT_BUCKET` set to the temporary buckets, the temporary token in both `BACKUP_R2_*` and `VAULT_R2_*`, and an override that opens registration and anonymous links for `scripts/smoke.sh`. It exists only on this VM: never copy it to production. Write it with `printf`: a pasted heredoc can lose its leading spaces, and YAML then reads `app:` as a sibling of `services:`.
 
 ```bash
 # VM, rehearsal only
 printf '%s\n' \
-  '# Rehearsal VM only: opens registration for scripts/smoke.sh. Never copy to production.' \
-  'services: {app: {environment: {APP_REGISTRATION_ENABLED: "true"}}}' \
+  '# Rehearsal VM only: opens registration and anonymous links for scripts/smoke.sh. Never copy to production.' \
+  'services: {app: {environment: {APP_REGISTRATION_ENABLED: "true", APP_ANONYMOUS_LINKS_ENABLED: "true"}}}' \
   > docker-compose.rehearsal.yaml
 # in .env:
 # COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml:docker-compose.rehearsal.yaml
@@ -495,7 +495,7 @@ nginx shows no `(healthy)`: it has no health check, and it starts last, once the
 
 **9. Check.**
 
-- **Rehearsal:** on the VM, `bash scripts/smoke.sh` (it defaults to `http://127.0.0.1`, nginx's port 80): fourteen `ok` lines, the last four for the frontend. It comes from `main`, so it matches the deployed image. Then a code from the takedown log: `curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` gives `410`. If the log is empty, take down a test link of your own at least an hour before the rehearsal, so the takedown is archived.
+- **Rehearsal:** on the VM, `bash scripts/smoke.sh` (it defaults to `http://127.0.0.1`, nginx's port 80): sixteen `ok` lines, the last four for the frontend. It comes from `main`, so it matches the deployed image. Then a code from the takedown log: `curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` gives `410`. If the log is empty, take down a test link of your own at least an hour before the rehearsal, so the takedown is archived.
 - **Real restore:** never `smoke.sh` (registration is closed; every run writes an account and a link). First move the Elastic IP to the new instance (EC2 → Elastic IPs → Associate); DNS does not change. Then run step 5 of [Deploy a new version](#deploy-a-new-version), and add a code you know is deactivated (`410`).
 - Either way, a `302` for a deactivated code means a missed step: if `SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` says `f`, Redis was not emptied (step 7); if `t`, the takedown log was not replayed (step 6).
 
@@ -816,6 +816,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **Simple retention:** 7 daily full backups and 14 days of vault copies; nothing older (no weekly or monthly tiers).
 - **Manual deploys:** a pull request for `docker-compose.versions.yaml`, then `scp` and `up` by hand (B-15).
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
-- **No destination screening:** links are not checked against threat intelligence (B-11). Registration and anonymous creation are both off in production, so today only the admin's account can create links. The frontend's logged-out home page still shows the anonymous form, and production answers it with `401` until anonymous links are turned on (P5-07).
+- **No destination screening:** links are not checked against threat intelligence (B-11). Registration is closed in production, but anonymous creation is on (P5-07): anyone can create a link, which lives at most 24 hours, within the per-address limit (29 a day) and the site-wide quota (120 in any 24 hours). A reported link is taken down by hand ([Take down a link](#take-down-a-link)).
 - **Logs stay in the containers:** recreating a container discards its logs, and nothing ships them elsewhere — the app's log starts at the last deploy.
 - **No admin tools:** taking down someone else's link or blocking an account is a manual procedure — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account). There is no suspended state (B-25).

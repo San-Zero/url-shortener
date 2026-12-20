@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-**Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Registration on the live site is temporarily closed; to try the whole API, run it locally with the [Quick start](#quick-start-docker-compose).
+**Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Registration on the live site is temporarily closed, but anyone can create a short link without an account at <https://url-app.sanzero.me> (it expires within 24 hours); to try the whole API, run it locally with the [Quick start](#quick-start-docker-compose).
 
 A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request, then runs the main flow against the full Compose stack.
 
@@ -11,7 +11,7 @@ A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise back
 ## Features
 
 - **Short links**: turn a long `http`/`https` URL into a Base62 short code — signed in, or anonymously when the server allows it.
-- **Anonymous links**: off by default (`app.anonymous-links.enabled`). A request with no `Authorization` header (an invalid or expired token is a `401`, never anonymous) creates a link that expires within 24 hours and cannot take a custom alias. It has no owner, so nobody can see its stats or deactivate it through the API. The whole site creates at most 120 anonymous links in any 24 hours.
+- **Anonymous links**: off by default (`app.anonymous-links.enabled`); the live site turns them on. A request with no `Authorization` header (an invalid or expired token is a `401`, never anonymous) creates a link that expires within 24 hours and cannot take a custom alias. It has no owner, so nobody can see its stats or deactivate it through the API. The whole site creates at most 120 anonymous links in any 24 hours.
 - **Custom aliases**: signed-in users can choose their own alias; the generated short code still works.
 - **Redirect**: anyone can open `/{code}` — short code or alias — and gets a `302` to the original URL.
 - **Accounts**: register and log in with email and password; API calls carry a 15-minute JWT access token, and a refresh token, kept in an `HttpOnly` cookie, renews it for up to 7 days without the password. Logging out ends that login.
@@ -117,12 +117,14 @@ scripts/smoke.sh                        # http://127.0.0.1 by default; another b
 | 8 | `GET /{alias}` again | `410` |
 | 9 | `POST /api/auth/logout` with the cookie (clears it) | `204` |
 | 10 | `POST /api/auth/refresh` with that token again, sent explicitly because the jar is now empty | `401` |
-| 11 | `GET /login` with `Host: url-app.sanzero.me` (Nginx hands it to the frontend container, which answers with the frontend's `index.html` and the security headers: the Content-Security-Policy, `nosniff` and HSTS) | `200` |
-| 12 | `GET /assets/missing.js` with the same `Host` (a missing asset is a `404`, not `index.html`, and still carries the security headers) | `404` |
+| 11 | `POST /api/urls` without an `Authorization` header (anonymous; needs `APP_ANONYMOUS_LINKS_ENABLED=true`, as in `.env.example`) | `201` |
+| 12 | `GET /{shortCode}` with the code from that response | `302` |
+| 13 | `GET /login` with `Host: url-app.sanzero.me` (Nginx hands it to the frontend container, which answers with the frontend's `index.html` and the security headers: the Content-Security-Policy, `nosniff` and HSTS) | `200` |
+| 14 | `GET /assets/missing.js` with the same `Host` (a missing asset is a `404`, not `index.html`, and still carries the security headers) | `404` |
 
 Steps 2, 3, 9 and 10 also send the `X-CSRF-Protection` header ([why](#refresh-tokens)).
 
-Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it). Don't point it at the live site: registration is closed there, so step 1 returns `403`. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
+Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it), and so does the anonymous link, which expires within 24 hours. Step 11 allows five runs an hour from one address and answers `429` to the sixth; `docker compose restart app` resets the limit, which lives in memory. Don't point it at the live site: registration is closed there, so step 1 returns `403`. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
 
 ## Local development
 
@@ -264,7 +266,7 @@ user ──► Cloudflare ──► nginx ────────────�
 
 ### Cross-origin requests (CORS)
 
-The frontend will live on its own origin, `https://url-app.sanzero.me`, so the browser asks before its API calls (a preflight `OPTIONS` without the token) and lets the page read a response only when the API allows it.
+The frontend lives on its own origin, `https://url-app.sanzero.me`, so the browser asks before its API calls (a preflight `OPTIONS` without the token) and lets the page read a response only when the API allows it.
 
 - **Answered before authentication.** Spring Security's `CorsFilter` runs ahead of rate limiting and the JWT check, answers the preflight itself, and adds the CORS headers before any later filter writes a `401` or `429` — so the frontend can read those errors and their `Retry-After`.
 - **Exact origins only**, from `app.cors.allowed-origins`: empty by default (no cross-origin access at all), pinned to the frontend in `docker-compose.prod.yaml`, `http://localhost:5173` locally through `.env`. A wildcard, a missing scheme or a trailing slash stops the app at startup. Credentials are allowed (the refresh-token cookie), so a pattern such as `https://*.sanzero.me` would let any compromised subdomain read the API with the user's cookie.
@@ -289,7 +291,7 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 
 ## Scope and known limitations
 
-- **Open redirect**: anyone who can register can create links, and so can anyone at all while anonymous creation is enabled. Both are off by default (`app.registration.enabled`, `app.anonymous-links.enabled`) and closed on the live site. Destinations are restricted to `http`/`https` but not screened for malicious sites (no blocklist, no warning page). Anonymous abuse is bounded rather than prevented: a link lives at most 24 hours, one IP (an IPv6 /64) can create at most 29 a day and the whole site 120, and a reported link is taken down by hand ([`docs/deploy.md`](docs/deploy.md#take-down-a-link)). Checking each new destination against a threat-intelligence service such as Google Safe Browsing is the likely next step.
+- **Open redirect**: anyone who can register can create links, and so can anyone at all while anonymous creation is enabled. Both are off by default (`app.registration.enabled`, `app.anonymous-links.enabled`); the live site keeps registration closed and anonymous creation open. Destinations are restricted to `http`/`https` but not screened for malicious sites (no blocklist, no warning page). Anonymous abuse is bounded rather than prevented: a link lives at most 24 hours, one IP (an IPv6 /64) can create at most 29 a day and the whole site 120, and a reported link is taken down by hand ([`docs/deploy.md`](docs/deploy.md#take-down-a-link)). Checking each new destination against a threat-intelligence service such as Google Safe Browsing is the likely next step.
 - **Shared domain**: short links live on a subdomain of a personal domain. If an anonymous link is used for phishing and a blocklist flags the domain, other services on it may be flagged too. A domain used only for short links would contain that; but moving means the old links must keep working on the old domain, so the move waits until the domain is first flagged.
 - **Single instance**: rate-limit buckets and the site-wide anonymous quota live in memory, so limits are per instance — a second instance would double them.
 - **Operations**: one VM and manual deploys; backups (continuous WAL archiving plus a daily full backup) and alerts exist, but no metrics or dashboards ([`docs/deploy.md`](docs/deploy.md#known-gaps)).

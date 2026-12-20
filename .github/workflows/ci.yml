@@ -35,6 +35,7 @@ jobs:
             echo DB_PASSWORD=smoke
             echo "JWT_SECRET=$(openssl rand -base64 32)"
             echo APP_REGISTRATION_ENABLED=true
+            echo APP_ANONYMOUS_LINKS_ENABLED=true     # smoke 第 7 步的匿名建立；沒有它是 401
           } > .env
       - name: Start the stack
         run: docker compose up -d --build --wait

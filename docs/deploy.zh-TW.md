@@ -106,7 +106,7 @@ compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少�
 
 註冊開關不在 `.env` 裡：`docker-compose.prod.yaml` 寫死了 `APP_REGISTRATION_ENABLED: "false"`，所以不管 VM 的 `.env` 寫什麼，註冊都是關的（app 自己的預設也是關）。要暫時重新開放，就改那一行、`scp` 上去，再跑 `docker compose up -d --wait`。改之前先看 B-17：能註冊的人就能在這個網域上建立轉址。
 
-匿名建立也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_ANONYMOUS_LINKS_ENABLED`，不管 VM 的 `.env` 寫什麼（app 自己的預設是關）。要打開，就開一個改那一行的 pull request；要緊急關掉，見[關閉匿名建立](#關閉匿名建立)。
+匿名建立也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_ANONYMOUS_LINKS_ENABLED: "true"`（P5-07 起打開），不管 VM 的 `.env` 寫什麼（app 自己的預設是關）。要緊急關掉，見[關閉匿名建立](#關閉匿名建立)；要重新打開，就開一個改那一行的 pull request。
 
 前端的來源也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"`（app 自己的預設是不允許任何跨來源請求）。只有前端換網址時才改它，而且只寫確切來源：萬用字元或結尾的 `/` 會讓 app 啟動失敗，`localhost` 永遠不能出現在這裡。
 
@@ -160,14 +160,14 @@ curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/hello     # 302
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth/register \
   -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
-  -H 'Content-Type: application/json' -d '{"originalUrl":"https://example.com/deploy-check"}'           # 401
+  -H 'Content-Type: application/json' -d '{}'                                                         # 400
 curl -s -o /dev/null -w '%{http_code}\n' https://url-app.sanzero.me/login                               # 200
 curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'content-security-policy|strict-transport|nosniff'   # 3
 ```
 
 要用 GET，不要用 `curl -I`：安全規則對短碼只放行 GET，HEAD 請求會拿到 `401`（B-18）。最後兩行經過 Cloudflare 檢查前端：頁面本身，和它的三個安全 header——少了一個 header 畫面上看不出來，只有檢查抓得到。部署前端之後，還要用 Chrome 打開 <https://url-app.sanzero.me>，DevTools → Console 篩選 `Refused`，登入、打開到期時間選單、建立一條連結：CSP 擋到東西只會出現在那裡。如果註冊那條回 `201`，代表註冊是開著的，而且剛剛建立了一個帳號——先查出原因，再到 psql 刪掉它（怎麼連線見[下架一條連結](#下架一條連結)）：`DELETE FROM users WHERE email = 'deploy-check@example.com';`。
 
-最後一條是同樣的檢查，對象換成匿名連結：正式站的匿名建立是關的（B-19）。回 `201` 代表匿名建立是開著的——VM 上的檔案和 `main` 寫的不一樣了，而且這條檢查剛剛建了一條連結。先照[關閉匿名建立](#關閉匿名建立)的第 1 步關掉（它會在重建 app 之前先把建立紀錄存下來），再查 VM 為什麼和 `main` 不同；然後下架那條連結（[下架一條連結](#下架一條連結)）：〈匿名連結：列出來、找出建立者〉的查詢會列出它的短碼，它的 `original_url` 是 `https://example.com/deploy-check`。正式站打開匿名建立之後，這條檢查要跟著改：那時回 `201` 會讓每次部署都留下一條連結。
+最後一條是同樣的檢查，對象換成匿名連結：正式站的匿名建立是開的（P5-07），這條檢查不建立連結就能確認。沒帶 `Authorization` header、body 是空的請求會通過安全規則、停在驗證，所以回 `400`（`/problems/validation-error`）代表匿名建立開著、沒有寫入任何資料。回 `401` 代表它是關的：除非是刻意關掉的（[關閉匿名建立](#關閉匿名建立)，那時 `main` 也寫著關），否則就是 VM 上的檔案和 `main` 寫的不一樣了——查出原因。這裡絕不要送有效的 body：回 `201` 會讓每次部署都留下一條連結。每跑一次會用掉你這個位址的 1 個匿名額度（5 個，每小時補 1 個）。
 
 這幾條只檢查 CI 看不到的部分：Cloudflare、origin 憑證、正式環境的 override 和 VM。完整的主要流程已經在 CI 對這個 commit 跑過（`image` 會等 `smoke`），而且不能在這裡跑：正式環境關閉了註冊，`scripts/smoke.sh` 會停在第 1 步、回 `403`；就算註冊開著，每跑一次也會在正式資料庫留下一個帳號和一條連結。
 
@@ -391,13 +391,13 @@ install -m 600 /dev/null .env && nano .env
 
 - `DB_NAME` 和 `DB_USER` 是 `urlshortener`，也就是還原出來的資料庫用的；`DB_PASSWORD` 是新的（第 5 步設定）。
 - `JWT_SECRET` 是新的。所有 access token 因此失效；refresh token 是拿資料庫比對、不經過這個 secret，所以第 6 步要撤銷它們。
-- **演練：** 另外把 `BACKUP_BUCKET` 和 `VAULT_BUCKET` 設成臨時 bucket，臨時 token 同時填進 `BACKUP_R2_*` 和 `VAULT_R2_*`，再加一個打開註冊的 override，給 `scripts/smoke.sh` 用。它只存在這台 VM 上：絕不複製到正式環境。用 `printf` 寫：貼上的 heredoc 可能被吃掉行首的空白，YAML 就會把 `app:` 讀成和 `services:` 同一層。
+- **演練：** 另外把 `BACKUP_BUCKET` 和 `VAULT_BUCKET` 設成臨時 bucket，臨時 token 同時填進 `BACKUP_R2_*` 和 `VAULT_R2_*`，再加一個打開註冊和匿名建立的 override，給 `scripts/smoke.sh` 用。它只存在這台 VM 上：絕不複製到正式環境。用 `printf` 寫：貼上的 heredoc 可能被吃掉行首的空白，YAML 就會把 `app:` 讀成和 `services:` 同一層。
 
 ```bash
 # VM，只有演練需要
 printf '%s\n' \
-  '# Rehearsal VM only: opens registration for scripts/smoke.sh. Never copy to production.' \
-  'services: {app: {environment: {APP_REGISTRATION_ENABLED: "true"}}}' \
+  '# Rehearsal VM only: opens registration and anonymous links for scripts/smoke.sh. Never copy to production.' \
+  'services: {app: {environment: {APP_REGISTRATION_ENABLED: "true", APP_ANONYMOUS_LINKS_ENABLED: "true"}}}' \
   > docker-compose.rehearsal.yaml
 # .env 裡：
 # COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml:docker-compose.rehearsal.yaml
@@ -495,7 +495,7 @@ nginx 不會顯示 `(healthy)`：它沒有設 health check，而且要等 app he
 
 **9. 檢查。**
 
-- **演練：** 在 VM 上跑 `bash scripts/smoke.sh`（預設打 `http://127.0.0.1`，也就是 nginx 的 port 80）：十四行 `ok`，最後四行是前端。它來自 `main`，所以和部署中的 image 對得上。再拿下架紀錄裡的一個 code：`curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` 應該回 `410`。下架紀錄是空的話，在演練前至少一小時先下架一條自己的測試連結，讓它被封存。
+- **演練：** 在 VM 上跑 `bash scripts/smoke.sh`（預設打 `http://127.0.0.1`，也就是 nginx 的 port 80）：十六行 `ok`，最後四行是前端。它來自 `main`，所以和部署中的 image 對得上。再拿下架紀錄裡的一個 code：`curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` 應該回 `410`。下架紀錄是空的話，在演練前至少一小時先下架一條自己的測試連結，讓它被封存。
 - **真的還原：** 絕不跑 `smoke.sh`（註冊是關的；每跑一次都會寫入一個帳號和一條連結）。先把 Elastic IP 轉到新機器上（EC2 → Elastic IPs → Associate）；DNS 不用改。接著跑[部署新版](#部署新版)的第 5 步，再加一個你知道已經停用的 code（`410`）。
 - 不論哪一種，已經停用的 code 回 `302` 代表漏了一步：`SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` 如果是 `f`，是 Redis 沒清（第 7 步）；如果是 `t`，是下架紀錄沒重放（第 6 步）。
 
@@ -816,6 +816,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **保留策略很簡單：** 7 份每天的完整備份，加上 14 天的 vault 副本；更舊的都沒有（沒有每週、每月的分層）。
 - **手動部署：** 開一個改 `docker-compose.versions.yaml` 的 pull request，再手動 `scp` 和 `up`（B-15）。
 - **只有一個 instance：** 每次部署、重開機都會短暫中斷；限流額度存在記憶體裡（B-02）。
-- **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。正式站的註冊和匿名建立都是關的，所以目前只有管理者自己的帳號能建立連結。前端沒登入時的首頁仍然顯示匿名建立表單，在匿名連結開啟（P5-07）之前，正式站對它回 `401`。
+- **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。正式站的註冊是關的，但匿名建立是開的（P5-07）：任何人都能建立連結，最多存活 24 小時，受每個位址的上限（一天 29 條）和全站額度（任何 24 小時 120 條）限制。被檢舉的連結靠人工下架（[下架一條連結](#下架一條連結)）。
 - **log 只存在容器裡：** 容器重建時，它的 log 就跟著消失，也沒有把 log 送到別處——app 的 log 從上一次部署才開始。
 - **沒有管理工具：** 下架別人的連結、封鎖帳號都只能手動操作——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。還沒有停權狀態（B-25）。

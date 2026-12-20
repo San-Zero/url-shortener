@@ -11,7 +11,7 @@ services:
     image: !reset null   # 版本只寫在 docker-compose.versions.yaml；少了它 compose 會拒絕啟動，不會退回本機的 :dev
     environment:
       APP_REGISTRATION_ENABLED: "false"   # B-17：寫死在 git 裡，不靠 VM 的 .env；要打開之前先看 B-17
-      APP_ANONYMOUS_LINKS_ENABLED: "false"   # B-19：同上，寫死在 git；打開要開 PR，緊急關閉的步驟見 docs/deploy.md
+      APP_ANONYMOUS_LINKS_ENABLED: "true"   # B-19：同上，寫死在 git；P5-07 打開。緊急關閉見 docs/deploy.md 的 Turn off anonymous links，那裡的 sed 比對這一行的寫法
       APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"   # P5-01：前端的來源，寫死在 git；只寫確切來源，不要加萬用字元或 localhost
   frontend:
     logging: *logging
