@@ -5,7 +5,7 @@ set -euo pipefail
 BASE=${1:-http://127.0.0.1}
 body=$(mktemp)
 jar=$(mktemp)   # curl 的 cookie 檔：login 寫入 refresh cookie，之後的 refresh／logout 從這裡送出
-headers=$(mktemp)   # curl -D 寫入的回應 header（第 7 段檢查前端的安全 header）
+headers=$(mktemp)   # curl -D 寫入的回應 header（第 8 段檢查前端的安全 header）
 trap 'rm -f "$body" "$jar" "$headers"' EXIT
 CSRF='X-CSRF-Protection: 1'   # login／refresh／logout 沒帶它就是 401（SecurityConfig）
 COOKIE=__Host-refresh_token
@@ -65,7 +65,16 @@ expect 204 "logout" -X POST "$BASE/api/auth/logout" -b "$jar" -c "$jar" -H "$CSR
 expect 401 "refresh after logout" -X POST "$BASE/api/auth/refresh" \
   -b "$COOKIE=$REFRESH" -H "$CSRF"
 
-# 7. The frontend: nginx hands url-app.sanzero.me to the frontend container
+# 7. Create a link anonymously (no Authorization header), then follow it
+# 開關（APP_ANONYMOUS_LINKS_ENABLED）關著是 401。匿名額度每個 IP 每小時只補 1 個：一小時內跑第 6 次是 429，
+# docker compose restart app 會清空（額度只存在記憶體）
+expect 201 "anonymous create" -X POST "$BASE/api/urls" \
+  -H 'Content-Type: application/json' \
+  -d '{"originalUrl":"https://example.com/anonymous"}'
+CODE=$(jq -r .shortCode "$body")
+expect 302 "anonymous redirect" "$BASE/$CODE"
+
+# 8. The frontend: nginx hands url-app.sanzero.me to the frontend container
 # 安全 header 寫在 frontend/nginx.conf：CSP 改了，這裡要一起改
 CSP="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://url.sanzero.me; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
