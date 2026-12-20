@@ -1,7 +1,7 @@
-# 📚 學習筆記：部署前端到 url-app.sanzero.me（進行中）
+# 📚 學習筆記：部署前端到 url-app.sanzero.me
 
-> **學習日期：** 2026-12-19 起
-> **涵蓋主題：** P5-06——託管方式（Step 1）、`frontend` 容器（Step 2）、前面 nginx 的 server block（Step 3）、CSP 與安全 header（Step 4）、CI 推 `frontend` image（Step 5）；之後：DNS 與憑證、部署、runbook
+> **學習日期：** 2026-12-19 – 2026-12-20
+> **涵蓋主題：** P5-06——託管方式（Step 1）、`frontend` 容器（Step 2）、前面 nginx 的 server block（Step 3）、CSP 與安全 header（Step 4）、CI 推 `frontend` image（Step 5）、上線（Step 6）、runbook 與監控（Step 7）
 > **學習者程度：** Intermediate
 
 ---
@@ -56,6 +56,11 @@
 | `type=gha` | Buildx 的 GitHub Actions 快取 | 把 image 的每一層存進 GitHub Actions 的快取，下次 build 沒變的層直接用 | §5 |
 | scope | 快取的名字 | `type=gha` 快取物件的鍵，預設 `buildkit`；同名就互相覆蓋 | §5 |
 | actionlint／shellcheck | — | 檢查 GitHub workflow 語法的工具；shellcheck 是它內建、檢查 `run:` 裡 shell 腳本的工具 | §5 |
+| 不相容的改動 | breaking change | 舊的用戶端照原本的方式呼叫會壞掉的改動（P5-02：refresh token 不再出現在 body） | §6 |
+| CSR | Certificate Signing Request，憑證簽署請求 | 申請憑證時交給 CA 的檔案，裡面有公鑰和名字 | §6 |
+| 撤銷 | revoke | 讓 CA 宣告某張憑證不再可信；Cloudflare 撤銷後就不接受 origin 用它 | §6 |
+| `--resolve` | curl 選項 | 指定某個名字要連到哪個 IP，不查 DNS；DNS 還沒設好時用來先測 | §6 |
+| BCrypt | — | 專門存密碼的雜湊函式，故意算得慢；資料庫裡存的是雜湊，不是密碼 | §6 |
 
 ---
 
@@ -319,4 +324,131 @@ cache-to: type=gha,mode=max,scope=frontend
 
 ---
 
-*此筆記由 Backend Tutor（Socratic Teaching Session）生成；任務完成時補齊主題關聯圖、下一步與附錄。*
+## 6. 上線（Step 6）
+
+---
+
+**核心概念**
+上線的每一步都要讓 `url.sanzero.me` 保持可用：先換憑證（舊設定、新憑證），再一次把 compose、nginx 設定和 `frontend` image 一起放上 VM，最後才加 DNS，讓使用者看得到 `url-app`。
+
+**運作原理**
+- `proxy_pass http://frontend:8080` 的名字在 nginx **啟動時**解析。`frontend` 不存在 → `[emerg] host not found` → 整個 nginx 起不來，連 `url.sanzero.me` 一起掛。所以 VM 上先 `up -d --wait frontend`，再 `nginx -t`，最後才重建 nginx。
+- `docker-compose.prod.yaml` 的 `frontend` 用 `!reset null` 清掉 build 和 image：`versions.yaml` 沒有 `frontend` 那行時 compose 拒絕啟動，不會去找本機的 `:dev`。
+- 兩個 PR：程式碼 PR（產生 image 和 digest）→ 部署 PR（只改 `versions.yaml`）。digest 在 image 推上去之前不存在，所以不能合成一個。
+- 換憑證：新憑證先在 VM 上用 `s_client` 確認 nginx 真的在用，再從外面確認 Cloudflare 接受，最後才撤銷舊的。順序反了，撤銷的瞬間就是 526。
+- 在子目錄跑 `docker compose`：compose 往上找到 `docker-compose.yaml`，但 `.env` 的 `COMPOSE_FILE` 沒套用，只用 base 檔。`nginx -t` 照樣 successful，但根本沒檢查到 TLS。
+- 驗收先看提示字元：同一段指令在筆電和 VM 上跑，結果完全不同。
+
+**實際應用**
+
+```
+6-1 prod.yaml: frontend build/image !reset null      (repo)
+6-2 PR #43 code -> main -> image + frontend-image     (sha-2cef2e2 + digests)
+6-3 new Origin CA cert (url, url-app) -> VM -> s_client -> readyz -> revoke old
+6-4 PR #44 versions.yaml -> scp compose + nginx conf
+    VM: pull app frontend -> up frontend -> nginx -t -> up -> recreate nginx
+    VM: curl --resolve url-app.sanzero.me:443:127.0.0.1 -> 200 + 3 headers
+6-5 DNS A url-app (Proxied) -> dig shows Cloudflare IPs -> 200 / 301 / headers
+6-6 Chrome: no "Refused", CORS preflight, __Host- cookie, F5 keeps login
+```
+
+```bash
+# 忘記密碼（沒有重設功能、註冊關著）：先把新密碼存進密碼管理器
+docker run --rm -it httpd:2.4-alpine htpasswd -nBC 12 ""   # 去掉開頭的 ":"
+# VM，~/url-shortener：docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+# BEGIN;
+# UPDATE users SET password_hash = '$2y$12$…'
+#   WHERE email = lower('…') AND password_hash NOT LIKE '!disabled%'   -- 不要順手解鎖被停用的帳號
+#   RETURNING id, email;      -- 剛好 1 列 → COMMIT；其他 → ROLLBACK
+# 還原到重設之前的時間點時，舊雜湊會回來 → 還原後重做一次
+```
+
+**設計權衡**
+
+| 做法 | 接受了什麼 |
+|------|-----------|
+| 先換憑證、再部署、最後 DNS | 步驟多、要跑好幾次驗證；換來每一步 `url.sanzero.me` 都不中斷，出錯時只退一步 |
+| 撤銷舊憑證提前到 6-3 結尾 | 撤銷後沒有舊憑證可退；所以撤銷前一定先從外面確認新憑證被接受 |
+| 這次部署一併帶上 B-04、P5-01、P5-02 | 一次換很多東西；但前端沒有 P5-01（CORS）和 P5-02（cookie）就不能用 |
+
+**常見誤解**
+- ❌ 誤解：只上新的 `default.conf`，`frontend` 還不在，壞的只有 `url-app`。
+- ✅ 正解：名字在啟動時解析，解析失敗整個 nginx 退出，所有網站都掛。
+- ❌ 誤解：`nginx -t` 通過就代表設定沒問題。
+- ✅ 正解：要看它檢查的是哪一份設定；在子目錄跑時連 TLS 都沒掛進去。
+- ❌ 誤解：`readyz` 回 UP 就代表換上了新憑證。
+- ✅ 正解：舊憑證也有 `url.sanzero.me`，分不出來；要用 `s_client` 看名字清單。
+
+**一句話記憶法**
+> 先讓新東西存在，再讓別人依賴它，最後才讓使用者看到它——每一步都先看提示字元。
+
+---
+
+## 7. runbook 與監控（Step 7）
+
+---
+
+**核心概念**
+這次上線學到的順序和地雷，寫進 `docs/deploy.md` 和 `docs/deploy.zh-TW.md`；再加一個從外部檢查前端的監控，因為 `/readyz` 看不到前端那條路。
+
+**運作原理**
+- 前端在 nginx 前面另有一條路（`url-app` 的 server block → `frontend` 容器）。這條路斷了，`/readyz` 照樣回 200。
+- frontend 容器停掉時，nginx 會一直等舊的位址到逾時，不會立刻回 502（導師在本機實測：5 秒內沒有回應）。UptimeRobot 等不到回應，一樣算 Down。
+- runbook 寫的是「出事時照著做」的事：每個 compose 指令都在 `~/url-shortener` 跑、轉發的服務先啟動再跑 `nginx -t`、先換憑證再撤銷、app 不能退到 `sha-2cef2e2` 之前。
+
+**設計權衡**
+
+| 決策 | 選了 | 接受了什麼 | 否決 |
+|------|------|-----------|------|
+| 前端監控 | 1 UptimeRobot `HEAD https://url-app.sanzero.me/` 每 5 分鐘 | VM 掛掉時收到兩封信 | 2 只靠 `/readyz`（前端那條路的四種故障都要等使用者回報） |
+| 忘記密碼 | 2 不寫進 runbook，查本筆記 §6 | 還原演練照 runbook 做，不會想到翻筆記 | 1 runbook 一節（導師推薦）、3 email 重設功能（另一個任務的規模） |
+
+**常見誤解**
+- ❌ 誤解：`/readyz` 綠的，整個網站就是好的。
+- ✅ 正解：`/readyz` 只走 `url.sanzero.me` → app 那條路；每個使用者會打開的主機名稱都要有自己的外部檢查。
+
+**一句話記憶法**
+> 一個網址一個監控；出過一次錯的順序，寫進出事時會打開的那份文件。
+
+---
+
+## 8. 主題關聯圖
+
+```mermaid
+flowchart LR
+    P501["P5-01 CORS<br/>allow url-app origin"] --> S6
+    P502["P5-02 refresh cookie<br/>__Host-, CSRF header"] --> S6
+    P505["P5-05 / P5-05a<br/>pages and look"] --> S2
+    S1["Step 1 hosting:<br/>VM nginx + frontend container"] --> S2["Step 2 frontend image<br/>non-root nginx, SPA fallback, cache"]
+    S2 --> S3["Step 3 url-app server block<br/>first block = default"]
+    S2 --> S4["Step 4 CSP + nosniff + HSTS<br/>in the frontend image"]
+    S3 --> S5
+    S4 --> S5["Step 5 CI frontend-image<br/>needs frontend + smoke"]
+    S5 --> S6["Step 6 go live:<br/>cert, deploy, DNS, Chrome"]
+    S6 --> S7["Step 7 runbook + monitor"]
+    S6 --> P507["P5-07 turn on<br/>anonymous links"]
+```
+
+---
+
+## 9. 建議的下一步
+
+1. **實作（下一個 P-task）：** P5-07——在正式站打開 B-19 的匿名連結。前端已經上線，沒登入時的首頁表單現在會被正式站回 401。
+2. **閱讀：** MDN〈Content Security Policy (CSP)〉；Cloudflare 文件〈Origin CA certificates〉。
+3. **思考：** 前端和 app 是分開部署的兩個 image。如果有一天 API 做了不相容的改動，要怎麼安排兩邊的部署順序，才不會有一段時間前端呼叫到它不認得的 API？
+
+---
+
+## 附錄：查證紀錄
+
+- **版本：** nginx 1.30.8／1.30.9（alpine）、Node 26、pnpm 12.28.0、Spring Security 7.1.3（`BCryptPasswordEncoder(12)`）、Docker Buildx `type=gha` 快取。
+- **導師查證：**
+  - scratchpad：nginx server 選擇順序（四種 Host 全進第一塊）、非 root nginx 的暫存目錄、`add_header` 繼承（1.30.9）、`docker-compose.prod.yaml` 缺少 `frontend` image 時的錯誤訊息。
+  - scratchpad：`htpasswd -nBC 12` 產生的 `$2y$` 雜湊，`BCryptPasswordEncoder(12).matches` 正確密碼 `true`、錯誤密碼 `false`。
+  - 本機 stack：`HEAD /`（Host `url-app`）200；frontend 停掉時 5 秒內 `000`、`/readyz` 照樣 200（實驗後已重新啟動 frontend）。
+  - 文件：Docker〈GitHub Actions cache〉（scope 預設 `buildkit`，多個 image 會互相覆蓋）；Cloudflare Origin CA（Full (strict) 要求名字相符，否則 526；已簽出的憑證不能追加名字）。
+- **學習者實測（正式站，2026-12-20）：** PR #43（`2cef2e2`）五個 job 全綠；新憑證 SAN `url-app`＋`url`、到期 2041-12-16，`s_client` 確認 nginx 換上新憑證後才撤銷舊的；PR #44（`7ad1220`）部署後 app、frontend 都是 `sha-2cef2e2`，postgres／redis 沒動；runbook 第 5 步四項全過；`url-app` 經 Cloudflare：200、http → 301、三個 header；Chrome 七項（無 `Refused`、CORS preflight、`__Host-` cookie、F5 保持登入、建立＋選單、轉址＋統計、停用＋登出）全部如預期；UptimeRobot `url-shortener frontend` 綠。
+
+---
+
+*此筆記由 Backend Tutor（Socratic Teaching Session）生成。*

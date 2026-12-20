@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](deploy.zh-TW.md)
 
-How the live service at **<https://url.sanzero.me>** is built, deployed and operated. Decisions and their reasoning are in the learning notes [`docs/learning/P4-06-cloud-vm-deployment.md`](learning/P4-06-cloud-vm-deployment.md) (deployment) and [`docs/learning/B-16-backups-and-monitoring.md`](learning/B-16-backups-and-monitoring.md) (backups, restore, monitoring).
+How the live service is built, deployed and operated: the API and short links at **<https://url.sanzero.me>**, the frontend at **<https://url-app.sanzero.me>**. Decisions and their reasoning are in the learning notes [`docs/learning/P4-06-cloud-vm-deployment.md`](learning/P4-06-cloud-vm-deployment.md) (deployment), [`docs/learning/B-16-backups-and-monitoring.md`](learning/B-16-backups-and-monitoring.md) (backups, restore, monitoring) and [`docs/learning/P5-06-deploy-frontend.md`](learning/P5-06-deploy-frontend.md) (the frontend).
 
 ## Topology
 
@@ -14,12 +14,14 @@ flowchart LR
 
     subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP 15.134.22.31"]
         sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP only"}}
-        nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto"]
+        nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto<br/>routes by Host"]
+        frontend["frontend<br/>nginx (non-root) + built app<br/>CSP · SPA fallback"]
         app["Spring Boot app<br/>image pinned in docker-compose.versions.yaml"]
         pg[("PostgreSQL 16 + pgBackRest<br/>image pinned in docker-compose.versions.yaml")]
         redis[("Redis 7")]
         timers["systemd timers<br/>backup 20:00 UTC · health every 30 min"]
-        sg --> nginx -- "HTTP :8080" --> app
+        sg --> nginx -- "url.sanzero.me<br/>HTTP :8080" --> app
+        nginx -- "url-app.sanzero.me<br/>HTTP :8080" --> frontend
         app --> pg
         app --> redis
     end
@@ -27,9 +29,10 @@ flowchart LR
     cf -- "HTTPS :443<br/>Full (strict)" --> sg
 
     gha["GitHub Actions<br/>ubuntu-24.04-arm"]
-    ghcr[("GHCR<br/>url-shortener · url-shortener-postgres")]
+    ghcr[("GHCR<br/>url-shortener · url-shortener-frontend<br/>url-shortener-postgres")]
     gha -- "push sha-&lt;short sha&gt;, latest" --> ghcr
     ghcr -. "docker pull" .-> app
+    ghcr -. "docker pull" .-> frontend
 
     repo[("R2 url-shortener-backup<br/>pgBackRest repo, encrypted")]
     vault[("R2 url-shortener-vault<br/>copies · bucket lock 14 days")]
@@ -37,20 +40,21 @@ flowchart LR
     repo -. "rclone copy after each backup" .-> vault
 
     hc["Healthchecks.io<br/>daily-backup · vm-health"]
-    ur["UptimeRobot<br/>HEAD /readyz every 5 min"]
+    ur["UptimeRobot<br/>HEAD /readyz · HEAD url-app /<br/>every 5 min"]
     timers -- "pings" --> hc
     ur --> cf
 ```
 
 | Layer | What it does | Where it is configured |
 |---|---|---|
-| Cloudflare | DNS `url` → A `15.134.22.31`, proxied (orange cloud); SSL/TLS mode **Full (strict)** (zone-wide); Always Use HTTPS | Cloudflare dashboard, zone `sanzero.me` |
+| Cloudflare | DNS `url` and `url-app` → A `15.134.22.31`, both proxied (orange cloud); SSL/TLS mode **Full (strict)** (zone-wide); Always Use HTTPS | Cloudflare dashboard, zone `sanzero.me` |
 | Security group | Inbound 443 only from prefix list `cloudflare-ipv4` (`pl-051a9337dff8b52a4`, 15 of max 20 entries); 22 only from the admin's IP | AWS console → EC2 → Security Groups |
-| nginx | Terminates TLS (Origin CA certificate for `url.sanzero.me`, valid to 2041); trusts `CF-Connecting-IP` only from Cloudflare ranges; overwrites `X-Forwarded-For` and `X-Forwarded-Proto` | `docker/nginx/default.conf`, `docker/nginx/cloudflare-realip.conf`, `docker/nginx/tls.conf` |
+| nginx | Terminates TLS (one Origin CA certificate for `url.sanzero.me` and `url-app.sanzero.me`, valid to 2041-12-16); trusts `CF-Connecting-IP` only from Cloudflare ranges; overwrites `X-Forwarded-For` and `X-Forwarded-Proto`. Routes by `Host`: `url-app.sanzero.me` goes to the frontend, everything else to the app — the app's server block must stay first, because a request that matches no name goes to the first block | `docker/nginx/default.conf`, `docker/nginx/cloudflare-realip.conf`, `docker/nginx/tls.conf` |
+| frontend | The built React app, served by nginx running as the `nginx` user: `index.html` for unknown paths, 404 for missing `/assets/` files, hashed assets cached for a year. Sends the Content-Security-Policy, `nosniff` and HSTS — they ship with the code and roll back with it. The API address is fixed at build time (`https://url.sanzero.me`); publishes no port | `frontend/Dockerfile`, `frontend/nginx.conf`, `frontend/.env.production` (baked into the image) |
 | app | Trusts `X-Forwarded-*` only from private-network peers (`server.forward-headers-strategy: native`); publishes no port | `application.yaml` (baked into the image) |
-| Compose | Production override: no build, no published PostgreSQL/Redis ports, 443 published, log rotation, WAL archiving. The two GHCR images (tag + digest) live in a file of their own, so a deploy changes one line | `docker-compose.yaml` + `docker-compose.prod.yaml` + `docker-compose.versions.yaml` |
+| Compose | Production override: no build, no published PostgreSQL/Redis ports, 443 published, log rotation, WAL archiving. The three GHCR images (tag + digest) live in a file of their own, so a deploy changes a line or two | `docker-compose.yaml` + `docker-compose.prod.yaml` + `docker-compose.versions.yaml` |
 | Backups | pgBackRest in the PostgreSQL image: WAL archived at least hourly, a full backup daily, 7 kept, encrypted before upload to R2 `url-shortener-backup`; each backup is then copied to the locked R2 `url-shortener-vault` | `docker/postgres/Dockerfile`, `docker-compose.prod.yaml`, `ops/backup/`, Cloudflare dashboard → R2 |
-| Monitoring | UptimeRobot checks `/readyz` from outside; the VM reports to Healthchecks.io, which alerts when a report fails or never arrives | UptimeRobot and Healthchecks.io dashboards, `ops/backup/` |
+| Monitoring | UptimeRobot checks `/readyz` and the frontend from outside; the VM reports to Healthchecks.io, which alerts when a report fails or never arrives | UptimeRobot and Healthchecks.io dashboards, `ops/backup/` |
 
 ## The VM
 
@@ -63,7 +67,7 @@ flowchart LR
 ~/url-shortener/
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
-├── docker-compose.versions.yaml   # production-only versions: app, postgres, rclone; tag@digest
+├── docker-compose.versions.yaml   # production-only versions: app, frontend, postgres, rclone; tag@digest
 ├── .env                     # VM only, -rw-------; never copied from a laptop
 ├── deploy-history.log       # no longer written (December 2026): the git history of docker-compose.versions.yaml replaced it
 ├── docker/
@@ -88,7 +92,7 @@ Outside that directory: copies of the four unit files in `/etc/systemd/system/`,
 
 | Variable | Meaning |
 |---|---|
-| `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml` | Plain `docker compose …` reads all three files, the systemd scripts included. Without the third one compose stops: `service "postgres" has neither an image nor a build context specified` |
+| `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml` | Plain `docker compose …` reads all three files, the systemd scripts included. Without the third one compose stops: `service "postgres" has neither an image nor a build context specified`. **Run every `docker compose` command from `~/url-shortener`:** from a subdirectory (`docker/nginx/certs`, say) compose finds `docker-compose.yaml` upstairs but not this setting, falls back to the base file and its `:dev` images, and `nginx -t` passes without the TLS files mounted |
 | `DB_NAME`, `DB_USER` | `urlshortener`. They name the database and the role inside the data directory, so a restored database needs the same ones |
 | `DB_PASSWORD` | Generated on the VM (`openssl rand -base64 24`) |
 | `JWT_SECRET` | Generated on the VM (`openssl rand -base64 32`); different from every other environment, so tokens never cross environments |
@@ -108,10 +112,10 @@ The frontend's origin is pinned the same way: `docker-compose.prod.yaml` sets `A
 
 ## Deploy a new version
 
-A deploy is a pull request that changes one line of `docker-compose.versions.yaml`. Once it is merged, `main` says what production runs, and a restore can rebuild production from `main` alone. Before December 2026 the version lived only in the VM's `.env`: the 2026-11-30 rehearsal took the newest image instead, two weeks ahead of production.
+A deploy is a pull request that changes the `app:` or `frontend:` line of `docker-compose.versions.yaml`, or both. Once it is merged, `main` says what production runs, and a restore can rebuild production from `main` alone. Before December 2026 the version lived only in the VM's `.env`: the 2026-11-30 rehearsal took the newest image instead, two weeks ahead of production.
 
-1. Merge the change into `main`. CI runs `test` and `smoke` (`scripts/smoke.sh` against a fresh Compose stack); only when both pass does `image` build on an ARM runner and push `ghcr.io/san-zero/url-shortener:sha-<first 7 chars of the merge commit>` and `latest`.
-2. Check that the `image` job is green. The run's **Summary** shows *Deploy values*: the `image:` line for `docker-compose.versions.yaml`. Copy it from there — never look the digest up from the tag later: a GHCR tag can be pushed again (a re-run of the job, a stolen account), a digest cannot. Never `latest`.
+1. Merge the change into `main`. CI runs `test` and `smoke` (`scripts/smoke.sh` against a fresh Compose stack); only when both pass does `image` build on an ARM runner and push `ghcr.io/san-zero/url-shortener:sha-<first 7 chars of the merge commit>` and `latest`. In parallel, `frontend-image` waits for `frontend` and `smoke` and pushes `ghcr.io/san-zero/url-shortener-frontend` with the same tags. Both run on every merge, whatever changed.
+2. Check that the `image` and `frontend-image` jobs are green. The run's **Summary** shows two *Deploy values*, one per job: the `image:` lines for `docker-compose.versions.yaml`. Deploy the frontend line only if the merge changed something under `frontend/`, and the app line only if it changed the backend. Copy it from there — never look the digest up from the tag later: a GHCR tag can be pushed again (a re-run of the job, a stolen account), a digest cannot. Never `latest`.
 3. The deploy pull request. `dev` must hold nothing but this one commit, or `main` would get code that is not in the image:
 
 ```bash
@@ -119,9 +123,9 @@ A deploy is a pull request that changes one line of `docker-compose.versions.yam
 git fetch
 git switch dev && git pull
 git log --oneline origin/main..dev      # must print nothing: everything on dev is already in main
-# in docker-compose.versions.yaml, replace the app: image line with the line from the Summary
+# in docker-compose.versions.yaml, replace the app: and/or frontend: image line with the line from the Summary
 git add docker-compose.versions.yaml
-git commit -m "chore(deploy): app sha-NEWSHA"
+git commit -m "chore(deploy): app sha-NEWSHA"      # or: frontend sha-NEWSHA, app and frontend sha-NEWSHA
 git push
 ```
 
@@ -138,15 +142,15 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31
 ```bash
 # VM
 cd ~/url-shortener
-docker compose config --images | grep ghcr       # the app and postgres lines of docker-compose.versions.yaml
-docker compose pull app
-docker compose up -d --wait                       # recreates the app only (~20-30 s of downtime)
-docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep app   # the image line from step 2, (healthy)
+docker compose config --images | grep ghcr       # the app, frontend and postgres lines of docker-compose.versions.yaml
+docker compose pull app frontend
+docker compose up -d --wait                       # recreates what changed: the app ~20-30 s of downtime, the frontend a second or two
+docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(app|frontend) '   # the image lines from step 2; the app (healthy)
 ```
 
 The last line shows the image that is running, not the one the files name. Step 5 cannot tell the two apart whenever the new version answers its checks the same way as the old one: in December 2026 the files were copied from `main` before the deploy pull request was merged, the app was recreated on the old image, and every check in step 5 still passed.
 
-If the merge also changed files under `docker/nginx/` or `ops/backup/`, or another compose file, copy them too: [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files).
+If the merge also changed files under `docker/nginx/` or `ops/backup/`, or another compose file, copy them too: [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files). Copy them together with this file and in the same session: a `default.conf` that proxies to a service the VM's compose files do not run yet stops nginx at startup, and both sites with it.
 
 5. Verify from outside — a real redirect, not just health (a wrong Redis host still reports healthy):
 
@@ -157,9 +161,11 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
   -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
   -H 'Content-Type: application/json' -d '{"originalUrl":"https://example.com/deploy-check"}'           # 401
+curl -s -o /dev/null -w '%{http_code}\n' https://url-app.sanzero.me/login                               # 200
+curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'content-security-policy|strict-transport|nosniff'   # 3
 ```
 
-Use GET, not `curl -I`: the security rules permit only GET on short codes, so a HEAD request gets `401` (B-18). If the register check returns `201`, registration is open and an account was just created — find out why, then delete it in psql (see [Take down a link](#take-down-a-link) for how to connect): `DELETE FROM users WHERE email = 'deploy-check@example.com';`.
+Use GET, not `curl -I`: the security rules permit only GET on short codes, so a HEAD request gets `401` (B-18). The last two lines check the frontend through Cloudflare: its page, and its three security headers — a missing header breaks nothing visible, so only a check finds it. After a frontend deploy, also open <https://url-app.sanzero.me> in Chrome with DevTools → Console filtered on `Refused`, log in, open the expiry list and create a link: a CSP that blocks something shows up only there. If the register check returns `201`, registration is open and an account was just created — find out why, then delete it in psql (see [Take down a link](#take-down-a-link) for how to connect): `DELETE FROM users WHERE email = 'deploy-check@example.com';`.
 
 The last check is the same idea for anonymous links, which are off in production (B-19). A `201` means anonymous creation is on, so the VM's files no longer say what `main` says, and the check has just created a link. Turn it off with step 1 of [Turn off anonymous links](#turn-off-anonymous-links), which saves the creation lines before the app is recreated, and find out why the VM differed. Then take the link down ([Take down a link](#take-down-a-link)): the query in [Anonymous links](#anonymous-links-list-them-find-who-created-one) shows its code, and its `original_url` is `https://example.com/deploy-check`. Once anonymous links are turned on in production, this check must change: a `201` there would leave a link on every deploy.
 
@@ -173,7 +179,7 @@ There is a short outage on every deploy: one app instance, recreated in place. T
 
 Production first, then `main`:
 
-1. On the laptop, `git log -p -- docker-compose.versions.yaml` shows every deploy; take the `app:` line from the change before the one you are rolling back.
+1. On the laptop, `git log -p -- docker-compose.versions.yaml` shows every deploy; take the `app:` or `frontend:` line from the change before the one you are rolling back. The frontend calls the API of the app it was built with: never roll the app back past `sha-2cef2e2` (the first deployed release with the refresh-token cookie and CORS for `url-app`) while the frontend runs — login on `url-app` would stop working. When in doubt, roll both back to a pair that was deployed together.
 2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` and `up` lines of step 4 and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
 3. The same day, make `main` agree: commit the same line on `dev` (`chore(deploy): roll back app to sha-OLDSHA`) and merge it as in step 3 of the deploy. Until then `main` is wrong about production, and a restore would bring back the release you just removed.
 
@@ -195,7 +201,7 @@ docker compose run --rm --no-deps nginx nginx -t   # checks the new files in a t
 docker compose up -d --force-recreate nginx
 ```
 
-Check with `run`, not `exec`: the running container may still see the old file. Recreate rather than `restart` or `nginx -s reload`: a single-file bind mount keeps pointing at the old file once an editor or copy tool replaces it.
+Check with `run`, not `exec`: the running container may still see the old file. nginx resolves every name in `proxy_pass` when it starts, so a service it proxies to must already run: when a change adds one (as P5-06 added `frontend`), deploy its image and start it first (`docker compose up -d --wait <service>`), then `nginx -t`. Otherwise both the check and the recreated nginx stop with `host not found in upstream`, and the recreated one takes every site down. Recreate rather than `restart` or `nginx -s reload`: a single-file bind mount keeps pointing at the old file once an editor or copy tool replaces it.
 
 A changed unit file only takes effect once it is copied and reloaded:
 
@@ -360,7 +366,7 @@ scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scr
 |---|---|---|
 | R2 tokens | A new backup token and a new vault token, scoped as in the `.env` table. Delete the old two: they were on the lost VM | Two temporary buckets without lock or lifecycle rule (for example `url-shortener-rehearsal-backup` and `-vault`) and one token (R2 → Manage API tokens), Object Read & Write on those two buckets only |
 | Healthchecks.io | The existing checks: copy both ping URLs from the dashboard | Two temporary checks |
-| Origin certificate | A new Origin CA certificate (SSL/TLS → Origin Server); revoke the old one | Self-signed; nothing connects through Cloudflare |
+| Origin certificate | A new Origin CA certificate (SSL/TLS → Origin Server) for exactly `url.sanzero.me` and `url-app.sanzero.me` — remove the form's default `*.sanzero.me` and `sanzero.me`; revoke the old one | Self-signed; nothing connects through Cloudflare |
 | GHCR pull token | The one in the password manager. Once the site is back, replace it: the old VM held it too ([Expiry dates](#expiry-dates) has the steps) | The one in the password manager: it can only read images |
 
 ```bash
@@ -403,7 +409,7 @@ Check before going on:
 # VM
 cut -d= -f1 .env | sort                        # names only: compare with the .env table
 docker compose config --quiet && echo ok
-docker compose config --images | grep ghcr     # the app and postgres lines of docker-compose.versions.yaml
+docker compose config --images | grep ghcr     # the app, frontend and postgres lines of docker-compose.versions.yaml
 docker compose config | grep APP_REGISTRATION  # rehearsal: "true"
 ```
 
@@ -489,7 +495,7 @@ nginx shows no `(healthy)`: it has no health check, and it starts last, once the
 
 **9. Check.**
 
-- **Rehearsal:** on the VM, `bash scripts/smoke.sh` (it defaults to `http://127.0.0.1`, nginx's port 80): ten `ok` lines. It comes from `main`, so it matches the deployed image. Then a code from the takedown log: `curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` gives `410`. If the log is empty, take down a test link of your own at least an hour before the rehearsal, so the takedown is archived.
+- **Rehearsal:** on the VM, `bash scripts/smoke.sh` (it defaults to `http://127.0.0.1`, nginx's port 80): fourteen `ok` lines, the last four for the frontend. It comes from `main`, so it matches the deployed image. Then a code from the takedown log: `curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` gives `410`. If the log is empty, take down a test link of your own at least an hour before the rehearsal, so the takedown is archived.
 - **Real restore:** never `smoke.sh` (registration is closed; every run writes an account and a link). First move the Elastic IP to the new instance (EC2 → Elastic IPs → Associate); DNS does not change. Then run step 5 of [Deploy a new version](#deploy-a-new-version), and add a code you know is deactivated (`410`).
 - Either way, a `302` for a deactivated code means a missed step: if `SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` says `f`, Redis was not emptied (step 7); if `t`, the takedown log was not replayed (step 6).
 
@@ -599,11 +605,12 @@ If the base image moves to a new Debian release, glibc changes and with it the c
 | Check | Tool | Alerts when |
 |---|---|---|
 | `url-shortener readyz` | UptimeRobot: `HEAD /readyz` from outside every 5 minutes | The site does not answer — Cloudflare, VM, nginx, app or PostgreSQL. Tested with a monitor on a non-existent host: the email arrived about 5 minutes after it was created; a real outage can take 5–10 minutes |
+| `url-shortener frontend` | UptimeRobot: `HEAD https://url-app.sanzero.me/` from outside every 5 minutes | The frontend does not answer — its container is stopped (nginx then waits for the old address until it times out), the `url-app` server block is broken, the DNS record is gone, or a reissued origin certificate lacks `url-app.sanzero.me` (526). `/readyz` sees none of these. A VM outage triggers both monitors |
 | `daily-backup` | Healthchecks.io: cron `0 20 * * *` UTC, grace 2 hours | The backup script reports `/fail`, starts and never finishes, or never reports (timer stopped, VM down) |
 | `vm-health` | Healthchecks.io: every 30 minutes, grace 15 minutes | WAL archiving is failing (`last_failed_time` newer than `last_archived_time` in `pg_stat_archiver`), `/` is at least 80 % full, or no report |
 
 - **Archiving is checked directly, not through the disk:** with queue-max at 4 GiB and about 15 GB free, a broken archive never fills the disk — WAL is silently dropped instead.
-- The free UptimeRobot plan sends `HEAD`. `/readyz` answers it with `200`; a short code answers `401` (B-18).
+- The free UptimeRobot plan sends `HEAD`. `/readyz` and the frontend's `/` answer it with `200`; a short code answers `401` (B-18).
 - **The ping URLs are secrets:** anyone holding one can report "success". They live in `/etc/url-shortener/healthchecks.env` and reach the scripts through `EnvironmentFile=`. Variable names may contain only letters, digits and `_`: systemd skips an invalid line and logs it whole, URL included. If a URL leaks, delete the check and create it again.
 - A failure of Healthchecks.io itself never stops a backup (`/start` ping `|| true`).
 
@@ -638,10 +645,10 @@ A missing range does not open a hole: requests through it are either refused by 
 | Item | Expires | When it lapses |
 |---|---|---|
 | GHCR pull token (classic PAT, `read:packages` only) | 2027-02-28 | `docker compose pull` fails; running containers keep running. Create a new token, `docker login ghcr.io` on the VM, replace it in the password manager, then delete the old one on GitHub |
-| Cloudflare Origin CA certificate | 2041-11-03 | Cloudflare returns 526. Revoke and reissue in SSL/TLS → Origin Server if the key leaks |
+| Cloudflare Origin CA certificate (`url.sanzero.me`, `url-app.sanzero.me`) | 2041-12-16 | Cloudflare returns 526. Revoke and reissue in SSL/TLS → Origin Server if the key leaks; list both names, never the form's default `*.sanzero.me`. Replace it on the VM before revoking the old one: check `openssl s_client -connect 127.0.0.1:443 -servername url.sanzero.me </dev/null 2>/dev/null \| openssl x509 -noout -ext subjectAltName` on the VM after recreating nginx |
 | AWS Free plan | about 6 months after sign-up, or when the credits run out | The account closes unless upgraded to the Paid plan |
 | R2 tokens: backup, vault, restore (read-only) | Never, on purpose | An expired backup token stops WAL archiving (`vm-health` alerts). Rotate the backup and vault tokens by hand: new token → `.env` → `docker compose up -d --wait postgres`. The restore token is never on disk: create a new one, replace it in the password manager, then delete the old one |
-| nginx 1.30 (stable branch) | When nginx 1.32 is released, usually in April 2027 | 1.30 gets no more fixes, and Dependabot ignores minor versions. In a pull request, change the tag to `1.32.x-alpine` with its digest (`docker buildx imagetools inspect nginx:1.32.x-alpine`, the first `Digest:` line), let `smoke` run it, then deploy as in [Update nginx, Redis or rclone](#update-nginx-redis-or-rclone) |
+| nginx 1.30 (stable branch) | When nginx 1.32 is released, usually in April 2027 | 1.30 gets no more fixes, and Dependabot ignores minor versions. In a pull request, change the tag to `1.32.x-alpine` with its digest (`docker buildx imagetools inspect nginx:1.32.x-alpine`, the first `Digest:` line), and `frontend/Dockerfile`'s `FROM nginx:1.30-alpine` to `1.32-alpine` (tag only); let `smoke` run them, then deploy as in [Update nginx, Redis or rclone](#update-nginx-redis-or-rclone) and a frontend deploy |
 | Spring Boot 4.1 (OSS support) | 2027-07-31 | No more free security fixes for the app. Dependabot ignores Boot and springdoc minor versions (`.github/dependabot.yml`) so it never proposes 4.2: remove both `semver-minor` lines and upgrade Boot and springdoc together in one pull request |
 | Healthchecks.io ping URLs | Never | Recreate the check if a URL leaks |
 
@@ -809,6 +816,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **Simple retention:** 7 daily full backups and 14 days of vault copies; nothing older (no weekly or monthly tiers).
 - **Manual deploys:** a pull request for `docker-compose.versions.yaml`, then `scp` and `up` by hand (B-15).
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
-- **No destination screening:** links are not checked against threat intelligence (B-11). Registration and anonymous creation are both off in production, so today only the admin's account can create links.
+- **No destination screening:** links are not checked against threat intelligence (B-11). Registration and anonymous creation are both off in production, so today only the admin's account can create links. The frontend's logged-out home page still shows the anonymous form, and production answers it with `401` until anonymous links are turned on (P5-07).
 - **Logs stay in the containers:** recreating a container discards its logs, and nothing ships them elsewhere — the app's log starts at the last deploy.
 - **No admin tools:** taking down someone else's link or blocking an account is a manual procedure — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account). There is no suspended state (B-25).
