@@ -5,7 +5,8 @@ set -euo pipefail
 BASE=${1:-http://127.0.0.1}
 body=$(mktemp)
 jar=$(mktemp)   # curl 的 cookie 檔：login 寫入 refresh cookie，之後的 refresh／logout 從這裡送出
-trap 'rm -f "$body" "$jar"' EXIT
+headers=$(mktemp)   # curl -D 寫入的回應 header（第 7 段檢查前端的安全 header）
+trap 'rm -f "$body" "$jar" "$headers"' EXIT
 CSRF='X-CSRF-Protection: 1'   # login／refresh／logout 沒帶它就是 401（SecurityConfig）
 COOKIE=__Host-refresh_token
 
@@ -63,3 +64,29 @@ expect 204 "logout" -X POST "$BASE/api/auth/logout" -b "$jar" -c "$jar" -H "$CSR
 # 明送剛登出的那個 token，不用 cookie 檔：logout 已把檔裡的 cookie 清掉，沒帶 cookie 本來就是 401，證明不了伺服器撤銷了它
 expect 401 "refresh after logout" -X POST "$BASE/api/auth/refresh" \
   -b "$COOKIE=$REFRESH" -H "$CSRF"
+
+# 7. The frontend: nginx hands url-app.sanzero.me to the frontend container
+# 安全 header 寫在 frontend/nginx.conf：CSP 改了，這裡要一起改
+CSP="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://url.sanzero.me; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+# expect_security_headers <名稱>：檢查 $headers 裡的三個安全 header，少一個或 CSP 不同就以 1 結束
+expect_security_headers() {
+  local name=$1 want
+  for want in "content-security-policy: $CSP" "x-content-type-options: nosniff" \
+    "strict-transport-security: max-age=31536000"; do
+    # curl 寫的每一行以 \r\n 結尾：先拿掉 \r，-x 才能比對整行；-i 不分大小寫，-F 不把 CSP 當成正規表示式
+    if ! tr -d '\r' < "$headers" | grep -qixF -- "$want"; then
+      echo "FAIL $name: missing header '$want'" >&2
+      cat "$headers" >&2
+      exit 1
+    fi
+  done
+  echo "ok   $name security headers"
+}
+
+expect 200 "frontend page" "$BASE/login" -H "Host: url-app.sanzero.me" -D "$headers"
+grep -q 'id="root"' "$body" || { echo "FAIL frontend page: not the frontend's index.html" >&2; exit 1; }
+expect_security_headers "frontend page"
+# 404 也要帶：nginx.conf 的 add_header 沒有 always 的話，只有 2xx、3xx 會帶
+expect 404 "frontend missing asset" "$BASE/assets/missing.js" -H "Host: url-app.sanzero.me" -D "$headers"
+expect_security_headers "frontend missing asset"

@@ -117,6 +117,8 @@ scripts/smoke.sh                        # http://127.0.0.1 by default; another b
 | 8 | `GET /{alias}` again | `410` |
 | 9 | `POST /api/auth/logout` with the cookie (clears it) | `204` |
 | 10 | `POST /api/auth/refresh` with that token again, sent explicitly because the jar is now empty | `401` |
+| 11 | `GET /login` with `Host: url-app.sanzero.me` (Nginx hands it to the frontend container, which answers with the frontend's `index.html` and the security headers: the Content-Security-Policy, `nosniff` and HSTS) | `200` |
+| 12 | `GET /assets/missing.js` with the same `Host` (a missing asset is a `404`, not `index.html`, and still carries the security headers) | `404` |
 
 Steps 2, 3, 9 and 10 also send the `X-CSRF-Protection` header ([why](#refresh-tokens)).
 

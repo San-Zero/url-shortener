@@ -94,6 +94,14 @@ services:
     networks:
       - app_network
 
+  frontend:
+    build: ./frontend
+    image: url-shortener-frontend:dev
+    container_name: url_shortener_frontend
+    restart: unless-stopped
+    networks:
+      - app_network
+
   nginx:
     # 1.30 是目前的 stable 版（雙數＝stable，單數＝開發版）。tag 寫到 patch：只有 digest 變的更新 Dependabot 可能不開 PR
     image: nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
@@ -107,6 +115,8 @@ services:
     depends_on:
       app:
         condition: service_healthy    # nginx 啟動時就要解析得到 "app"，解析不到會直接退出
+      frontend:
+        condition: service_started    # 同上，要解析得到 "frontend"；frontend 沒有 healthcheck
     networks:
       - app_network
 

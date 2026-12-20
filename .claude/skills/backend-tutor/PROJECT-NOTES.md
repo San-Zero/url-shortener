@@ -46,6 +46,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     專案裡有可參考的檔案就指出來讓學習者照著做（例：「骨架照抄 `AnonymousLinkPropertiesTest`」）。學習者點名的好例子是 P5-01 Step 1 的
     `CorsPropertiesTest`：一個寫好的方法當示範，其餘三個只留註解大綱（方法名／值／斷言）。production code 同理：說明要改哪個檔、加什麼、參考哪段既有程式碼，
     不給可以整段貼上的版本；學習者寫完再給回饋。起因：P5-01 範本幾乎完整、決策都選導師推薦、理由多由導師補 → 學習者說「感覺什麼都沒做，沒有 AI 就什麼都不是」。
+    **例外：`frontend/` 的程式碼由導師寫（2026-12-17 P5-04 Step 5 學習者改定，見 `decisions.md`〈前端分工與任務〉）。** 學習者很少寫 TypeScript／JavaScript：介紹卡和預測題都答對，但拿到規格＋平行範例仍要求「前端這裡都給你寫」。前端的課改成：導師寫好、跑過紅綠實驗 → 逐段給學習者審（每段一題選擇題確認看懂）→ 設計決策照舊由學習者拍板。上面的「不給完整程式碼」只適用 `backend/src`。
   - **決策題的推薦（P5-01 結束時學習者決定，2026-12-13）：** 照舊在選項表後面給推薦；學習者會先看推薦，通常和自己的選擇相近，有疑問會自己提出（「我也不是白痴」）——不要改成先寫理由再揭曉。
     推薦的判準依序考慮：業界最佳實踐、目前專案改動最少、最快能完成。三者和安全或正確性衝突時（xhigh 級任務常見），明講衝突在哪、推薦哪個。
   - **學習者自述的最大阻礙（2026-12-13）：** 不是概念，而是「Spring Boot 有很多工具，不知道怎麼用、具體程式碼怎麼寫」。以前的人靠官方文件和 Stack Overflow 把模組拼起來——介紹卡要幫他建立這條自己查的路：
@@ -125,6 +126,8 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   - P5-01：口頭驗收題「改成名字錯的 `@Bean` 哪些測試會紅」的選項寫「只有 `preflight_shouldPass`」，實測是 6 紅（被拒來源也回 200）——學習者照提示選了錯的選項；README 用 replace 插入新節時吃掉了 `### Refresh tokens` 標題（`git diff` 抓到）。**出「哪些會紅」的題目前先跑一次改壞的版本；用 replace 插入時新字串要含原本的錨點。**（未寫進 `SKILL.md`。）
   - P5-02：選項表寫「測試約 30 處 login 呼叫要加 header」——grep 字串的次數，不是會經過那條規則的呼叫點（實跑：5 個檔 7 處、紅 39）；學習者追問才發現，推薦因此改變。**P4.6-01 的同一條又犯：選項表裡的『要改幾處』一律先在 scratchpad 改壞、跑完整套件再寫。**（未寫進 `SKILL.md`。）
   - P5-02：給的 commit 指令把 `feat(auth)!: …` 放在雙引號裡——學習者的 shell 是 zsh，`!` 觸發歷史展開，`!: ` 被吃掉（`feat(auth)move …`）；還沒 push，`--amend` 修好。**含 `!` 的 commit 訊息一律用單引號。**（未寫進 `SKILL.md`。）
+  - P5-03：問題 2 的選項表寫「沒驗證過 Dependabot 支援 pnpm 11」就出題，學習者選了它才查（支援）；說「`setup-node` 每次取最新 Node patch」，PR log 是 runner 預裝的 26.13.1。**選項的代價先查證再寫；說「會自動拿到新版」前先查預設是快取還是查詢。**（未寫進 `SKILL.md`。）
+  - P5-04 Step 5：學習者改成「前端都給你寫」後，導師直接 `Write` 了 `frontend/src/api/client.ts`——檔案已被 IntelliJ 建立（index 是空殼 `AM`），學習者可能已經在裡面打了字，被整份覆蓋（告知可用 Local History 找回）。手動驗證的步驟沒先從 Windows 端確認 dev server 連得到（`[::1]` 陷阱，學習者看到逾時才發現）。**寫入檔案前先 `git status --short`、讀現有內容；給 Windows 瀏覽器的檢查點，先用 `/mnt/c/Windows/System32/curl.exe` 從 Windows 端打一次。**（未寫進 `SKILL.md`。）
 - **正面紀錄：** 檢查點（「暫時刪掉 → 確認紅 → 改回來」、compose curl）全部自己跑並貼完整輸出；契約與設計決策會自己做、會推翻導師建議
   （P3.6-04 選 C 並接受 breaking change；P3.6-06 record、單元＋整合、登記 B-09；P4-01 `*.jar`、維持 `21-jre`），並主動追問副作用。
 
@@ -192,9 +195,8 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
-| xhigh | P5-04 | 少了 `credentials: 'include'` 或 `X-CSRF-Protection`、兩個分頁同時 refresh（重複使用偵測把整個登入撤銷）、refresh 沒包鎖——都不報錯，只會變成莫名登出或 401 |
 | xhigh | P5-06 | CSP 與安全 header 設錯不報錯、只是沒有作用；新網域的憑證與信任鏈 |
-| high | P5-03、P5-05、P5-07 | 骨架與頁面由導師寫、學習者審；P5-07 照 `CLAUDE.md` 列好的清單 |
+| high | P5-07 | 照 `CLAUDE.md` 列好的清單 |
 | xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
 | xhigh | B-06 | 要證明 Feistel 是雙射；產出的 code 可能撞到既有 alias（兩者共用命名空間）；已發出的 code 不能變 |
 | xhigh | B-02 | 多台機器下的原子性、Redis 掛掉時 fail open 還是 closed、bucket 的 TTL、退回 Caffeine |
