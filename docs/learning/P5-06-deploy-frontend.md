@@ -1,7 +1,7 @@
 # 📚 學習筆記：部署前端到 url-app.sanzero.me（進行中）
 
 > **學習日期：** 2026-12-19 起
-> **涵蓋主題：** P5-06——託管方式（Step 1）、`frontend` 容器（Step 2）、前面 nginx 的 server block（Step 3）、CSP 與安全 header（Step 4）、CI 推 `frontend` image（Step 5）；之後：DNS 與憑證、部署、runbook
+> **涵蓋主題：** P5-06——託管方式（Step 1）、`frontend` 容器（Step 2）、前面 nginx 的 server block（Step 3）、CSP 與安全 header（Step 4）、CI 推 `frontend` image（Step 5）、上線（Step 6）；之後：runbook
 > **學習者程度：** Intermediate
 
 ---
@@ -56,6 +56,11 @@
 | `type=gha` | Buildx 的 GitHub Actions 快取 | 把 image 的每一層存進 GitHub Actions 的快取，下次 build 沒變的層直接用 | §5 |
 | scope | 快取的名字 | `type=gha` 快取物件的鍵，預設 `buildkit`；同名就互相覆蓋 | §5 |
 | actionlint／shellcheck | — | 檢查 GitHub workflow 語法的工具；shellcheck 是它內建、檢查 `run:` 裡 shell 腳本的工具 | §5 |
+| 不相容的改動 | breaking change | 舊的用戶端照原本的方式呼叫會壞掉的改動（P5-02：refresh token 不再出現在 body） | §6 |
+| CSR | Certificate Signing Request，憑證簽署請求 | 申請憑證時交給 CA 的檔案，裡面有公鑰和名字 | §6 |
+| 撤銷 | revoke | 讓 CA 宣告某張憑證不再可信；Cloudflare 撤銷後就不接受 origin 用它 | §6 |
+| `--resolve` | curl 選項 | 指定某個名字要連到哪個 IP，不查 DNS；DNS 還沒設好時用來先測 | §6 |
+| BCrypt | — | 專門存密碼的雜湊函式，故意算得慢；資料庫裡存的是雜湊，不是密碼 | §6 |
 
 ---
 
@@ -316,6 +321,61 @@ cache-to: type=gha,mode=max,scope=frontend
 
 **一句話記憶法**
 > 每個 image 只等測它的 job、只用自己名字的快取——失敗不牽連，快取不互蓋。
+
+---
+
+## 6. 上線（Step 6）
+
+---
+
+**核心概念**
+上線的每一步都要讓 `url.sanzero.me` 保持可用：先換憑證（舊設定、新憑證），再一次把 compose、nginx 設定和 `frontend` image 一起放上 VM，最後才加 DNS，讓使用者看得到 `url-app`。
+
+**運作原理**
+- `proxy_pass http://frontend:8080` 的名字在 nginx **啟動時**解析。`frontend` 不存在 → `[emerg] host not found` → 整個 nginx 起不來，連 `url.sanzero.me` 一起掛。所以 VM 上先 `up -d --wait frontend`，再 `nginx -t`，最後才重建 nginx。
+- `docker-compose.prod.yaml` 的 `frontend` 用 `!reset null` 清掉 build 和 image：`versions.yaml` 沒有 `frontend` 那行時 compose 拒絕啟動，不會去找本機的 `:dev`。
+- 兩個 PR：程式碼 PR（產生 image 和 digest）→ 部署 PR（只改 `versions.yaml`）。digest 在 image 推上去之前不存在，所以不能合成一個。
+- 換憑證：新憑證先在 VM 上用 `s_client` 確認 nginx 真的在用，再從外面確認 Cloudflare 接受，最後才撤銷舊的。順序反了，撤銷的瞬間就是 526。
+- 在子目錄跑 `docker compose`：compose 往上找到 `docker-compose.yaml`，但 `.env` 的 `COMPOSE_FILE` 沒套用，只用 base 檔。`nginx -t` 照樣 successful，但根本沒檢查到 TLS。
+- 驗收先看提示字元：同一段指令在筆電和 VM 上跑，結果完全不同。
+
+**實際應用**
+
+```
+6-1 prod.yaml: frontend build/image !reset null      (repo)
+6-2 PR #43 code -> main -> image + frontend-image     (sha-2cef2e2 + digests)
+6-3 new Origin CA cert (url, url-app) -> VM -> s_client -> readyz -> revoke old
+6-4 PR #44 versions.yaml -> scp compose + nginx conf
+    VM: pull app frontend -> up frontend -> nginx -t -> up -> recreate nginx
+    VM: curl --resolve url-app.sanzero.me:443:127.0.0.1 -> 200 + 3 headers
+6-5 DNS A url-app (Proxied) -> dig shows Cloudflare IPs -> 200 / 301 / headers
+6-6 Chrome: no "Refused", CORS preflight, __Host- cookie, F5 keeps login
+```
+
+```bash
+# 忘記密碼（沒有重設功能、註冊關著）：先把新密碼存進密碼管理器
+docker run --rm -it httpd:2.4-alpine htpasswd -nBC 12 ""   # 去掉開頭的 ":"
+# VM psql：UPDATE users SET password_hash = '$2y$12$…' WHERE email = lower('…') RETURNING id, email;
+```
+
+**設計權衡**
+
+| 做法 | 接受了什麼 |
+|------|-----------|
+| 先換憑證、再部署、最後 DNS | 步驟多、要跑好幾次驗證；換來每一步 `url.sanzero.me` 都不中斷，出錯時只退一步 |
+| 撤銷舊憑證提前到 6-3 結尾 | 撤銷後沒有舊憑證可退；所以撤銷前一定先從外面確認新憑證被接受 |
+| 這次部署一併帶上 B-04、P5-01、P5-02 | 一次換很多東西；但前端沒有 P5-01（CORS）和 P5-02（cookie）就不能用 |
+
+**常見誤解**
+- ❌ 誤解：只上新的 `default.conf`，`frontend` 還不在，壞的只有 `url-app`。
+- ✅ 正解：名字在啟動時解析，解析失敗整個 nginx 退出，所有網站都掛。
+- ❌ 誤解：`nginx -t` 通過就代表設定沒問題。
+- ✅ 正解：要看它檢查的是哪一份設定；在子目錄跑時連 TLS 都沒掛進去。
+- ❌ 誤解：`readyz` 回 UP 就代表換上了新憑證。
+- ✅ 正解：舊憑證也有 `url.sanzero.me`，分不出來；要用 `s_client` 看名字清單。
+
+**一句話記憶法**
+> 先讓新東西存在，再讓別人依賴它，最後才讓使用者看到它——每一步都先看提示字元。
 
 ---
 
