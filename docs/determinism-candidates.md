@@ -1,9 +1,9 @@
 # 把「靠人記得」改成「工具擋得住」：候選清單（待討論）
 
-> **建立：** 2026-12-21，Phase 5 phase review 之後。**狀態：** 待討論，還沒有任何一項登記成任務。
+> **建立：** 2026-12-21，Phase 5 phase review 之後。**狀態：** 2026-12-21 已決定，登記成 B-33～B-37，見 §4。
 > **來源：** 學習者貼的一篇網路貼文（一位工程師在 AIE 演講後整理的清單）。主旨：能交給確定性工具判斷的事（型別、lint、測試、CI 檢查），不要留給 AI 或人的判斷；
 > 規則與 skill 只用在工具決定不了的地方，而且要做評估（eval）確認它真的有用。清單分七類：程式碼的形狀、靜態分析、測試、形式化方法、執行期、回饋迴圈、AI 的判斷。
-> **下一個 session 要決定的：** 下面哪幾項登記成 Backlog 任務（`B-NN`）、和 Phase 5.5 的先後、各自的 Effort 等級。
+> 下面 §1–§3 保留討論時的原樣（只更正了 §2-C 一個事實錯誤）；結果和討論中改掉的設計在 §4。
 
 ---
 
@@ -47,7 +47,7 @@
 
 ### C. Property-based testing（Java：jqwik）
 
-斷言性質，讓工具產生大量輸入。候選：`Base62Encoder` 的 encode → decode 往返；B-06 Feistel 的雙射（B-06 的驗收本來就要求「可逆性有測試」）；密碼正規化（NFKC 後 ≤ 72 UTF-8 bytes）。
+斷言性質，讓工具產生大量輸入。候選：`Base62Encoder`（更正：它只有 `encode`，沒有 decode，所以沒有往返可測；能斷言的是不同 id → 不同 code、只用那 62 個字元）；B-06 Feistel 的雙射（B-06 的驗收本來就要求「可逆性有測試」）；密碼正規化（NFKC 後 ≤ 72 UTF-8 bytes）。
 
 ### D. TLA+（可選）
 
@@ -63,9 +63,35 @@ Lean／Coq／Z3、確定性模擬測試（FoundationDB、Antithesis 那類）、
 
 ---
 
-## 3. 下一個 session 的待決事項
+## 3. 待決事項（2026-12-21 已決定，見 §4）
 
 1. 哪幾項登記成任務？A 要不要拆（例如 A-1 migration、A-2 workflow、A-3 ArchUnit 兩條、A-4 CSRF 清單測試）？
 2. 和 Phase 5.5（P5.5-01 → P5.5-03 → P5.5-02）的先後。
 3. 分工：A 的 CI／ArchUnit 在 `.github/` 與 `backend/src/test`，照規則由學習者寫（開課時問 A／B）。
 4. 第 7 類：要不要替 backend-tutor 或 phase-review 做評估？怎麼定義「有效」？
+
+---
+
+## 4. 決定（2026-12-21）
+
+| 候選 | 結果 | Effort |
+|---|---|---|
+| A-1 migration 不能改 | **B-33** | high |
+| A-2 workflow | **B-34**：改用 zizmor；`paths` 的自我檢查不做 | high |
+| A-3 ArchUnit 兩條 | **B-35** | medium |
+| A-4 CSRF 清單 | **B-36**：列舉要包含「寫」cookie 的端點 | xhigh |
+| B PIT | **B-37**：先跑一次看報告，再決定要不要當門檻 | high |
+| C property-based | 不另立任務，併進 B-06 的驗收 | — |
+| D TLA+ | 不另立任務，列為 B-26 重新設計前的選修 | — |
+
+- **順序**：先做完 Phase 5.5。暫定 B-33 → B-35 → B-34 → B-36 → B-37，排在 B-31 前面；Phase 5.5 做完後，整個 Backlog 的順序再重看一次。
+- **分工**：照規則都由學習者寫，開課時問。
+- **第 7 類**：phase-review 的評估列為選修，不登記；「有效」定義成對已知缺陷的召回率（拿歷次報告裡「早一輪就該抓到」的缺陷，checkout 修之前的 commit 重跑）。backend-tutor 不做：沒有能機械判斷的標準，session-log 的「導師失誤」就是現在的人工訊號。
+
+討論中改掉的設計：
+
+- **A-2 不檢查 `paths`**：一個檢查守不住決定它要不要執行的條件——加了 `paths` 的那個 PR 可能讓檢查本身不跑；而且這個失敗本來就看得見（必過的 check 卡在 `Expected — Waiting`）。SHA 釘選改交給 zizmor：v1.20.0 起 `unpinned-uses` 預設要求所有 action 都釘 hash。
+- **A-4 不能只找 `@CookieValue`**：那只找得到讀 cookie 的 refresh、logout。login 是寫 cookie 的，沒有 `@CookieValue`；B-07 的 OAuth callback 也會是。所以要再加上「呼叫 `refreshTokenCookie(…)` 的 handler」。
+- **A-1 的現況**：Flyway 的 checksum 驗證其實已經在擋，但要到正式站啟動時才報錯（app 起不來）。B-33 是把發現點提前到 PR。
+- **每個檢查都要看它紅一次**：寫進 B-33～B-36 的驗收。沒紅過的檢查，跟 P5-02 那個永遠綠的 `doesNotExist()` 是同一種東西。
+- **未確認的相容性**：PIT 和 jqwik 對 JUnit 6 的支援（build 用的是 Jupiter 6.0.3），開課前先查。

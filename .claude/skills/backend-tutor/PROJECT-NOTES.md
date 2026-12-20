@@ -198,6 +198,11 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 | high | P5.5-01 | 監控與 runbook：判錯不報錯（訊號一直沒來），但不碰認證或資料 |
 | xhigh | P5.5-02 | 換新流程與限流：改錯會讓已登入者看起來被登出，或重新打開 P5-04 的多分頁 reuse 問題 |
 | medium | P5.5-03 | 文件同步＋一個 CI step；檢查寫錯會直接紅 |
+| high | B-33 | CI 裡 git diff 的比對基準：push 和 PR 事件不同、checkout 預設是淺的；基準選錯，檢查永遠綠，不會報錯 |
+| high | B-34 | 導入第三方工具、分類 finding（修，還是寫理由忽略）；工具本身也要釘版本 |
+| medium | B-35 | 兩條 ArchUnit 規則；驗收要求每條看它紅一次，寫錯會直接看到 |
+| xhigh | B-36 | CSRF 防線：端點列舉漏掉「寫 cookie」的那一種，測試照樣綠，新端點就沒有防護 |
+| high | B-37 | 先跑報告再決定；要分辨真缺口和等價 mutant；相容性要先查 |
 | xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
 | xhigh | B-06 | 要證明 Feistel 是雙射；產出的 code 可能撞到既有 alias（兩者共用命名空間）；已發出的 code 不能變 |
 | xhigh | B-02 | 多台機器下的原子性、Redis 掛掉時 fail open 還是 closed、bucket 的 TTL、退回 Caffeine |
