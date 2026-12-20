@@ -11,4 +11,4 @@ services:
   postgres:
     image: ghcr.io/san-zero/url-shortener-postgres:sha-6060a5e@sha256:51a6d59f6c261d89f32465f49ac42d8bd4fd29fa2c16a4acfe12becee523d765
   vault-copy:
-    image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+    image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
