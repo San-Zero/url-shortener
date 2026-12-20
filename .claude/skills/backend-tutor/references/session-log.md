@@ -948,3 +948,4 @@
   報告 `docs/code-review-2026-12-20.md`：🟠 F1 匿名濫用的訊號沒有路徑（→ P5.5-01）、🟡 F2 載入頁面的 refresh 扣共用額度、429 顯示成伺服器故障（→ P5.5-02，拋棄式 stack 實測 20×401 後 429）、🟡 F3 中文 README 第三次落後（→ P5.5-03）。`check` 374、前端 243 全綠。
   **導師失誤：** P5-07 Step 4（分工 B，導師寫）只改了 `README.md`，沒改 `README.zh-TW.md`——`traps.md` 早有這條地雷，導師寫文件前沒有查；F3 的三個 commit 之一就是這次。下次寫 README／runbook 前先 `find-notes.sh 'README'`，交付前 `git diff --stat` 確認兩份都在。
   同步：`analysis.md` 新增 Phase 5.5、Backlog 的 Next 把 B-31 排到 Phase 5.5 之後；`traps.md` 新增三條、「有任務追蹤」裡已修的 8 條搬到「已修」、沒有任務的 12 條搬到「沒有任務追蹤」；`phase-checklists.md` 再補兩項；Effort 表加 P5.5-01（high）、P5.5-02（xhigh）、P5.5-03（medium）。
+- **2026-12-21 候選清單（待討論）：** 學習者貼了一篇「把 AI 判斷推向確定性工具」的貼文，問專案用不用得到 → 導師對照七類、挑三項（規則改成 CI／ArchUnit 檢查、PIT、jqwik；TLA+ 可選）。學習者要開新 session 討論 → 寫成 `docs/determinism-candidates.md`（§3 是待決事項），還沒有登記任何任務。
