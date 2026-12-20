@@ -51,6 +51,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     推薦的判準依序考慮：業界最佳實踐、目前專案改動最少、最快能完成。三者和安全或正確性衝突時（xhigh 級任務常見），明講衝突在哪、推薦哪個。
   - **學習者自述的最大阻礙（2026-12-13）：** 不是概念，而是「Spring Boot 有很多工具，不知道怎麼用、具體程式碼怎麼寫」。以前的人靠官方文件和 Stack Overflow 把模組拼起來——介紹卡要幫他建立這條自己查的路：
     學習者同意介紹卡多一行「怎麼自己找到它」（規則寫在 `SKILL.md`〈通用流程在本專案的調整〉，從 P5-02 起）。
+  - **事實先講，推理才問（2026-12-21 學習者同意）：** 沒看過的框架行為、預設值不拿來出題，先講再問用到它的推理題。起因：session-log 有 44 次「我不知道／直接給答案」，導師自己標過「已是選項題，缺的是事實」（B-01 的 persistence context 題）。規則寫在 `SKILL.md`〈事實先講，推理才問〉（vault 的 socratic-tutor 同步改了）。
   - 測試寫完後常**明確要求**導師「在測試加上註解」——只加註解、不改程式碼，並用 formatter 預覽
     （`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）確認格式。也會要求替新測試加 Javadoc、分段 commit、
     補其餘測試案例、「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）。**每次都只授權那一次，不延伸到下一堂課。**
