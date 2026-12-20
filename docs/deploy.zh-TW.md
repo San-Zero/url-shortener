@@ -2,7 +2,7 @@
 
 [English](deploy.md) | **繁體中文**
 
-線上服務 **<https://url.sanzero.me>** 是怎麼建置、部署和維運的。每個決定的理由寫在學習筆記 [`docs/learning/P4-06-cloud-vm-deployment.md`](learning/P4-06-cloud-vm-deployment.md)（部署）和 [`docs/learning/B-16-backups-and-monitoring.md`](learning/B-16-backups-and-monitoring.md)（備份、還原、監控）。
+線上服務是怎麼建置、部署和維運的：API 和短網址在 **<https://url.sanzero.me>**，前端在 **<https://url-app.sanzero.me>**。每個決定的理由寫在學習筆記 [`docs/learning/P4-06-cloud-vm-deployment.md`](learning/P4-06-cloud-vm-deployment.md)（部署）、[`docs/learning/B-16-backups-and-monitoring.md`](learning/B-16-backups-and-monitoring.md)（備份、還原、監控）和 [`docs/learning/P5-06-deploy-frontend.md`](learning/P5-06-deploy-frontend.md)（前端）。
 
 ## 架構
 
@@ -14,12 +14,14 @@ flowchart LR
 
     subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP 15.134.22.31"]
         sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP only"}}
-        nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto"]
+        nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto<br/>routes by Host"]
+        frontend["frontend<br/>nginx (non-root) + built app<br/>CSP · SPA fallback"]
         app["Spring Boot app<br/>image pinned in docker-compose.versions.yaml"]
         pg[("PostgreSQL 16 + pgBackRest<br/>image pinned in docker-compose.versions.yaml")]
         redis[("Redis 7")]
         timers["systemd timers<br/>backup 20:00 UTC · health every 30 min"]
-        sg --> nginx -- "HTTP :8080" --> app
+        sg --> nginx -- "url.sanzero.me<br/>HTTP :8080" --> app
+        nginx -- "url-app.sanzero.me<br/>HTTP :8080" --> frontend
         app --> pg
         app --> redis
     end
@@ -27,9 +29,10 @@ flowchart LR
     cf -- "HTTPS :443<br/>Full (strict)" --> sg
 
     gha["GitHub Actions<br/>ubuntu-24.04-arm"]
-    ghcr[("GHCR<br/>url-shortener · url-shortener-postgres")]
+    ghcr[("GHCR<br/>url-shortener · url-shortener-frontend<br/>url-shortener-postgres")]
     gha -- "push sha-&lt;short sha&gt;, latest" --> ghcr
     ghcr -. "docker pull" .-> app
+    ghcr -. "docker pull" .-> frontend
 
     repo[("R2 url-shortener-backup<br/>pgBackRest repo, encrypted")]
     vault[("R2 url-shortener-vault<br/>copies · bucket lock 14 days")]
@@ -37,20 +40,21 @@ flowchart LR
     repo -. "rclone copy after each backup" .-> vault
 
     hc["Healthchecks.io<br/>daily-backup · vm-health"]
-    ur["UptimeRobot<br/>HEAD /readyz every 5 min"]
+    ur["UptimeRobot<br/>HEAD /readyz · HEAD url-app /<br/>every 5 min"]
     timers -- "pings" --> hc
     ur --> cf
 ```
 
 | 層 | 做什麼 | 設定在哪裡 |
 |---|---|---|
-| Cloudflare | DNS `url` → A `15.134.22.31`，開橘色雲（proxied）；SSL/TLS 模式 **Full (strict)**（整個網域共用）；Always Use HTTPS | Cloudflare 後台，網域 `sanzero.me` |
+| Cloudflare | DNS `url` 和 `url-app` → A `15.134.22.31`，兩筆都開橘色雲（proxied）；SSL/TLS 模式 **Full (strict)**（整個網域共用）；Always Use HTTPS | Cloudflare 後台，網域 `sanzero.me` |
 | Security group | 443 只接受 prefix list `cloudflare-ipv4`（`pl-051a9337dff8b52a4`，目前 15 筆、上限 20）；22 只接受管理者的 IP | AWS 主控台 → EC2 → Security Groups |
-| nginx | 處理 TLS（`url.sanzero.me` 的 Origin CA 憑證，效期到 2041 年）；只有連線來自 Cloudflare 的 IP 範圍時才相信 `CF-Connecting-IP`；自己寫入 `X-Forwarded-For` 和 `X-Forwarded-Proto`，不轉傳 client 送來的 | `docker/nginx/default.conf`、`docker/nginx/cloudflare-realip.conf`、`docker/nginx/tls.conf` |
+| nginx | 處理 TLS（一張 Origin CA 憑證，涵蓋 `url.sanzero.me` 和 `url-app.sanzero.me`，效期到 2041-12-16）；只有連線來自 Cloudflare 的 IP 範圍時才相信 `CF-Connecting-IP`；自己寫入 `X-Forwarded-For` 和 `X-Forwarded-Proto`，不轉傳 client 送來的。依 `Host` 分流：`url-app.sanzero.me` 交給前端，其他都交給 app——app 的 server block 必須排第一，因為對不上任何名字的請求會交給第一個區塊 | `docker/nginx/default.conf`、`docker/nginx/cloudflare-realip.conf`、`docker/nginx/tls.conf` |
 | app | 只相信私有網段送來的 `X-Forwarded-*`（`server.forward-headers-strategy: native`）；不對外發布 port | `application.yaml`（打包在 image 裡） |
-| Compose | 正式環境 override：不 build、PostgreSQL／Redis 不發布 port、發布 443、log 輪替、WAL 封存。兩個 GHCR image（tag＋digest）放在獨立的檔案裡，部署只改一行 | `docker-compose.yaml` ＋ `docker-compose.prod.yaml` ＋ `docker-compose.versions.yaml` |
+| frontend | build 好的 React app，由以 `nginx` 使用者執行的 nginx 提供：找不到的路徑回 `index.html`、`/assets/` 裡缺的檔案回 404、帶 hash 的檔案快取一年。送出 Content-Security-Policy、`nosniff` 和 HSTS——它們跟著程式碼一起部署、一起回滾。API 網址在 build 時就固定（`https://url.sanzero.me`）；不對外發布 port | `frontend/Dockerfile`、`frontend/nginx.conf`、`frontend/.env.production`（打包在 image 裡） |
+| Compose | 正式環境 override：不 build、PostgreSQL／Redis 不發布 port、發布 443、log 輪替、WAL 封存。三個 GHCR image（tag＋digest）放在獨立的檔案裡，部署只改一兩行 | `docker-compose.yaml` ＋ `docker-compose.prod.yaml` ＋ `docker-compose.versions.yaml` |
 | 備份 | PostgreSQL image 裡的 pgBackRest：WAL 至少每小時封存一次、每天一次完整備份、保留 7 份，加密後上傳到 R2 `url-shortener-backup`；每次備份完再複製到上鎖的 R2 `url-shortener-vault` | `docker/postgres/Dockerfile`、`docker-compose.prod.yaml`、`ops/backup/`、Cloudflare 後台 → R2 |
-| 監控 | UptimeRobot 從外面檢查 `/readyz`；VM 向 Healthchecks.io 報到，回報失敗或沒報到就告警 | UptimeRobot、Healthchecks.io 後台，`ops/backup/` |
+| 監控 | UptimeRobot 從外面檢查 `/readyz` 和前端；VM 向 Healthchecks.io 報到，回報失敗或沒報到就告警 | UptimeRobot、Healthchecks.io 後台，`ops/backup/` |
 
 ## VM
 
@@ -63,7 +67,7 @@ flowchart LR
 ~/url-shortener/
 ├── docker-compose.yaml
 ├── docker-compose.prod.yaml
-├── docker-compose.versions.yaml   # 只在正式環境用的版本：app、postgres、rclone，tag@digest
+├── docker-compose.versions.yaml   # 只在正式環境用的版本：app、frontend、postgres、rclone，tag@digest
 ├── .env                     # 只存在 VM 上，-rw-------；絕不從筆電複製
 ├── deploy-history.log       # 不再寫入（2026 年 12 月起）：由 docker-compose.versions.yaml 的 git 歷史取代
 ├── docker/
@@ -88,7 +92,7 @@ VM 上的 `.env`：
 
 | 變數 | 意義 |
 |---|---|
-| `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml` | 直接下 `docker compose …` 就會讀三個檔案，systemd 的腳本也一樣。少了第三個，compose 會停下來：`service "postgres" has neither an image nor a build context specified` |
+| `COMPOSE_FILE=docker-compose.yaml:docker-compose.prod.yaml:docker-compose.versions.yaml` | 直接下 `docker compose …` 就會讀三個檔案，systemd 的腳本也一樣。少了第三個，compose 會停下來：`service "postgres" has neither an image nor a build context specified`。**每個 `docker compose` 指令都在 `~/url-shortener` 跑：** 在子目錄（例如 `docker/nginx/certs`）跑時，compose 會往上找到 `docker-compose.yaml`，卻不會套用這個設定，於是只用 base 檔和它的 `:dev` image，`nginx -t` 也會在沒掛 TLS 檔案的情況下照樣通過 |
 | `DB_NAME`、`DB_USER` | `urlshortener`。它們是資料目錄裡的資料庫和 role 的名稱，所以還原出來的資料庫要用同樣的 |
 | `DB_PASSWORD` | 在 VM 上產生（`openssl rand -base64 24`） |
 | `JWT_SECRET` | 在 VM 上產生（`openssl rand -base64 32`）；和其他環境都不一樣，所以 token 不能跨環境使用 |
@@ -108,10 +112,10 @@ compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少�
 
 ## 部署新版
 
-部署是一個 pull request，只改 `docker-compose.versions.yaml` 的一行。合併之後，`main` 就寫著正式環境在跑什麼，還原時只靠 `main` 就能重建正式環境。2026 年 12 月以前，版本只存在 VM 的 `.env` 裡：2026-11-30 的演練因此拿了最新的 image，比正式環境新了兩週。
+部署是一個 pull request，只改 `docker-compose.versions.yaml` 的 `app:` 或 `frontend:` 那一行，或兩行都改。合併之後，`main` 就寫著正式環境在跑什麼，還原時只靠 `main` 就能重建正式環境。2026 年 12 月以前，版本只存在 VM 的 `.env` 裡：2026-11-30 的演練因此拿了最新的 image，比正式環境新了兩週。
 
-1. 把改動 merge 進 `main`。CI 會跑 `test` 和 `smoke`（對一套全新的 Compose stack 跑 `scripts/smoke.sh`），兩個都通過，`image` 才會在 ARM 機器上 build，推送 `ghcr.io/san-zero/url-shortener:sha-<merge commit 的前 7 碼>` 和 `latest`。
-2. 確認 `image` job 是綠的。打開那次執行的 **Summary**，*Deploy values* 會印出 `docker-compose.versions.yaml` 要用的那一行 `image:`，從這裡複製。不要事後再用 tag 去查 digest：GHCR 的 tag 可以被重新推送（重跑 job、帳號被盜），digest 不行。絕不用 `latest`。
+1. 把改動 merge 進 `main`。CI 會跑 `test` 和 `smoke`（對一套全新的 Compose stack 跑 `scripts/smoke.sh`），兩個都通過，`image` 才會在 ARM 機器上 build，推送 `ghcr.io/san-zero/url-shortener:sha-<merge commit 的前 7 碼>` 和 `latest`。同時，`frontend-image` 等 `frontend` 和 `smoke` 通過後，用同樣的 tag 推送 `ghcr.io/san-zero/url-shortener-frontend`。不管改了什麼，每次合併兩個都會跑。
+2. 確認 `image` 和 `frontend-image` 兩個 job 都是綠的。打開那次執行的 **Summary**，會有兩段 *Deploy values*（一個 job 一段），印出 `docker-compose.versions.yaml` 要用的 `image:` 那幾行，從這裡複製。合併改到 `frontend/` 才部署 frontend 那行，改到後端才部署 app 那行。不要事後再用 tag 去查 digest：GHCR 的 tag 可以被重新推送（重跑 job、帳號被盜），digest 不行。絕不用 `latest`。
 3. 部署用的 pull request。`dev` 上只能有這一個 commit，否則 `main` 會多出 image 裡沒有的程式碼：
 
 ```bash
@@ -119,9 +123,9 @@ compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少�
 git fetch
 git switch dev && git pull
 git log --oneline origin/main..dev      # 不能有任何輸出：dev 上的東西都已經在 main 裡
-# 在 docker-compose.versions.yaml 裡，把 app: 那行 image 換成 Summary 印的那一行
+# 在 docker-compose.versions.yaml 裡，把 app: 和／或 frontend: 那行 image 換成 Summary 印的那一行
 git add docker-compose.versions.yaml
-git commit -m "chore(deploy): app sha-NEWSHA"
+git commit -m "chore(deploy): app sha-NEWSHA"      # 或：frontend sha-NEWSHA、app and frontend sha-NEWSHA
 git push
 ```
 
@@ -138,15 +142,15 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31
 ```bash
 # VM
 cd ~/url-shortener
-docker compose config --images | grep ghcr       # docker-compose.versions.yaml 裡 app 和 postgres 那兩行
-docker compose pull app
-docker compose up -d --wait                       # 只會重建 app（約 20–30 秒中斷）
-docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep app   # 第 2 步那一行 image，(healthy)
+docker compose config --images | grep ghcr       # docker-compose.versions.yaml 裡 app、frontend 和 postgres 那三行
+docker compose pull app frontend
+docker compose up -d --wait                       # 重建有變的：app 約 20–30 秒中斷，frontend 一兩秒
+docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(app|frontend) '   # 第 2 步那幾行 image；app 要 (healthy)
 ```
 
 最後一行看的是正在跑的 image，不是檔案裡寫的那個。新版本對第 5 步各項檢查的回應和舊版一樣時，第 5 步分不出兩者：2026 年 12 月有一次在部署 PR 合併之前就從 `main` 複製了檔案，app 用舊 image 重建，第 5 步的檢查照樣全部通過。
 
-如果這次合併也改了 `docker/nginx/`、`ops/backup/` 底下的檔案或其他 compose 檔，也要一起複製：見〈改了 nginx、compose 或 ops 檔〉。
+如果這次合併也改了 `docker/nginx/`、`ops/backup/` 底下的檔案或其他 compose 檔，也要一起複製：見〈改了 nginx、compose 或 ops 檔〉。要和這個檔案在同一次一起複製：`default.conf` 要是轉發到 VM 的 compose 還沒在跑的服務，nginx 啟動時就會停下來，兩個網站一起掛。
 
 5. 從外面驗收。要真的打一次 redirect，不能只看 health（Redis 主機設錯時，app 照樣顯示 healthy）：
 
@@ -157,9 +161,11 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth
   -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
   -H 'Content-Type: application/json' -d '{"originalUrl":"https://example.com/deploy-check"}'           # 401
+curl -s -o /dev/null -w '%{http_code}\n' https://url-app.sanzero.me/login                               # 200
+curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'content-security-policy|strict-transport|nosniff'   # 3
 ```
 
-要用 GET，不要用 `curl -I`：安全規則對短碼只放行 GET，HEAD 請求會拿到 `401`（B-18）。如果註冊那條回 `201`，代表註冊是開著的，而且剛剛建立了一個帳號——先查出原因，再到 psql 刪掉它（怎麼連線見[下架一條連結](#下架一條連結)）：`DELETE FROM users WHERE email = 'deploy-check@example.com';`。
+要用 GET，不要用 `curl -I`：安全規則對短碼只放行 GET，HEAD 請求會拿到 `401`（B-18）。最後兩行經過 Cloudflare 檢查前端：頁面本身，和它的三個安全 header——少了一個 header 畫面上看不出來，只有檢查抓得到。部署前端之後，還要用 Chrome 打開 <https://url-app.sanzero.me>，DevTools → Console 篩選 `Refused`，登入、打開到期時間選單、建立一條連結：CSP 擋到東西只會出現在那裡。如果註冊那條回 `201`，代表註冊是開著的，而且剛剛建立了一個帳號——先查出原因，再到 psql 刪掉它（怎麼連線見[下架一條連結](#下架一條連結)）：`DELETE FROM users WHERE email = 'deploy-check@example.com';`。
 
 最後一條是同樣的檢查，對象換成匿名連結：正式站的匿名建立是關的（B-19）。回 `201` 代表匿名建立是開著的——VM 上的檔案和 `main` 寫的不一樣了，而且這條檢查剛剛建了一條連結。先照[關閉匿名建立](#關閉匿名建立)的第 1 步關掉（它會在重建 app 之前先把建立紀錄存下來），再查 VM 為什麼和 `main` 不同；然後下架那條連結（[下架一條連結](#下架一條連結)）：〈匿名連結：列出來、找出建立者〉的查詢會列出它的短碼，它的 `original_url` 是 `https://example.com/deploy-check`。正式站打開匿名建立之後，這條檢查要跟著改：那時回 `201` 會讓每次部署都留下一條連結。
 
@@ -173,7 +179,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls
 
 先救正式環境，再讓 `main` 跟上：
 
-1. 在筆電上跑 `git log -p -- docker-compose.versions.yaml`，每次部署都在裡面；拿要退掉的那一版之前那次改動的 `app:` 那一行。
+1. 在筆電上跑 `git log -p -- docker-compose.versions.yaml`，每次部署都在裡面；拿要退掉的那一版之前那次改動的 `app:` 或 `frontend:` 那一行。前端呼叫的是和它一起 build 的那版 app 的 API：前端在跑的時候，app 絕不要退到 `sha-2cef2e2` 之前（它是第一個上線、帶 refresh token cookie 和 `url-app` CORS 的版本）——否則 `url-app` 上無法登入。不確定時，兩行一起退到曾經一起部署過的那一組。
 2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和 `up` 兩行，再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。
 3. 當天就讓 `main` 跟上：在 `dev` commit 同一行（`chore(deploy): roll back app to sha-OLDSHA`），照部署第 3 步合併。在那之前，`main` 記錄的版本是錯的，這時候還原，會把剛退掉的那一版又裝回來。
 
@@ -195,7 +201,7 @@ docker compose run --rm --no-deps nginx nginx -t   # 開一個臨時容器檢查
 docker compose up -d --force-recreate nginx
 ```
 
-用 `run` 檢查，不要用 `exec`：正在跑的容器可能還看到舊檔案。用重建（`--force-recreate`），不要用 `restart` 或 `nginx -s reload`：檔案被編輯器或複製工具換掉之後，單一檔案的掛載會一直指向舊檔案。
+用 `run` 檢查，不要用 `exec`：正在跑的容器可能還看到舊檔案。nginx 啟動時就會解析 `proxy_pass` 裡的每個名字，所以它轉發的服務必須已經在跑：改動新增了一個這樣的服務時（像 P5-06 新增的 `frontend`），先部署它的 image 並啟動它（`docker compose up -d --wait <服務>`），再跑 `nginx -t`。否則檢查和重建的 nginx 都會停在 `host not found in upstream`，而重建的那個會讓每個網站都掛掉。用重建（`--force-recreate`），不要用 `restart` 或 `nginx -s reload`：檔案被編輯器或複製工具換掉之後，單一檔案的掛載會一直指向舊檔案。
 
 unit 檔改了之後，要複製過去並重新載入才會生效：
 
@@ -360,7 +366,7 @@ scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scr
 |---|---|---|
 | R2 token | 新的 backup token 和 vault token，權限照 `.env` 表。刪掉舊的兩把：它們在消失的 VM 上 | 兩個沒有 lock、沒有 lifecycle rule 的臨時 bucket（例如 `url-shortener-rehearsal-backup` 和 `-vault`），加上一把 token（R2 → Manage API tokens），只能存取這兩個 bucket（Object Read & Write） |
 | Healthchecks.io | 原本的 check：從後台複製兩個 ping URL | 兩個臨時 check |
-| Origin 憑證 | 新的 Origin CA 憑證（SSL/TLS → Origin Server），撤銷舊的 | 自簽：不會有人經過 Cloudflare 連進來 |
+| Origin 憑證 | 新的 Origin CA 憑證（SSL/TLS → Origin Server），只列 `url.sanzero.me` 和 `url-app.sanzero.me`——刪掉表單預設的 `*.sanzero.me` 和 `sanzero.me`；撤銷舊的 | 自簽：不會有人經過 Cloudflare 連進來 |
 | GHCR 拉 image 用的 token | 密碼管理器裡那把。網站恢復之後要換掉：舊 VM 上也有它（步驟見[到期日](#到期日)） | 密碼管理器裡那把：它只能讀 image |
 
 ```bash
@@ -403,7 +409,7 @@ printf '%s\n' \
 # VM
 cut -d= -f1 .env | sort                        # 只印名稱：對照 .env 表
 docker compose config --quiet && echo ok
-docker compose config --images | grep ghcr     # docker-compose.versions.yaml 裡 app 和 postgres 那兩行
+docker compose config --images | grep ghcr     # docker-compose.versions.yaml 裡 app、frontend 和 postgres 那三行
 docker compose config | grep APP_REGISTRATION  # 演練："true"
 ```
 
@@ -489,7 +495,7 @@ nginx 不會顯示 `(healthy)`：它沒有設 health check，而且要等 app he
 
 **9. 檢查。**
 
-- **演練：** 在 VM 上跑 `bash scripts/smoke.sh`（預設打 `http://127.0.0.1`，也就是 nginx 的 port 80）：十行 `ok`。它來自 `main`，所以和部署中的 image 對得上。再拿下架紀錄裡的一個 code：`curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` 應該回 `410`。下架紀錄是空的話，在演練前至少一小時先下架一條自己的測試連結，讓它被封存。
+- **演練：** 在 VM 上跑 `bash scripts/smoke.sh`（預設打 `http://127.0.0.1`，也就是 nginx 的 port 80）：十四行 `ok`，最後四行是前端。它來自 `main`，所以和部署中的 image 對得上。再拿下架紀錄裡的一個 code：`curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` 應該回 `410`。下架紀錄是空的話，在演練前至少一小時先下架一條自己的測試連結，讓它被封存。
 - **真的還原：** 絕不跑 `smoke.sh`（註冊是關的；每跑一次都會寫入一個帳號和一條連結）。先把 Elastic IP 轉到新機器上（EC2 → Elastic IPs → Associate）；DNS 不用改。接著跑[部署新版](#部署新版)的第 5 步，再加一個你知道已經停用的 code（`410`）。
 - 不論哪一種，已經停用的 code 回 `302` 代表漏了一步：`SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` 如果是 `f`，是 Redis 沒清（第 7 步）；如果是 `t`，是下架紀錄沒重放（第 6 步）。
 
@@ -599,11 +605,12 @@ docker compose exec -u postgres postgres pgbackrest check
 | 檢查 | 工具 | 什麼時候告警 |
 |---|---|---|
 | `url-shortener readyz` | UptimeRobot：每 5 分鐘從外面送 `HEAD /readyz` | 網站沒有回應：Cloudflare、VM、nginx、app 或 PostgreSQL 出了問題。用一個指向不存在主機的 monitor 測過：建立後約 5 分鐘收到 email；真正的故障可能要 5–10 分鐘 |
+| `url-shortener frontend` | UptimeRobot：每 5 分鐘從外面送 `HEAD https://url-app.sanzero.me/` | 前端沒有回應：容器停了（nginx 會一直等舊的位址直到逾時）、`url-app` 的 server block 壞了、DNS 紀錄不見了，或重發的 origin 憑證沒列 `url-app.sanzero.me`（526）。這些 `/readyz` 都看不到。VM 掛掉時兩個 monitor 都會告警 |
 | `daily-backup` | Healthchecks.io：cron `0 20 * * *` UTC，grace 2 小時 | 備份腳本回報 `/fail`、開始了卻沒結束，或根本沒報到（timer 停了、VM 掛了） |
 | `vm-health` | Healthchecks.io：每 30 分鐘，grace 15 分鐘 | WAL 封存正在失敗（`pg_stat_archiver` 的 `last_failed_time` 比 `last_archived_time` 新）、`/` 用量達 80%，或沒報到 |
 
 - **封存要直接檢查，不能靠磁碟用量間接發現：** queue-max 是 4 GiB，磁碟還有大約 15 GB，封存壞掉時磁碟永遠不會滿，WAL 只會被悄悄丟掉。
-- UptimeRobot 免費方案送的是 `HEAD`。`/readyz` 對 HEAD 回 `200`；短碼對 HEAD 回 `401`（B-18）。
+- UptimeRobot 免費方案送的是 `HEAD`。`/readyz` 和前端的 `/` 對 HEAD 回 `200`；短碼對 HEAD 回 `401`（B-18）。
 - **ping URL 是密鑰：** 拿到的人可以替你回報「一切正常」。它們放在 `/etc/url-shortener/healthchecks.env`，透過 `EnvironmentFile=` 傳給腳本。變數名稱只能有英文字母、數字和 `_`：systemd 遇到不合法的那一行會跳過，並把**整行連同 URL** 寫進 log。URL 外洩時，刪掉那個 check 重新建立。
 - Healthchecks.io 本身出問題，不會擋住備份（`/start` 的 ping 加了 `|| true`）。
 
@@ -638,10 +645,10 @@ aws ec2 get-managed-prefix-list-entries --prefix-list-id pl-051a9337dff8b52a4 --
 | 項目 | 到期 | 過期會怎樣 |
 |---|---|---|
 | GHCR 拉 image 用的 token（classic PAT，只有 `read:packages`） | 2027-02-28 | `docker compose pull` 失敗；已經在跑的容器不受影響。建一把新的 token，重新 `docker login ghcr.io` |
-| Cloudflare Origin CA 憑證 | 2041-11-03 | Cloudflare 回 526。私鑰外洩時到 SSL/TLS → Origin Server 撤銷並重發 |
+| Cloudflare Origin CA 憑證（`url.sanzero.me`、`url-app.sanzero.me`） | 2041-12-16 | Cloudflare 回 526。私鑰外洩時到 SSL/TLS → Origin Server 撤銷並重發；兩個名字都要列，絕不用表單預設的 `*.sanzero.me`。先在 VM 換上新的，再撤銷舊的：重建 nginx 後在 VM 上用 `openssl s_client -connect 127.0.0.1:443 -servername url.sanzero.me </dev/null 2>/dev/null \| openssl x509 -noout -ext subjectAltName` 確認 |
 | AWS Free plan | 註冊後約 6 個月，或額度用完時 | 沒有升級成 Paid plan 的話，帳號會被關閉 |
 | R2 token：backup、vault、restore（唯讀） | 不會到期，刻意這樣設 | backup token 過期會讓 WAL 封存停擺（`vm-health` 會告警）。backup、vault token 手動輪替：新 token → `.env` → `docker compose up -d --wait postgres`。restore token 不寫進任何硬碟：建一把新的，換掉密碼管理器裡的舊值，再刪掉舊 token |
-| nginx 1.30（stable 分支） | nginx 1.32 發布時，通常是 2027 年 4 月 | 1.30 不再有修補，而 Dependabot 忽略 minor。開 pull request 把 tag 改成 `1.32.x-alpine` 加它的 digest（`docker buildx imagetools inspect nginx:1.32.x-alpine` 的第一行 `Digest:`），讓 `smoke` 跑過，再照〈[更新 nginx、Redis 或 rclone](#更新-nginxredis-或-rclone)〉部署 |
+| nginx 1.30（stable 分支） | nginx 1.32 發布時，通常是 2027 年 4 月 | 1.30 不再有修補，而 Dependabot 忽略 minor。開 pull request 把 tag 改成 `1.32.x-alpine` 加它的 digest（`docker buildx imagetools inspect nginx:1.32.x-alpine` 的第一行 `Digest:`），並把 `frontend/Dockerfile` 的 `FROM nginx:1.30-alpine` 改成 `1.32-alpine`（只寫 tag），讓 `smoke` 跑過，再照〈[更新 nginx、Redis 或 rclone](#更新-nginxredis-或-rclone)〉部署，並部署一次前端 |
 | Spring Boot 4.1（OSS 支援） | 2027-07-31 | app 不再有免費的安全修補。Dependabot 忽略 Boot 和 springdoc 的 minor（`.github/dependabot.yml`），所以永遠不會提議 4.2：拿掉那兩行 `semver-minor`，在同一個 pull request 裡一起升 Boot 和 springdoc |
 | Healthchecks.io 的 ping URL | 不會到期 | URL 外洩時重新建立那個 check |
 
@@ -809,6 +816,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **保留策略很簡單：** 7 份每天的完整備份，加上 14 天的 vault 副本；更舊的都沒有（沒有每週、每月的分層）。
 - **手動部署：** 開一個改 `docker-compose.versions.yaml` 的 pull request，再手動 `scp` 和 `up`（B-15）。
 - **只有一個 instance：** 每次部署、重開機都會短暫中斷；限流額度存在記憶體裡（B-02）。
-- **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。正式站的註冊和匿名建立都是關的，所以目前只有管理者自己的帳號能建立連結。
+- **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。正式站的註冊和匿名建立都是關的，所以目前只有管理者自己的帳號能建立連結。前端沒登入時的首頁仍然顯示匿名建立表單，在匿名連結開啟（P5-07）之前，正式站對它回 `401`。
 - **log 只存在容器裡：** 容器重建時，它的 log 就跟著消失，也沒有把 log 送到別處——app 的 log 從上一次部署才開始。
 - **沒有管理工具：** 下架別人的連結、封鎖帳號都只能手動操作——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。還沒有停權狀態（B-25）。

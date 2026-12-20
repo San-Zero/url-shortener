@@ -1,7 +1,7 @@
-# 📚 學習筆記：部署前端到 url-app.sanzero.me（進行中）
+# 📚 學習筆記：部署前端到 url-app.sanzero.me
 
-> **學習日期：** 2026-12-19 起
-> **涵蓋主題：** P5-06——託管方式（Step 1）、`frontend` 容器（Step 2）、前面 nginx 的 server block（Step 3）、CSP 與安全 header（Step 4）、CI 推 `frontend` image（Step 5）、上線（Step 6）；之後：runbook
+> **學習日期：** 2026-12-19 – 2026-12-20
+> **涵蓋主題：** P5-06——託管方式（Step 1）、`frontend` 容器（Step 2）、前面 nginx 的 server block（Step 3）、CSP 與安全 header（Step 4）、CI 推 `frontend` image（Step 5）、上線（Step 6）、runbook 與監控（Step 7）
 > **學習者程度：** Intermediate
 
 ---
@@ -355,7 +355,12 @@ cache-to: type=gha,mode=max,scope=frontend
 ```bash
 # 忘記密碼（沒有重設功能、註冊關著）：先把新密碼存進密碼管理器
 docker run --rm -it httpd:2.4-alpine htpasswd -nBC 12 ""   # 去掉開頭的 ":"
-# VM psql：UPDATE users SET password_hash = '$2y$12$…' WHERE email = lower('…') RETURNING id, email;
+# VM，~/url-shortener：docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+# BEGIN;
+# UPDATE users SET password_hash = '$2y$12$…'
+#   WHERE email = lower('…') AND password_hash NOT LIKE '!disabled%'   -- 不要順手解鎖被停用的帳號
+#   RETURNING id, email;      -- 剛好 1 列 → COMMIT；其他 → ROLLBACK
+# 還原到重設之前的時間點時，舊雜湊會回來 → 還原後重做一次
 ```
 
 **設計權衡**
@@ -379,4 +384,71 @@ docker run --rm -it httpd:2.4-alpine htpasswd -nBC 12 ""   # 去掉開頭的 ":"
 
 ---
 
-*此筆記由 Backend Tutor（Socratic Teaching Session）生成；任務完成時補齊主題關聯圖、下一步與附錄。*
+## 7. runbook 與監控（Step 7）
+
+---
+
+**核心概念**
+這次上線學到的順序和地雷，寫進 `docs/deploy.md` 和 `docs/deploy.zh-TW.md`；再加一個從外部檢查前端的監控，因為 `/readyz` 看不到前端那條路。
+
+**運作原理**
+- 前端在 nginx 前面另有一條路（`url-app` 的 server block → `frontend` 容器）。這條路斷了，`/readyz` 照樣回 200。
+- frontend 容器停掉時，nginx 會一直等舊的位址到逾時，不會立刻回 502（導師在本機實測：5 秒內沒有回應）。UptimeRobot 等不到回應，一樣算 Down。
+- runbook 寫的是「出事時照著做」的事：每個 compose 指令都在 `~/url-shortener` 跑、轉發的服務先啟動再跑 `nginx -t`、先換憑證再撤銷、app 不能退到 `sha-2cef2e2` 之前。
+
+**設計權衡**
+
+| 決策 | 選了 | 接受了什麼 | 否決 |
+|------|------|-----------|------|
+| 前端監控 | 1 UptimeRobot `HEAD https://url-app.sanzero.me/` 每 5 分鐘 | VM 掛掉時收到兩封信 | 2 只靠 `/readyz`（前端那條路的四種故障都要等使用者回報） |
+| 忘記密碼 | 2 不寫進 runbook，查本筆記 §6 | 還原演練照 runbook 做，不會想到翻筆記 | 1 runbook 一節（導師推薦）、3 email 重設功能（另一個任務的規模） |
+
+**常見誤解**
+- ❌ 誤解：`/readyz` 綠的，整個網站就是好的。
+- ✅ 正解：`/readyz` 只走 `url.sanzero.me` → app 那條路；每個使用者會打開的主機名稱都要有自己的外部檢查。
+
+**一句話記憶法**
+> 一個網址一個監控；出過一次錯的順序，寫進出事時會打開的那份文件。
+
+---
+
+## 8. 主題關聯圖
+
+```mermaid
+flowchart LR
+    P501["P5-01 CORS<br/>allow url-app origin"] --> S6
+    P502["P5-02 refresh cookie<br/>__Host-, CSRF header"] --> S6
+    P505["P5-05 / P5-05a<br/>pages and look"] --> S2
+    S1["Step 1 hosting:<br/>VM nginx + frontend container"] --> S2["Step 2 frontend image<br/>non-root nginx, SPA fallback, cache"]
+    S2 --> S3["Step 3 url-app server block<br/>first block = default"]
+    S2 --> S4["Step 4 CSP + nosniff + HSTS<br/>in the frontend image"]
+    S3 --> S5
+    S4 --> S5["Step 5 CI frontend-image<br/>needs frontend + smoke"]
+    S5 --> S6["Step 6 go live:<br/>cert, deploy, DNS, Chrome"]
+    S6 --> S7["Step 7 runbook + monitor"]
+    S6 --> P507["P5-07 turn on<br/>anonymous links"]
+```
+
+---
+
+## 9. 建議的下一步
+
+1. **實作（下一個 P-task）：** P5-07——在正式站打開 B-19 的匿名連結。前端已經上線，沒登入時的首頁表單現在會被正式站回 401。
+2. **閱讀：** MDN〈Content Security Policy (CSP)〉；Cloudflare 文件〈Origin CA certificates〉。
+3. **思考：** 前端和 app 是分開部署的兩個 image。如果有一天 API 做了不相容的改動，要怎麼安排兩邊的部署順序，才不會有一段時間前端呼叫到它不認得的 API？
+
+---
+
+## 附錄：查證紀錄
+
+- **版本：** nginx 1.30.8／1.30.9（alpine）、Node 26、pnpm 12.28.0、Spring Security 7.1.3（`BCryptPasswordEncoder(12)`）、Docker Buildx `type=gha` 快取。
+- **導師查證：**
+  - scratchpad：nginx server 選擇順序（四種 Host 全進第一塊）、非 root nginx 的暫存目錄、`add_header` 繼承（1.30.9）、`docker-compose.prod.yaml` 缺少 `frontend` image 時的錯誤訊息。
+  - scratchpad：`htpasswd -nBC 12` 產生的 `$2y$` 雜湊，`BCryptPasswordEncoder(12).matches` 正確密碼 `true`、錯誤密碼 `false`。
+  - 本機 stack：`HEAD /`（Host `url-app`）200；frontend 停掉時 5 秒內 `000`、`/readyz` 照樣 200（實驗後已重新啟動 frontend）。
+  - 文件：Docker〈GitHub Actions cache〉（scope 預設 `buildkit`，多個 image 會互相覆蓋）；Cloudflare Origin CA（Full (strict) 要求名字相符，否則 526；已簽出的憑證不能追加名字）。
+- **學習者實測（正式站，2026-12-20）：** PR #43（`2cef2e2`）五個 job 全綠；新憑證 SAN `url-app`＋`url`、到期 2041-12-16，`s_client` 確認 nginx 換上新憑證後才撤銷舊的；PR #44（`7ad1220`）部署後 app、frontend 都是 `sha-2cef2e2`，postgres／redis 沒動；runbook 第 5 步四項全過；`url-app` 經 Cloudflare：200、http → 301、三個 header；Chrome 七項（無 `Refused`、CORS preflight、`__Host-` cookie、F5 保持登入、建立＋選單、轉址＋統計、停用＋登出）全部如預期；UptimeRobot `url-shortener frontend` 綠。
+
+---
+
+*此筆記由 Backend Tutor（Socratic Teaching Session）生成。*
