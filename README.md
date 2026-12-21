@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-**Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Registration on the live site is temporarily closed, but anyone can create a short link without an account at <https://url-app.sanzero.me> (it expires within 24 hours); to try the whole API, run it locally with the [Quick start](#quick-start-docker-compose).
+**Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Registration on the live site is temporarily closed, but anyone can create a short link without an account at <https://url-app.sanzero.me> (it expires within 24 hours); to try the whole API, run it locally with the [Quick start](#quick-start-docker-compose). To report a short link used for phishing or malware, see [Reporting abuse and security issues](#reporting-abuse-and-security-issues).
 
 A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request, then runs the main flow against the full Compose stack.
 
@@ -81,6 +81,7 @@ flowchart LR
 
 - Cloudflare terminates TLS for browsers; the instance's firewall accepts port 443 only from Cloudflare's IP ranges, so nobody can bypass it.
 - nginx takes the client IP from Cloudflare's header only when the connection really comes from Cloudflare, and passes a single trusted value on to the app ([details](#client-ip-behind-the-proxy)).
+- Alerts reach the operator by email: UptimeRobot checks both hosts from outside; the instance reports backups, WAL archiving and disk space to Healthchecks.io, and, in a check of their own, bursts of anonymous links and Google Safe Browsing flags on either host ([monitoring](docs/deploy.md#monitoring-and-alerts)).
 - Merging into `main` builds an arm64 image and pushes it to GHCR tagged with the commit; a deploy is a pull request that pins that tag and its digest in `docker-compose.versions.yaml`.
 
 Deploy, rollback and maintenance steps: [`docs/deploy.md`](docs/deploy.md).
@@ -121,6 +122,9 @@ scripts/smoke.sh                        # http://127.0.0.1 by default; another b
 | 12 | `GET /{shortCode}` with the code from that response | `302` |
 | 13 | `GET /login` with `Host: url-app.sanzero.me` (Nginx hands it to the frontend container, which answers with the frontend's `index.html` and the security headers: the Content-Security-Policy, `nosniff` and HSTS) | `200` |
 | 14 | `GET /assets/missing.js` with the same `Host` (a missing asset is a `404`, not `index.html`, and still carries the security headers) | `404` |
+| 15 | `GET /.well-known/security.txt` (Nginx serves it from `docker/nginx/static/`: `text/plain; charset=utf-8` with a `Contact:` line) | `200` |
+| 16 | The same with `Host: url-app.sanzero.me` (the content is checked too: without its own `location`, the frontend would answer `200` with `index.html`) | `200` |
+| 17 | `GET /` (the short-link host's root redirects to `https://url-app.sanzero.me/`, whose footer lists where to report) | `302` |
 
 Steps 2, 3, 9 and 10 also send the `X-CSRF-Protection` header ([why](#refresh-tokens)).
 
@@ -291,11 +295,18 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 
 ## Scope and known limitations
 
-- **Open redirect**: anyone who can register can create links, and so can anyone at all while anonymous creation is enabled. Both are off by default (`app.registration.enabled`, `app.anonymous-links.enabled`); the live site keeps registration closed and anonymous creation open. Destinations are restricted to `http`/`https` but not screened for malicious sites (no blocklist, no warning page). Anonymous abuse is bounded rather than prevented: a link lives at most 24 hours, one IP (an IPv6 /64) can create at most 29 a day and the whole site 120, and a reported link is taken down by hand ([`docs/deploy.md`](docs/deploy.md#take-down-a-link)). Checking each new destination against a threat-intelligence service such as Google Safe Browsing is the likely next step.
+- **Open redirect**: anyone who can register can create links, and so can anyone at all while anonymous creation is enabled. Both are off by default (`app.registration.enabled`, `app.anonymous-links.enabled`); the live site keeps registration closed and anonymous creation open. Destinations are restricted to `http`/`https` but not screened for malicious sites (no blocklist, no warning page). Anonymous abuse is bounded rather than prevented: a link lives at most 24 hours, one IP (an IPv6 /64) can create at most 29 a day and the whole site 120, and a reported link is taken down by hand ([`docs/deploy.md`](docs/deploy.md#take-down-a-link)). Reports go to `abuse@sanzero.me` ([below](#reporting-abuse-and-security-issues)); a burst of anonymous links or a Safe Browsing flag on either host raises an alert. Checking each new destination against a threat-intelligence service such as Google Safe Browsing is the likely next step.
 - **Shared domain**: short links live on a subdomain of a personal domain. If an anonymous link is used for phishing and a blocklist flags the domain, other services on it may be flagged too. A domain used only for short links would contain that; but moving means the old links must keep working on the old domain, so the move waits until the domain is first flagged.
 - **Single instance**: rate-limit buckets and the site-wide anonymous quota live in memory, so limits are per instance — a second instance would double them.
 - **Operations**: one VM and manual deploys; backups (continuous WAL archiving plus a daily full backup) and alerts exist, but no metrics or dashboards ([`docs/deploy.md`](docs/deploy.md#known-gaps)).
 - **Redis is required** for redirects: if it is down, redirects fail instead of falling back to the database.
 - **Access tokens cannot be revoked**: they are checked by signature and expiry only, so one keeps working for up to 15 minutes after logout or after an account is locked.
-- **Anonymous links have no marker of their own**: `user_id IS NULL` means either an anonymous link or a link whose owner was deleted (`ON DELETE SET NULL`). There is no account deletion yet, so today it always means anonymous; account deletion, or counting anonymous links in the database, will need a column of their own.
+- **Anonymous links have no marker of their own**: `user_id IS NULL` means either an anonymous link or a link whose owner was deleted (`ON DELETE SET NULL`). There is no account deletion yet, so today it always means anonymous, and the health check counts anonymous links that way (`ops/backup/vm-health.sh`); account deletion will need a column of their own first.
 - Not yet built: purging expired links, logging out every device, non-enumerable short codes.
+
+## Reporting abuse and security issues
+
+- **A short link used for phishing, malware or other abuse:** email `abuse@sanzero.me` with the short link. Reported links are taken down by hand ([`docs/deploy.md`](docs/deploy.md#take-down-a-link)).
+- **A security issue in the site or in this code:** email `security@sanzero.me` rather than opening a public issue.
+
+Both addresses are also in the footer of <https://url-app.sanzero.me> and in `/.well-known/security.txt` on both hosts ([RFC 9116](https://www.rfc-editor.org/rfc/rfc9116)).
