@@ -99,3 +99,25 @@ expect_security_headers "frontend page"
 # 404 也要帶：nginx.conf 的 add_header 沒有 always 的話，只有 2xx、3xx 會帶
 expect 404 "frontend missing asset" "$BASE/assets/missing.js" -H "Host: url-app.sanzero.me" -D "$headers"
 expect_security_headers "frontend missing asset"
+
+# 9. Where to report: security.txt on both hosts (front nginx serves docker/nginx/static), and the
+#    short-link host's root sends people to the frontend, whose footer lists the addresses
+# expect_header <名稱> <整行 header>：$headers 裡沒有這一行（不分大小寫）就以 1 結束
+expect_header() {
+  local name=$1 want=$2
+  if ! tr -d '\r' < "$headers" | grep -qixF -- "$want"; then
+    echo "FAIL $name: missing header '$want'" >&2
+    cat "$headers" >&2
+    exit 1
+  fi
+}
+
+expect 200 "security.txt" "$BASE/.well-known/security.txt" -D "$headers"
+grep -q '^Contact: mailto:security@sanzero.me' "$body" || { echo "FAIL security.txt: no Contact line" >&2; exit 1; }
+expect_header "security.txt" "content-type: text/plain; charset=utf-8"
+# url-app 少了自己的 location 時，前端會回 200 的 index.html：只看狀態碼抓不到，要看內容
+expect 200 "frontend security.txt" "$BASE/.well-known/security.txt" -H "Host: url-app.sanzero.me" -D "$headers"
+grep -q '^Contact: mailto:security@sanzero.me' "$body" || { echo "FAIL frontend security.txt: not security.txt" >&2; exit 1; }
+expect_header "frontend security.txt" "content-type: text/plain; charset=utf-8"
+expect 302 "short-link root" "$BASE/" -D "$headers"
+expect_header "short-link root" "location: https://url-app.sanzero.me/"

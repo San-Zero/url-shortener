@@ -1,0 +1,6 @@
+Contact: mailto:security@sanzero.me
+Expires: 2027-12-01T00:00:00Z
+Preferred-Languages: en, zh-TW
+Canonical: https://url.sanzero.me/.well-known/security.txt
+Canonical: https://url-app.sanzero.me/.well-known/security.txt
+# Phishing or other abuse of a short link: mailto:abuse@sanzero.me

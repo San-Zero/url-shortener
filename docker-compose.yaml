@@ -110,6 +110,7 @@ services:
     volumes:
       - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro   # :ro＝容器只能讀
       - ./docker/nginx/cloudflare-realip.conf:/etc/nginx/cloudflare-realip.conf:ro
+      - ./docker/nginx/static:/usr/share/nginx/static:ro
     ports:
       - "127.0.0.1:80:80"             # 本機先綁 127.0.0.1；Step 5 上雲時才對外開放
     depends_on:
