@@ -2,7 +2,7 @@
 
 [English](README.md) | **繁體中文**
 
-**線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。線上版暫時關閉註冊；想試完整的 API，請照[快速開始](#快速開始docker-compose)在本機跑。
+**線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。線上版暫時關閉註冊，但任何人都可以在 <https://url-app.sanzero.me> 不用帳號建立短網址（24 小時內過期）；想試完整的 API，請照[快速開始](#快速開始docker-compose)在本機跑。要檢舉被拿來釣魚或散布惡意軟體的短網址，見[檢舉濫用與回報漏洞](#檢舉濫用與回報漏洞)。
 
 一個用 **Java 21 / Spring Boot 4.1** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查，再對完整的 Compose stack 跑一遍主要流程。
 
@@ -11,7 +11,7 @@
 ## 功能
 
 - **短網址**：把 `http`/`https` 長網址轉成 Base62 的 short code——登入後建立，或在伺服器允許時匿名建立。
-- **匿名連結**：預設關閉（`app.anonymous-links.enabled`）。沒帶 `Authorization` header 的請求（token 無效或過期是 `401`，絕不會被當成匿名）建立的連結最多 24 小時就過期，也不能自訂 alias。它沒有擁有者，所以沒有人能透過 API 看它的統計或停用它。全站任何 24 小時內最多建立 120 條匿名連結。
+- **匿名連結**：預設關閉（`app.anonymous-links.enabled`），線上版有開啟。沒帶 `Authorization` header 的請求（token 無效或過期是 `401`，絕不會被當成匿名）建立的連結最多 24 小時就過期，也不能自訂 alias。它沒有擁有者，所以沒有人能透過 API 看它的統計或停用它。全站任何 24 小時內最多建立 120 條匿名連結。
 - **自訂 alias**：登入的使用者可以自己取一個 alias；系統產生的 short code 仍然可以用。
 - **轉址**：任何人打開 `/{code}`（short code 或 alias 皆可）都會收到 `302`，轉到原始網址。
 - **帳號**：用 email 和密碼註冊、登入；呼叫 API 時帶上 15 分鐘有效的 JWT access token，並可用放在 `HttpOnly` cookie 裡的 refresh token 換新，最多 7 天不必重新輸入密碼。登出會結束該次登入。
@@ -81,6 +81,7 @@ flowchart LR
 
 - 瀏覽器的 TLS 由 Cloudflare 處理；機器的防火牆只讓 Cloudflare 的 IP 範圍連 443，所以沒有人能繞過它。
 - nginx 只有在連線真的來自 Cloudflare 時，才採用 Cloudflare header 裡的 client IP，再把這一個可信的值交給 app（[細節](#proxy-後面的-client-ip)）。
+- 告警以 email 送到維運者手上：UptimeRobot 從外面檢查兩個網域；機器向 Healthchecks.io 回報備份、WAL 歸檔和磁碟空間，另外用一個獨立的 check 回報一波匿名連結和任一網域被 Google Safe Browsing 標記（[監控](docs/deploy.zh-TW.md#監控和告警)）。
 - merge 進 `main` 會 build arm64 的 image，以 commit 為 tag 推到 GHCR；部署是一個 pull request，在 `docker-compose.versions.yaml` 裡釘住那個 tag 和它的 digest。
 
 部署、退版與維運步驟：[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md)。
@@ -117,10 +118,17 @@ scripts/smoke.sh                        # 預設打 http://127.0.0.1；第一個
 | 8 | 再一次 `GET /{alias}` | `410` |
 | 9 | `POST /api/auth/logout`，帶 cookie（並清掉它） | `204` |
 | 10 | 再拿同一個 token 打 `POST /api/auth/refresh`；cookie 檔已經空了，所以明確送出這個 token | `401` |
+| 11 | `POST /api/urls`，不帶 `Authorization` header（匿名；需要 `APP_ANONYMOUS_LINKS_ENABLED=true`，`.env.example` 裡有） | `201` |
+| 12 | 用那個回應裡的 code 打 `GET /{shortCode}` | `302` |
+| 13 | `GET /login`，帶 `Host: url-app.sanzero.me`（Nginx 交給前端容器，它回前端的 `index.html` 和安全 header：Content-Security-Policy、`nosniff`、HSTS） | `200` |
+| 14 | `GET /assets/missing.js`，帶同一個 `Host`（缺的 asset 回 `404` 而不是 `index.html`，而且一樣帶安全 header） | `404` |
+| 15 | `GET /.well-known/security.txt`（Nginx 從 `docker/nginx/static/` 直接回：`text/plain; charset=utf-8`，有 `Contact:` 那一行） | `200` |
+| 16 | 同一個請求，帶 `Host: url-app.sanzero.me`（也會檢查內容：少了它自己的 `location`，前端會回 `200` 的 `index.html`） | `200` |
+| 17 | `GET /`（短網址網域的根目錄轉到 `https://url-app.sanzero.me/`，那裡的頁尾列了檢舉信箱） | `302` |
 
 第 2、3、9、10 步也會送 `X-CSRF-Protection` header（[原因](#refresh-token)）。
 
-每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用）。不要拿它打線上版：那裡關閉了註冊，第 1 步會回 `403`。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
+每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用），匿名連結也會留著，24 小時內過期。第 11 步每個位址每小時可以跑五次，第六次會回 `429`；這個限制存在記憶體裡，`docker compose restart app` 會把它清空。不要拿它打線上版：那裡關閉了註冊，第 1 步會回 `403`。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
 
 ## 本機開發
 
@@ -262,7 +270,7 @@ user ──► Cloudflare ──► nginx ────────────�
 
 ### 跨來源請求（CORS）
 
-前端會放在自己的來源（origin）`https://url-app.sanzero.me`，所以瀏覽器在呼叫 API 之前會先問一次（預檢，preflight：一個不帶 token 的 `OPTIONS`），只有 API 允許時才讓頁面讀到回應。
+前端放在自己的來源（origin）`https://url-app.sanzero.me`，所以瀏覽器在呼叫 API 之前會先問一次（預檢，preflight：一個不帶 token 的 `OPTIONS`），只有 API 允許時才讓頁面讀到回應。
 
 - **在驗證之前回答。** Spring Security 的 `CorsFilter` 排在限流和 JWT 檢查前面，自己回答預檢，並在後面的 filter 寫出 `401` 或 `429` 之前就加上 CORS header——所以前端讀得到這些錯誤和它們的 `Retry-After`。
 - **只接受完全相符的來源**，來自 `app.cors.allowed-origins`：預設是空的（完全不允許跨來源），`docker-compose.prod.yaml` 釘成前端的來源，本機透過 `.env` 設成 `http://localhost:5173`。萬用字元、少了 scheme 或結尾多了斜線，app 在啟動時就會停下來。允許帶憑證（refresh token 的 cookie），所以像 `https://*.sanzero.me` 這樣的樣式，會讓任何一個被攻破的子網域帶著使用者的 cookie 讀取 API。
@@ -287,11 +295,18 @@ user ──► Cloudflare ──► nginx ────────────�
 
 ## 範圍與已知限制
 
-- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`），線上版也都沒開。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
+- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`）；線上版關閉註冊、開啟匿名建立。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。檢舉寄到 `abuse@sanzero.me`（[見下方](#檢舉濫用與回報漏洞)）；一波匿名連結或任一網域被 Safe Browsing 標記時會告警。可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
 - **共用網域**：短網址放在個人網域的子網域上。如果有人拿匿名連結釣魚、網域被黑名單標記，同一個網域上的其他服務也可能一起被標記。只給短網址用的專用網域可以把影響關在裡面；但搬過去之後，舊的連結還得在舊網域上繼續能用，所以等網域第一次被標記時再搬。
 - **只支援單一 instance**：限流的 bucket 和全站的匿名額度都存在記憶體裡，所以限制是以 instance 為單位——多一台 instance，限制就變成兩倍。
 - **維運**：只有一台 VM、手動部署；有備份（持續的 WAL 歸檔加上每日完整備份）和告警，但沒有 metrics 和儀表板（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
 - **轉址必須有 Redis**：Redis 掛掉時，轉址會失敗，不會退回查資料庫。
 - **access token 無法作廢**：驗證只看簽章和到期時間，所以登出或帳號被鎖之後，最多還能用 15 分鐘。
-- **匿名連結沒有自己的標記**：`user_id IS NULL` 可能是匿名連結，也可能是擁有者被刪掉的連結（`ON DELETE SET NULL`）。目前沒有刪除帳號的功能，所以現在一律代表匿名；要做刪除帳號，或改在資料庫裡計算匿名連結數量時，得先加一個專用的欄位。
+- **匿名連結沒有自己的標記**：`user_id IS NULL` 可能是匿名連結，也可能是擁有者被刪掉的連結（`ON DELETE SET NULL`）。目前沒有刪除帳號的功能，所以現在一律代表匿名，健康檢查也是這樣數匿名連結的（`ops/backup/vm-health.sh`）；要做刪除帳號，得先加一個專用的欄位。
 - 尚未實作：清除過期連結、登出所有裝置、不可列舉的 short code。
+
+## 檢舉濫用與回報漏洞
+
+- **短網址被拿來釣魚、散布惡意軟體或其他濫用：** 把短網址寄到 `abuse@sanzero.me`。被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。
+- **網站或這份程式碼的資安漏洞：** 請寄到 `security@sanzero.me`，不要開公開的 issue。
+
+這兩個地址也列在 <https://url-app.sanzero.me> 的頁尾，以及兩個網域的 `/.well-known/security.txt`（[RFC 9116](https://www.rfc-editor.org/rfc/rfc9116)）。

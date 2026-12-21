@@ -162,6 +162,23 @@ describe("pages open to everyone", () => {
   });
 });
 
+describe("footer", () => {
+  test.each<[string, SessionSnapshot]>([
+    ["/", "loggedOut"],
+    ["/links", "loggedIn"],
+    ["/links", "unavailable"],
+  ])("tells where to report abuse and security issues, on %s when %s", (path, state) => {
+    renderAt(path, state);
+
+    expect(screen.getByRole("link", { name: "abuse@sanzero.me" }).getAttribute("href")).toBe(
+      "mailto:abuse@sanzero.me",
+    );
+    expect(screen.getByRole("link", { name: "security@sanzero.me" }).getAttribute("href")).toBe(
+      "mailto:security@sanzero.me",
+    );
+  });
+});
+
 describe("navigation bar", () => {
   test("shows who is logged in, and nothing of the kind when logged out", () => {
     renderAt("/", "loggedIn");

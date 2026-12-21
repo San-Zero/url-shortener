@@ -51,6 +51,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
     推薦的判準依序考慮：業界最佳實踐、目前專案改動最少、最快能完成。三者和安全或正確性衝突時（xhigh 級任務常見），明講衝突在哪、推薦哪個。
   - **學習者自述的最大阻礙（2026-12-13）：** 不是概念，而是「Spring Boot 有很多工具，不知道怎麼用、具體程式碼怎麼寫」。以前的人靠官方文件和 Stack Overflow 把模組拼起來——介紹卡要幫他建立這條自己查的路：
     學習者同意介紹卡多一行「怎麼自己找到它」（規則寫在 `SKILL.md`〈通用流程在本專案的調整〉，從 P5-02 起）。
+  - **事實先講，推理才問（2026-12-21 學習者同意）：** 沒看過的框架行為、預設值不拿來出題，先講再問用到它的推理題。起因：session-log 有 44 次「我不知道／直接給答案」，導師自己標過「已是選項題，缺的是事實」（B-01 的 persistence context 題）。規則寫在 `SKILL.md`〈事實先講，推理才問〉（vault 的 socratic-tutor 同步改了）。
   - 測試寫完後常**明確要求**導師「在測試加上註解」——只加註解、不改程式碼，並用 formatter 預覽
     （`spotlessApply -PspotlessIdeHook=<abs path> -PspotlessIdeHookUseStdOut`）確認格式。也會要求替新測試加 Javadoc、分段 commit、
     補其餘測試案例、「直接提供我 commit message」（只給訊息與 `git add` 指令，由學習者自己 commit）。**每次都只授權那一次，不延伸到下一堂課。**
@@ -195,7 +196,14 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
-| high | P5-07 | 照 `CLAUDE.md` 列好的清單 |
+| high | P5.5-01 | 監控與 runbook：判錯不報錯（訊號一直沒來），但不碰認證或資料 |
+| xhigh | P5.5-02 | 換新流程與限流：改錯會讓已登入者看起來被登出，或重新打開 P5-04 的多分頁 reuse 問題 |
+| medium | P5.5-03 | 文件同步＋一個 CI step；檢查寫錯會直接紅 |
+| high | B-33 | CI 裡 git diff 的比對基準：push 和 PR 事件不同、checkout 預設是淺的；基準選錯，檢查永遠綠，不會報錯 |
+| high | B-34 | 導入第三方工具、分類 finding（修，還是寫理由忽略）；工具本身也要釘版本 |
+| medium | B-35 | 兩條 ArchUnit 規則；驗收要求每條看它紅一次，寫錯會直接看到 |
+| xhigh | B-36 | CSRF 防線：端點列舉漏掉「寫 cookie」的那一種，測試照樣綠，新端點就沒有防護 |
+| high | B-37 | 先跑報告再決定；要分辨真缺口和等價 mutant；相容性要先查 |
 | xhigh | B-03 | 看似只是加一個 `@Scheduled`，但 hard delete 會連帶刪掉 `click_events`，也會讓 alias 的 UNIQUE 空出來被重用（違反 P3.5-01「code 永不釋放」） |
 | xhigh | B-06 | 要證明 Feistel 是雙射；產出的 code 可能撞到既有 alias（兩者共用命名空間）；已發出的 code 不能變 |
 | xhigh | B-02 | 多台機器下的原子性、Redis 掛掉時 fail open 還是 closed、bucket 的 TTL、退回 Caffeine |

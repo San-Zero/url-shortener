@@ -39,22 +39,24 @@ flowchart LR
     pg -- "WAL at least hourly<br/>full backup daily" --> repo
     repo -. "rclone copy after each backup" .-> vault
 
-    hc["Healthchecks.io<br/>daily-backup · vm-health"]
+    hc["Healthchecks.io<br/>daily-backup · vm-health · abuse-signals"]
+    sb["Google Safe Browsing<br/>Lookup API"]
     ur["UptimeRobot<br/>HEAD /readyz · HEAD url-app /<br/>every 5 min"]
     timers -- "pings" --> hc
+    timers -- "looks up both roots" --> sb
     ur --> cf
 ```
 
 | Layer | What it does | Where it is configured |
 |---|---|---|
-| Cloudflare | DNS `url` and `url-app` → A `15.134.22.31`, both proxied (orange cloud); SSL/TLS mode **Full (strict)** (zone-wide); Always Use HTTPS | Cloudflare dashboard, zone `sanzero.me` |
+| Cloudflare | DNS `url` and `url-app` → A `15.134.22.31`, both proxied (orange cloud); SSL/TLS mode **Full (strict)** (zone-wide); Always Use HTTPS. Email Routing forwards `abuse@sanzero.me` and `security@sanzero.me` to the admin's mailbox (catch-all off: any other address bounces); abuse reports sent to Cloudflare are forwarded to the account's abuse contact | Cloudflare dashboard, zone `sanzero.me` (Email → Email Routing); account abuse contact |
 | Security group | Inbound 443 only from prefix list `cloudflare-ipv4` (`pl-051a9337dff8b52a4`, 15 of max 20 entries); 22 only from the admin's IP | AWS console → EC2 → Security Groups |
-| nginx | Terminates TLS (one Origin CA certificate for `url.sanzero.me` and `url-app.sanzero.me`, valid to 2041-12-16); trusts `CF-Connecting-IP` only from Cloudflare ranges; overwrites `X-Forwarded-For` and `X-Forwarded-Proto`. Routes by `Host`: `url-app.sanzero.me` goes to the frontend, everything else to the app — the app's server block must stay first, because a request that matches no name goes to the first block | `docker/nginx/default.conf`, `docker/nginx/cloudflare-realip.conf`, `docker/nginx/tls.conf` |
+| nginx | Terminates TLS (one Origin CA certificate for `url.sanzero.me` and `url-app.sanzero.me`, valid to 2041-12-16); trusts `CF-Connecting-IP` only from Cloudflare ranges; overwrites `X-Forwarded-For` and `X-Forwarded-Proto`. Serves `/.well-known/security.txt` itself on both hosts and redirects `https://url.sanzero.me/` to the frontend (`302`). Routes by `Host`: `url-app.sanzero.me` goes to the frontend, everything else to the app — the app's server block must stay first, because a request that matches no name goes to the first block | `docker/nginx/default.conf`, `docker/nginx/cloudflare-realip.conf`, `docker/nginx/tls.conf`, `docker/nginx/static/` |
 | frontend | The built React app, served by nginx running as the `nginx` user: `index.html` for unknown paths, 404 for missing `/assets/` files, hashed assets cached for a year. Sends the Content-Security-Policy, `nosniff` and HSTS — they ship with the code and roll back with it. The API address is fixed at build time (`https://url.sanzero.me`); publishes no port | `frontend/Dockerfile`, `frontend/nginx.conf`, `frontend/.env.production` (baked into the image) |
 | app | Trusts `X-Forwarded-*` only from private-network peers (`server.forward-headers-strategy: native`); publishes no port | `application.yaml` (baked into the image) |
 | Compose | Production override: no build, no published PostgreSQL/Redis ports, 443 published, log rotation, WAL archiving. The three GHCR images (tag + digest) live in a file of their own, so a deploy changes a line or two | `docker-compose.yaml` + `docker-compose.prod.yaml` + `docker-compose.versions.yaml` |
 | Backups | pgBackRest in the PostgreSQL image: WAL archived at least hourly, a full backup daily, 7 kept, encrypted before upload to R2 `url-shortener-backup`; each backup is then copied to the locked R2 `url-shortener-vault` | `docker/postgres/Dockerfile`, `docker-compose.prod.yaml`, `ops/backup/`, Cloudflare dashboard → R2 |
-| Monitoring | UptimeRobot checks `/readyz` and the frontend from outside; the VM reports to Healthchecks.io, which alerts when a report fails or never arrives | UptimeRobot and Healthchecks.io dashboards, `ops/backup/` |
+| Monitoring | UptimeRobot checks `/readyz` and the frontend from outside; the VM reports to Healthchecks.io, which alerts when a report fails or never arrives. The health run also counts anonymous links and looks up both roots in Google Safe Browsing | UptimeRobot and Healthchecks.io dashboards, `ops/backup/`; Google Cloud (Safe Browsing API key), Search Console |
 
 ## The VM
 
@@ -75,18 +77,20 @@ flowchart LR
 │       ├── default.conf
 │       ├── cloudflare-realip.conf
 │       ├── tls.conf
+│       ├── static/
+│       │   └── .well-known/security.txt
 │       └── certs/           # VM only, drwx------: origin.pem, origin.key
 └── ops/
     └── backup/
         ├── daily-backup.sh                       # pgBackRest full backup, then copy to the vault
-        ├── vm-health.sh                          # WAL archiving + disk check
+        ├── vm-health.sh                          # WAL archiving + disk; anonymous links + Safe Browsing
         ├── url-shortener-backup.service / .timer
         └── url-shortener-health.service / .timer
 ```
 
 **Every file here comes from `main`, and `main` is what production runs.** A deploy is a pull request that changes `docker-compose.versions.yaml` ([Deploy a new version](#deploy-a-new-version)), and a restore copies these files from `main` ([Restore production](#restore-production)). Never copy them from `dev` or a feature branch.
 
-Outside that directory: copies of the four unit files in `/etc/systemd/system/`, and `/etc/url-shortener/healthchecks.env` (root, `-rw-------`: the Healthchecks.io ping URLs `HC_DAILY_BACKUP_URL` and `HC_VM_HEALTH_URL`).
+Outside that directory: copies of the four unit files in `/etc/systemd/system/`, `/etc/url-shortener/healthchecks.env` (root, `-rw-------`: the Healthchecks.io ping URLs `HC_DAILY_BACKUP_URL`, `HC_VM_HEALTH_URL` and `HC_ABUSE_SIGNALS_URL`), and `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`: `SAFE_BROWSING_API_KEY`, read only by `url-shortener-health.service`).
 
 `.env` on the VM:
 
@@ -191,8 +195,11 @@ These files are not in the image. Like everything on the VM they come from `main
 # laptop, repo root, on main
 scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
 scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
+scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
 scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@15.134.22.31:~/url-shortener/ops/backup/
 ```
+
+Copy `static` as a directory, never `static/*`: the shell's `*` skips names that start with a dot, and everything in it is under `.well-known/`. Compose mounts that directory into nginx; if it is missing on the VM, Docker creates it empty and owned by root at the next `up`. nginx then starts, `security.txt` answers `404`, and the next `scp` stops with `Permission denied`: run `sudo rm -r ~/url-shortener/docker/nginx/static` on the VM, then copy again.
 
 ```bash
 # VM
@@ -212,6 +219,8 @@ systemd-analyze verify ./url-shortener-*.service ./url-shortener-*.timer
 sudo cp url-shortener-*.service url-shortener-*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 ```
+
+A script or unit file that reads a new variable or environment file needs it before either is copied: add the variable to its file under `/etc/url-shortener/`, or create the new file there (`sudo install -m 600 /dev/null …`, then `sudo nano …`). The timer runs whatever is on disk at the next `:00` or `:30`, and a script missing a variable stops before it pings: its checks go red once their grace period ends. Copy the script and the unit file in one go, then run the service once (`sudo systemctl start url-shortener-health.service`): it checks the change now, and its ping covers a timer run that fell between the two copies.
 
 Long commands pasted from a chat or a web page sometimes arrive split in two. The second half then runs as a separate command, and the `exit=` printed after it belongs to that half. Put one option per line with a trailing `\`.
 
@@ -356,6 +365,7 @@ From the laptop, repo root, on `main` (`<vm>` is the new instance's public IP):
 ```bash
 scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml docker-compose.versions.yaml ubuntu@<vm>:~/url-shortener/
 scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@<vm>:~/url-shortener/docker/nginx/
+scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@<vm>:~/url-shortener/docker/nginx/
 scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<vm>:~/url-shortener/ops/backup/
 scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scripts/    # rehearsal only
 ```
@@ -365,9 +375,10 @@ scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scr
 | | Real restore | Rehearsal |
 |---|---|---|
 | R2 tokens | A new backup token and a new vault token, scoped as in the `.env` table. Delete the old two: they were on the lost VM | Two temporary buckets without lock or lifecycle rule (for example `url-shortener-rehearsal-backup` and `-vault`) and one token (R2 → Manage API tokens), Object Read & Write on those two buckets only |
-| Healthchecks.io | The existing checks: copy both ping URLs from the dashboard | Two temporary checks |
+| Healthchecks.io | The existing checks: copy all three ping URLs from the dashboard | Three temporary checks |
 | Origin certificate | A new Origin CA certificate (SSL/TLS → Origin Server) for exactly `url.sanzero.me` and `url-app.sanzero.me` — remove the form's default `*.sanzero.me` and `sanzero.me`; revoke the old one | Self-signed; nothing connects through Cloudflare |
 | GHCR pull token | The one in the password manager. Once the site is back, replace it: the old VM held it too ([Expiry dates](#expiry-dates) has the steps) | The one in the password manager: it can only read images |
+| Safe Browsing API key | The one in the password manager. Once the site is back, replace it: the old VM held it too. In Google Cloud (APIs & Services → Credentials), create a key restricted to the Safe Browsing API, update the password manager and `safe-browsing.env`, then delete the old key | The one in the password manager: it can only look URLs up |
 
 ```bash
 # VM
@@ -495,8 +506,8 @@ nginx shows no `(healthy)`: it has no health check, and it starts last, once the
 
 **9. Check.**
 
-- **Rehearsal:** on the VM, `bash scripts/smoke.sh` (it defaults to `http://127.0.0.1`, nginx's port 80): sixteen `ok` lines, the last four for the frontend. It comes from `main`, so it matches the deployed image. Then a code from the takedown log: `curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` gives `410`. If the log is empty, take down a test link of your own at least an hour before the rehearsal, so the takedown is archived.
-- **Real restore:** never `smoke.sh` (registration is closed; every run writes an account and a link). First move the Elastic IP to the new instance (EC2 → Elastic IPs → Associate); DNS does not change. Then run step 5 of [Deploy a new version](#deploy-a-new-version), and add a code you know is deactivated (`410`).
+- **Rehearsal:** on the VM, `bash scripts/smoke.sh` (it defaults to `http://127.0.0.1`, nginx's port 80): nineteen `ok` lines: twelve for the main flow, four for the frontend, then three for `security.txt` on both hosts and the short-link root's redirect (a missing `static/` fails here). It comes from `main`, so it matches the deployed image. Then a code from the takedown log: `curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` gives `410`. If the log is empty, take down a test link of your own at least an hour before the rehearsal, so the takedown is archived.
+- **Real restore:** never `smoke.sh` (registration is closed; every run writes an account and a link). First move the Elastic IP to the new instance (EC2 → Elastic IPs → Associate); DNS does not change. Then run step 5 of [Deploy a new version](#deploy-a-new-version), and add a code you know is deactivated (`410`) and `https://url.sanzero.me/.well-known/security.txt` (`200`).
 - Either way, a `302` for a deactivated code means a missed step: if `SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` says `f`, Redis was not emptied (step 7); if `t`, the takedown log was not replayed (step 6).
 
 **10. Backups running again.** The system has not recovered until it is backed up again.
@@ -505,20 +516,22 @@ nginx shows no `(healthy)`: it has no health check, and it starts last, once the
 # VM
 sudo install -d -m 700 /etc/url-shortener
 sudo install -m 600 /dev/null /etc/url-shortener/healthchecks.env
-sudo nano /etc/url-shortener/healthchecks.env      # HC_DAILY_BACKUP_URL=…  HC_VM_HEALTH_URL=…
+sudo nano /etc/url-shortener/healthchecks.env      # HC_DAILY_BACKUP_URL=…  HC_VM_HEALTH_URL=…  HC_ABUSE_SIGNALS_URL=…
+sudo install -m 600 /dev/null /etc/url-shortener/safe-browsing.env
+sudo nano /etc/url-shortener/safe-browsing.env     # SAFE_BROWSING_API_KEY=…
 cd ~/url-shortener/ops/backup
 systemd-analyze verify ./url-shortener-*.service ./url-shortener-*.timer
 sudo cp url-shortener-*.service url-shortener-*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now url-shortener-backup.timer url-shortener-health.timer
 sudo systemctl start url-shortener-backup.service    # full backup + vault copy: daily-backup turns green
-sudo systemctl start url-shortener-health.service    # vm-health turns green now instead of at the next :00 or :30
+sudo systemctl start url-shortener-health.service    # vm-health and abuse-signals turn green now instead of at the next :00 or :30
 cd ~/url-shortener
 docker compose exec -u postgres postgres pgbackrest info
 rm /dev/shm/restore.env
 ```
 
-`info` now reads this VM's repository: one full backup from today, and WAL on the new timeline (`00000002…`). The RTO ends when both checks are green.
+`info` now reads this VM's repository: one full backup from today, and WAL on the new timeline (`00000002…`). The RTO ends when all three checks are green.
 
 **After a rehearsal**, everything it created goes, because it holds a copy of real users' emails and password hashes:
 
@@ -533,7 +546,7 @@ docker compose run --rm vault-copy delete vault:url-shortener-rehearsal-vault
 ```
 
 - Terminate the instance and check that its volume is deleted too, then delete its security group.
-- Delete both temporary buckets (a refusal means one is not empty), then the temporary R2 token and the two temporary checks.
+- Delete both temporary buckets (a refusal means one is not empty), then the temporary R2 token and the three temporary checks.
 - Record the date, the RTO and every step that differed from this section. Then fix this section, in both languages.
 
 ## Update nginx, Redis or rclone
@@ -608,8 +621,12 @@ If the base image moves to a new Debian release, glibc changes and with it the c
 | `url-shortener frontend` | UptimeRobot: `HEAD https://url-app.sanzero.me/` from outside every 5 minutes | The frontend does not answer — its container is stopped (nginx then waits for the old address until it times out), the `url-app` server block is broken, the DNS record is gone, or a reissued origin certificate lacks `url-app.sanzero.me` (526). `/readyz` sees none of these. A VM outage triggers both monitors |
 | `daily-backup` | Healthchecks.io: cron `0 20 * * *` UTC, grace 2 hours | The backup script reports `/fail`, starts and never finishes, or never reports (timer stopped, VM down) |
 | `vm-health` | Healthchecks.io: every 30 minutes, grace 15 minutes | WAL archiving is failing (`last_failed_time` newer than `last_archived_time` in `pg_stat_archiver`), `/` is at least 80 % full, or no report |
+| `abuse-signals` | Healthchecks.io: every 30 minutes, grace 15 minutes; reported by the same `vm-health.sh` run | At least 30 anonymous links were created in the last 24 hours (`ANON_ALERT_COUNT`), Google Safe Browsing lists `https://url.sanzero.me/` or `https://url-app.sanzero.me/`, either lookup fails, or no report. The email lists each problem on its own line |
 
 - **Archiving is checked directly, not through the disk:** with queue-max at 4 GiB and about 15 GB free, a broken archive never fills the disk — WAL is silently dropped instead.
+- **Why 30 anonymous links:** one address can create at most 29 in a day (`rate-limit.anonymous-create`, 5 + 1 an hour), so 30 means at least two sources. Every row with `user_id IS NULL` created in the window counts, deactivated and expired ones too: it measures how fast links are being created, so taking links down does not turn the check green while the burst goes on. One address staying under 29 a day never trips it; that reaches you only as reports.
+- **Two checks, not one:** Healthchecks.io emails only when a check turns Down. A burst keeps `abuse-signals` red for up to 24 hours (the window moves on); sharing one check with `vm-health`, a WAL archiving failure in that time would send no email.
+- **Safe Browsing sees only a flag on a whole host:** looking up a root matches only host-wide entries, not a single flagged short link — those reach you as reports ([Take down a link](#take-down-a-link)). A failed lookup is a problem too (`cannot query Safe Browsing`): skipping it would let a revoked key or a disabled API silence the check for good. The key is restricted to the Safe Browsing API in Google Cloud and lives in `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`, `SAFE_BROWSING_API_KEY=…`), which only `url-shortener-health.service` reads. The Lookup API is for non-commercial use; a commercial site would move to Web Risk. Search Console (Domain property `sanzero.me`) shows the same flags with details and is where to request a review, but Google does not promise an email for them: open it when this check reports a flag.
 - The free UptimeRobot plan sends `HEAD`. `/readyz` and the frontend's `/` answer it with `200`; a short code answers `401` (B-18).
 - **The ping URLs are secrets:** anyone holding one can report "success". They live in `/etc/url-shortener/healthchecks.env` and reach the scripts through `EnvironmentFile=`. Variable names may contain only letters, digits and `_`: systemd skips an invalid line and logs it whole, URL included. If a URL leaks, delete the check and create it again.
 - A failure of Healthchecks.io itself never stops a backup (`/start` ping `|| true`).
@@ -619,12 +636,20 @@ Test an alert without breaking anything:
 ```bash
 sudo systemd-run --wait --uid=ubuntu \
   -p EnvironmentFile=/etc/url-shortener/healthchecks.env \
+  -p EnvironmentFile=/etc/url-shortener/safe-browsing.env \
   -E DISK_ALERT_PERCENT=1 \
   /home/ubuntu/url-shortener/ops/backup/vm-health.sh      # vm-health turns red, an email arrives
-sudo systemctl start url-shortener-health.service         # back to green
+sudo systemd-run --wait --uid=ubuntu \
+  -p EnvironmentFile=/etc/url-shortener/healthchecks.env \
+  -p EnvironmentFile=/etc/url-shortener/safe-browsing.env \
+  -E SAFE_BROWSING_CHECK_URLS=https://testsafebrowsing.appspot.com/s/phishing.html \
+  /home/ubuntu/url-shortener/ops/backup/vm-health.sh      # abuse-signals turns red, the email names Google's test page
+sudo systemctl start url-shortener-health.service         # both back to green: the real count and lookup work
 ```
 
-Not covered: Redis (not part of `/readyz`), and the origin certificate's expiry (outside checks see Cloudflare's certificate, not ours).
+`SAFE_BROWSING_CHECK_URLS` replaces the two roots with Google's test page, which is always flagged: the real key, the API and the email path are all exercised. Without the second `EnvironmentFile=` the script stops on its first lines and pings neither check: nothing changes on Healthchecks.io, which looks like a test that sent no alert. `systemd-run` then prints `status=1/FAILURE`; the reason, `SAFE_BROWSING_API_KEY is not set`, is only in the journal.
+
+Not covered: Redis (not part of `/readyz`), the origin certificate's expiry (outside checks see Cloudflare's certificate, not ours), and a single flagged short link (Safe Browsing is asked about the two roots only; looking up every live anonymous link is part of B-11).
 
 ## Cloudflare IP ranges (two copies)
 
@@ -650,11 +675,25 @@ A missing range does not open a hole: requests through it are either refused by 
 | R2 tokens: backup, vault, restore (read-only) | Never, on purpose | An expired backup token stops WAL archiving (`vm-health` alerts). Rotate the backup and vault tokens by hand: new token → `.env` → `docker compose up -d --wait postgres`. The restore token is never on disk: create a new one, replace it in the password manager, then delete the old one |
 | nginx 1.30 (stable branch) | When nginx 1.32 is released, usually in April 2027 | 1.30 gets no more fixes, and Dependabot ignores minor versions. In a pull request, change the tag to `1.32.x-alpine` with its digest (`docker buildx imagetools inspect nginx:1.32.x-alpine`, the first `Digest:` line), and `frontend/Dockerfile`'s `FROM nginx:1.30-alpine` to `1.32-alpine` (tag only); let `smoke` run them, then deploy as in [Update nginx, Redis or rclone](#update-nginx-redis-or-rclone) and a frontend deploy |
 | Spring Boot 4.1 (OSS support) | 2027-07-31 | No more free security fixes for the app. Dependabot ignores Boot and springdoc minor versions (`.github/dependabot.yml`) so it never proposes 4.2: remove both `semver-minor` lines and upgrade Boot and springdoc together in one pull request |
+| `security.txt` (`Expires:` line) | 2027-12-01 | RFC 9116 treats a file past its `Expires` as stale, so reporters and tools may ignore it. In November 2027, change the date in `docker/nginx/static/.well-known/security.txt` in a pull request (less than a year ahead, as the RFC recommends), then copy the directory as in [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files). nginx serves the new file at once: the whole directory is mounted, so no recreate is needed |
 | Healthchecks.io ping URLs | Never | Recreate the check if a URL leaks |
+| Safe Browsing API key | Never | Replace it if it leaks: in Google Cloud (APIs & Services → Credentials), create a key restricted to the Safe Browsing API, update the password manager and `/etc/url-shortener/safe-browsing.env`, then delete the old key. A deleted or disabled key turns `abuse-signals` red (`cannot query Safe Browsing`) |
 
 ## Turn off anonymous links
 
-When anonymous links are abused faster than they can be taken down one by one (several phishing reports in a day, or the app's `Anonymous link quota exhausted` warning every day), turn anonymous creation off. Production first, then `main`, as in a rollback:
+Turn anonymous creation off when anonymous links are abused faster than they can be taken down one by one. Each trigger, and how it reaches you:
+
+| Trigger | Signal |
+|---|---|
+| Several phishing or malware reports in a day | Email to `abuse@sanzero.me` (listed in the site's footer, the README and `security.txt`), or a report filed with Cloudflare and forwarded to the account's abuse contact |
+| A burst of anonymous links to harmful destinations | `abuse-signals` email: `N anonymous links created in the last 24 hours (limit 30)`. The number alone proves nothing: list the links ([Anonymous links](#anonymous-links-list-them-find-who-created-one)) and look at the destinations before deciding |
+| Google Safe Browsing flags `url.sanzero.me` or `url-app.sanzero.me` | `abuse-signals` email: `flagged by Safe Browsing: …`. Browsers now warn on every link of that host: turn off first so no new ones appear, take the harmful links down, then request a review in Search Console → Security issues |
+
+The app's `Anonymous link quota exhausted` warning is not a signal: it is logged only on the 1st and every 1000th refusal, nobody reads it, and it is gone once the container is recreated. `abuse-signals` counts the same links from the database instead.
+
+The first report or flag of any kind is also the upgrade trigger for screening destinations at creation (B-11) and an admin takedown API: start that work once the incident is over.
+
+Production first, then `main`, as in a rollback:
 
 1. On the VM:
 
@@ -683,6 +722,8 @@ Rehearsed on a throwaway local stack (2026-12-10), with a stand-in for the produ
 There is no admin API: only a link's owner can deactivate it. To take down someone else's link (a phishing report, for example), deactivate it in the database **and** delete its cache keys. A link that is already cached keeps redirecting until its cache entry expires (up to 12 hours) even after the row is deactivated.
 
 Anonymous links follow the same procedure: they have no owner, so nobody can deactivate them through the API. Don't wait for one to expire; that can take 24 hours.
+
+Reports arrive by email: at `abuse@sanzero.me`, which the site's footer, the README and `security.txt` list, or from Cloudflare, which forwards reports filed with it to the account's abuse contact. Email Routing only forwards: a reply from your own mailbox shows that mailbox's address to the reporter.
 
 **First add a line to the takedown log** in the password manager: the UTC time, the code, the reason and this section's name. Mark it `done` when the last check passes. Write the line before you start: a takedown that was done but never written is lost when the database is restored to an earlier point, while one written but not finished is completed by the replay ([Restore production](#restore-production), step 6).
 

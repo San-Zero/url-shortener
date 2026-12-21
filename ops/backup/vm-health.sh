@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
-# 每 30 分鐘由 url-shortener-health.timer 執行：檢查 WAL 封存與磁碟，結果回報 Healthchecks.io（vm-health）。
-# 正常 → ping；有問題 → /fail，問題寫在 body（會出現在告警 email）；VM 掛了 → 沒有 ping → 逾時告警。
+# 每 30 分鐘由 url-shortener-health.timer 執行，結果回報 Healthchecks.io 的兩個 check：
+#   vm-health：WAL 封存、磁碟；abuse-signals：匿名連結的數量、Google Safe Browsing 的標記。
+# 分成兩個 check：Healthchecks.io 只在變成 Down 的那一刻寄信，共用一個的話，濫用告警（會紅將近 24 小時）會蓋掉封存告警。
+# 正常 → ping；有問題 → /fail，問題寫在 body（會出現在告警 email）；VM 掛了 → 沒有 ping → 兩個都逾時告警。
 set -euo pipefail
 
 : "${HC_VM_HEALTH_URL:?HC_VM_HEALTH_URL is not set}"
+: "${HC_ABUSE_SIGNALS_URL:?HC_ABUSE_SIGNALS_URL is not set}"
+: "${SAFE_BROWSING_API_KEY:?SAFE_BROWSING_API_KEY is not set}"   # /etc/url-shortener/safe-browsing.env
 
 cd "$(dirname "$0")/../.."
 
 disk_limit=${DISK_ALERT_PERCENT:-80}
-problems=()
+# 30：超過單一位址一天的上限（rate-limit.anonymous-create，29），一定有兩個以上的來源
+anon_limit=${ANON_ALERT_COUNT:-30}
+problems=()   # → vm-health
+abuse=()      # → abuse-signals
 
 # ① 封存：最近一次失敗比最近一次成功還新 → 正在失敗（token 過期、R2 故障…）。
 #    不看「多久沒封存」：資料庫閒置時本來就可能很久不切 WAL。
@@ -26,9 +33,51 @@ if [ "$used" -ge "$disk_limit" ]; then
   problems+=("disk / is ${used}% full (limit ${disk_limit}%)")
 fi
 
-if [ "${#problems[@]}" -eq 0 ]; then
-  curl -fsS -m 10 --retry 3 -o /dev/null "$HC_VM_HEALTH_URL"
-else
-  printf '%s\n' "${problems[@]}" \
-    | curl -fsS -m 10 --retry 3 -o /dev/null --data-binary @- "$HC_VM_HEALTH_URL/fail"
+# ④ 匿名連結：過去 24 小時建立的數量，從資料庫算——app 的 WARN 只寫第 1 次和每 1000 次，重建容器就沒了。
+#    停用、過期的也算：量的是建立的速度；只數還活著的，下架越多數字越小，看起來像攻擊停了。
+#    user_id IS NULL 目前等於匿名（還沒有刪帳號的功能）。created_at 沒有 index：表大到查詢變慢時再加
+if ! anon=$(echo "select count(*) from urls where user_id is null and created_at > now() - interval '24 hours';" \
+      | docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'); then
+  abuse+=("cannot query PostgreSQL")
+elif [ "$anon" -ge "$anon_limit" ]; then
+  abuse+=("${anon} anonymous links created in the last 24 hours (limit ${anon_limit})")
 fi
+
+# ⑤ Safe Browsing：Search Console 不保證被標記時寄信，所以每次自己問 Google（Lookup API v4，限非商業用途）。
+#    只查根網址：抓得到整個網域被標記；單一路徑被標記要查那條路徑才比對得到，那種靠 abuse@ 的檢舉。
+#    查不到也是問題：略過的話，key 被撤銷或 API 被停用時這項檢查會永遠沒聲音。
+#    SAFE_BROWSING_CHECK_URLS 給測試用（例：https://testsafebrowsing.appspot.com/s/phishing.html 一定被標記）
+read -ra sb_urls <<< "${SAFE_BROWSING_CHECK_URLS:-https://url.sanzero.me/ https://url-app.sanzero.me/}"
+sb_request=$(jq -n '{
+  client: {clientId: "url-shortener-vm-health", clientVersion: "1"},
+  threatInfo: {
+    threatTypes: ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE"],
+    platformTypes: ["ANY_PLATFORM"],
+    threatEntryTypes: ["URL"],
+    threatEntries: [$ARGS.positional[] | {url: .}]
+  }
+}' --args "${sb_urls[@]}")
+if ! sb_response=$(curl -fsS -m 10 --retry 3 -H 'Content-Type: application/json' --data-binary "$sb_request" \
+      "https://safebrowsing.googleapis.com/v4/threatMatches:find?key=$SAFE_BROWSING_API_KEY"); then
+  abuse+=("cannot query Safe Browsing")
+elif ! sb_flagged=$(jq -r '.matches[]? | "\(.threat.url) (\(.threatType))"' <<< "$sb_response"); then
+  abuse+=("cannot read the Safe Browsing response")
+elif [ -n "$sb_flagged" ]; then
+  while IFS= read -r line; do
+    abuse+=("flagged by Safe Browsing: $line")
+  done <<< "$sb_flagged"
+fi
+
+# report <ping URL> [問題...]：沒有問題 → ping；有 → /fail，每個問題一行
+report() {
+  local url=$1
+  shift
+  if [ "$#" -eq 0 ]; then
+    curl -fsS -m 10 --retry 3 -o /dev/null "$url"
+  else
+    printf '%s\n' "$@" | curl -fsS -m 10 --retry 3 -o /dev/null --data-binary @- "$url/fail"
+  fi
+}
+
+report "$HC_VM_HEALTH_URL" "${problems[@]}"
+report "$HC_ABUSE_SIGNALS_URL" "${abuse[@]}"

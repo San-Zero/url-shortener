@@ -43,6 +43,8 @@
       問「使用者說他被登出了，營運者查得到原因嗎」。同時查 log 不含 token、雜湊等祕密
 - [ ] **換機制後 grep 舊名字**（§F5@12-01）：每個被取代的機制（環境變數、檔案、指令），`rg` 它的舊名字，確認 `CLAUDE.md`、`decisions.md`、`analysis.md`、README、runbook 只剩「歷史說明」；
       文件自己的規則也要和自己的步驟對照（§F4@12-01：「絕不放到 VM」vs 步驟把它放在 `/dev/shm`）
+- [ ] **runbook 的觸發條件有沒有訊號來源**（§F1@12-20）：runbook 或任務描述裡每個「發生 X 就做 Y」（升級、關閉功能、下架、輪替），回答「X 在哪裡產生、怎麼送到人的 email、能活多久」。
+      只存在 log 裡的不算（重建容器就沒了、沒有人讀）；外部的人要回報的，網站上要找得到管道
 - [ ] **設定值在啟動時驗證**（§F3@10-27）：每個 `@Value`／properties 的數值，0 與負數會不會啟動成功、到第一個請求才壞；guard 加在使用點時，檢查同一個值的**其他**使用點
 
 ## Phase 2.5 結束（驗七個修復「修對了沒」——修錯比沒修更難察覺）
@@ -118,6 +120,37 @@
       `X-Forwarded-For`，也不用 `framework`／`ForwardedHeaderFilter`（沒有信任清單）；nginx 覆寫而不是附加
       `X-Forwarded-For`；redirect 的 `Location` 在 proxy 後正確；重開機自動復活（restart policy／systemd）；log 怎麼看要寫下來
 
+## Phase 4.7 結束（2026-12-01 審查的五個修復——驗「修對了沒」）
+
+- [ ] **P4.7-01 image 釘選**：`docker compose --profile backup config --images` 的每個第三方 image 都是完整 patch tag＋digest，沒有浮動 tag（`1.30-alpine@sha256:…` 也算浮動）；
+      Dependabot 的 `docker-compose` 真的讀得到那些檔、ignore 規則和 runbook 的到期日一致
+- [ ] **P4.7-02／05 撤銷 family 的並發**：`revokeFamily` 先 `lockValidTokens` 才 UPDATE；UPDATE 只碰 `used_at IS NULL` 的列；
+      三個 `refreshWhileHeldOpen` 測試與「一個等贏家、一個在贏家 commit 後才到」的測試還在、名稱和斷言一致
+- [ ] **P4.7-03 reuse WARN**：只有 reuse 分支 log；欄位 `familyId`／`familyUserId`，不含 token 或雜湊；`addKeyValue` 的 key 不和 MDC 重複
+
+## Phase 5 結束（前端——第一次有瀏覽器當 client：信任邊界多了 Origin、cookie 和頁面本身）
+
+- [ ] **CORS**（P5-01）：`allowedOrigins` 只放確切來源（不是 `allowedOriginPatterns`，尤其搭配 `allowCredentials(true)`）；空清單＝沒有跨來源；
+      設定來源是 private method 不是 `@Bean`（名字不對會默默退回空設定）；`CorsIntegrationTest` 斷言 header，不只狀態碼；正式站的釘選值不含 `localhost`
+- [ ] **refresh cookie 與 CSRF**（P5-02）：回應 body 不再出現 refresh token；`__Host-` 的三個條件（`Secure`、`Path=/`、沒有 `Domain`）；
+      列出**所有**讀或寫 cookie 的端點，逐一確認在 `X-CSRF-Protection` 規則的清單裡，且規則排在 `permitAll` 前面；logout 清 cookie 的屬性和設定時相同
+- [ ] **token 只在記憶體**（P5-04）：`rg 'localStorage|sessionStorage|document.cookie'` 只剩非機密用途（主題設定）；access token 不進網址、不進 log
+- [ ] **換新的並發**（P5-04）：每一條會送 refresh 的路徑都經過 `navigator.locks`；401 → refresh → 重送只發生一次（不會迴圈）；
+      `navigator.locks` 不存在時的行為是明文決策；一個分頁登出後，其他分頁的狀態
+- [ ] **頁面輸出**（P5-05）：沒有 `dangerouslySetInnerHTML`／`innerHTML`；使用者提供的網址放進 `href` 前只允許 http/https（後端擋過也要問：舊資料、繞過 app 的寫入）；
+      外部連結 `rel="noopener noreferrer"`；錯誤訊息只顯示後端的 `detail` 或固定文字；登入後導向的目的地只能是站內路徑（不能從網址參數帶外部網址）
+- [ ] **CSP 與安全 header**（P5-06）：CSP 沒有 `'unsafe-inline'` 的 script、沒有 `'unsafe-eval'`；`index.html` 的每個 `<script>` 都是同源檔案；`connect-src` 只有 API；
+      header 在 404 也帶（`always`）、`location` 有自己的 `add_header` 時外層的沒有被丟掉；`smoke.sh` 的期望值和 `frontend/nginx.conf` 一字不差
+- [ ] **前端的供應鏈**（P5-03、P5-06）：`pnpm install --frozen-lockfile`；`allowBuilds` 每一項都有人讀過 install script；Dependabot 涵蓋 `frontend/` 的 npm **和** `frontend/Dockerfile` 的 base image；
+      `packageManager`／`.node-version` 的更新路徑；frontend image 用 digest 釘在 `docker-compose.versions.yaml`
+- [ ] **兩個網域的 nginx**（P5-06）：`url-app` 的 server block 排在 app 的後面（不符合任何 `server_name` 的請求走第一個）；憑證涵蓋兩個名字；
+      `/assets/` 不存在的檔是 404 不是 `index.html`；`index.html` 是 `no-cache`、hashed asset 才是 `immutable`
+- [ ] **匿名建立上線後**（P5-07）：濫用的上限有數字（每位址、全站）、有人看得到（`Anonymous link quota exhausted` 有沒有告警，還是只有 log）；
+      下架流程（SQL＋兩個 cache key）和「從短碼追到 IP」演練過、log 被重建容器清掉之前有存檔；部署檢查不寫入資料
+- [ ] **每次載入就打的請求**（§F2@12-20）：頁面載入時自動送出的 API（還原登入、設定、追蹤），扣的是哪個限流 bucket、誰共用那個 bucket（同一個 IPv4 後面的所有訪客）；
+      那個請求被 `429` 時，頁面說的原因是不是真的
+- [ ] **前端測試與 CI**：`frontend` job 是必過的 check 且沒有 `paths` 過濾；測試涵蓋 `src/api` 的換新與錯誤分類；lint 的 import 方向規則真的會讓 CI 變紅
+
 ## Backlog 項目（做了才審）
 
 - [ ] **B-01 refresh token**：rotation（用一次換一顆）；reuse 偵測（舊 refresh 被重放 → 全家撤銷）；
@@ -132,3 +165,8 @@
       cache hit 與 miss 分開量、瓶頸歸因（DB？Redis？executor queue？）
 - [ ] **B-06 Feistel**：可逆性有測試（encode→decode 雙射）；打散後長度影響量化；
       「不可枚舉」用連續 id 實測（相鄰 id 的短碼距離）
+- [ ] **B-04 列表分頁**：`page`／`size` 超出範圍是 400 不是夾住；排序只接受白名單（enum＋沒有 `default` 的 `switch`）；`ORDER BY` 用唯一欄位；
+      只列出請求者自己的連結（用別人的 token 打）；`count(*)` 與 V6 索引的 `EXPLAIN`
+- [ ] **B-19 匿名建立**：「匿名＝沒帶 header」寫在 `SecurityConfig` 與 `RateLimitFilter` 兩處且一致（帶垃圾 header → 401，不是 201）；`anonymous-create` policy 排在 `generate-short-code` 前面；
+      alias 檢查在額度之前、額度在 `nextId()` 之前；期限取 `min`；`Anonymous link created` 在 `save` 之後；開關 fail closed（yaml、`@Value` 預設、`ApplicationYamlTest`）
+- [ ] **B-21 Boot 4**：production code 只用 Jackson 3（ArchUnit）；`spring-boot-starter-flyway` 在、migration 真的會跑；Dependabot 對 Boot／springdoc 的 major＋minor ignore 與 runbook 的到期日（2027-07-31）一致
