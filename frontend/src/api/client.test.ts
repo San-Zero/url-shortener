@@ -7,13 +7,28 @@ import type { ApiError, ApiResult } from "./client";
 // Never import client statically here: that copy is not reset.
 let client: typeof import("./client");
 let fetchMock: ReturnType<typeof vi.fn>;
+// The browser's localStorage, shared by every tab (every copy of client.ts) like the real one.
+let storage: Map<string, string>;
+
+const LOGIN_HINT_KEY = "url-shortener:may-be-logged-in";
 
 beforeEach(async () => {
   vi.resetModules();
   client = await import("./client");
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
+  storage = new Map();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
 });
+
+// A browser that logged in before this page load: only then does a page load refresh.
+function loggedInBefore(): void {
+  storage.set(LOGIN_HINT_KEY, "1");
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -475,6 +490,8 @@ describe("login", () => {
 });
 
 describe("restoreSession", () => {
+  beforeEach(loggedInBefore);
+
   test("is loading until it settles", () => {
     expect(client.getSessionState()).toBe("loading");
   });
@@ -512,11 +529,29 @@ describe("restoreSession", () => {
     expect(client.getSessionState()).toBe("unavailable");
   });
 
-  test.each([429, 502, 503])("returns unavailable on %i", async (status) => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status }));
+  // A 429 is this address sending too many requests: the login is likely fine, and the page
+  // needs Retry-After to say how long to wait.
+  test("returns unavailable on 429 and keeps its Retry-After, until a refresh succeeds", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "12" } }))
+      .mockResolvedValueOnce(jsonResponse(200, { accessToken: "fresh" }));
 
     expect(await client.restoreSession()).toBe("unavailable");
+    expect(client.getRefreshRateLimit()).toEqual({ retryAfterSeconds: 12 });
+
+    expect(await client.restoreSession()).toBe("loggedIn");
+    expect(client.getRefreshRateLimit()).toBeNull();
   });
+
+  test.each([502, 503])(
+    "returns unavailable on %i, with no rate limit to report",
+    async (status) => {
+      fetchMock.mockResolvedValueOnce(new Response(null, { status }));
+
+      expect(await client.restoreSession()).toBe("unavailable");
+      expect(client.getRefreshRateLimit()).toBeNull();
+    },
+  );
 
   test("returns unavailable when fetch rejects (network down)", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
@@ -563,6 +598,8 @@ function rotatingRefreshServer(): { reuses: number } {
 }
 
 describe("refresh across tabs", () => {
+  beforeEach(loggedInBefore);
+
   test("two tabs restoring at once both stay logged in: the second presents the rotated cookie", async () => {
     const server = rotatingRefreshServer();
     const tabA = client;
@@ -604,6 +641,81 @@ describe("refresh across tabs", () => {
 
     expect(await client.restoreSession()).toBe("unavailable");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+// Every page load used to refresh, and every refresh spends a token of the refresh limit that
+// everyone behind one IP address shares: visitors who never logged in used it up.
+describe("login hint", () => {
+  test("a page load without it does not refresh: never logged in here means logged out", async () => {
+    expect(await client.restoreSession()).toBe("loggedOut");
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(client.getSessionState()).toBe("loggedOut");
+  });
+
+  test("a login sets it, so the next page load refreshes", async () => {
+    await loginWith("abc");
+    const nextLoad = await openTab();
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { accessToken: "fresh" }));
+
+    expect(await nextLoad.restoreSession()).toBe("loggedIn");
+    expect(callsTo("/api/auth/refresh")).toBe(1);
+  });
+
+  // Storage cleared by hand, or a login from before the hint existed: the next refresh puts it back.
+  test("a successful refresh sets it again", async () => {
+    await loginWith("expired");
+    storage.clear();
+    fakeServer({
+      validToken: "fresh",
+      refresh: () => jsonResponse(200, { accessToken: "fresh" }),
+    });
+
+    await client.apiFetch("/api/urls");
+
+    expect(storage.has(LOGIN_HINT_KEY)).toBe(true);
+  });
+
+  test("a refresh that ends the login clears it", async () => {
+    loggedInBefore();
+    fetchMock.mockResolvedValueOnce(jsonResponse(401, { type: "/problems/invalid-refresh-token" }));
+
+    await client.restoreSession();
+
+    expect(storage.has(LOGIN_HINT_KEY)).toBe(false);
+  });
+
+  test("a refresh that is only unavailable keeps it", async () => {
+    loggedInBefore();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+
+    await client.restoreSession();
+
+    expect(storage.has(LOGIN_HINT_KEY)).toBe(true);
+  });
+
+  test("a logout clears it, and a failed logout keeps it", async () => {
+    await loginWith("abc");
+    fetchMock.mockResolvedValueOnce(jsonResponse(503, { type: "about:blank" }));
+    await client.logout();
+    expect(storage.has(LOGIN_HINT_KEY)).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await client.logout();
+    expect(storage.has(LOGIN_HINT_KEY)).toBe(false);
+  });
+
+  // Storage that throws (disabled by the browser) must not cost a logged-in user the login.
+  test("a page load refreshes when storage cannot be read", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { accessToken: "fresh" }));
+
+    expect(await client.restoreSession()).toBe("loggedIn");
   });
 });
 
@@ -750,6 +862,7 @@ describe("logout", () => {
 
 describe("subscribe", () => {
   test("a listener that throws does not turn loggedOut into unavailable", async () => {
+    loggedInBefore();
     client.subscribe(() => {
       throw new Error("page bug");
     });

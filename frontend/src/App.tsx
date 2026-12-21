@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, Route, Routes } from "react-router";
-import { getUserEmail, restoreSession } from "./api/client";
+import { getRefreshRateLimit, getUserEmail, restoreSession } from "./api/client";
 import { Button, buttonVariants } from "./components/ui/button";
 import { RequireLoggedIn, RequireLoggedOut } from "./features/auth/guards";
 import { LoginPage } from "./features/auth/LoginPage";
@@ -11,9 +11,11 @@ import { CreatePage } from "./features/links/CreatePage";
 import { LinksPage } from "./features/links/LinksPage";
 import { ThemeMenu } from "./features/shared/ThemeMenu";
 import { SiteFooter } from "./features/shared/SiteFooter";
+import { formatWait } from "./features/shared/formFailure";
 import { dismissToast } from "./features/shared/toasts";
 import { Toasts } from "./features/shared/Toasts";
 import { StatsPage } from "./features/stats/StatsPage";
+import { useCountdown } from "./features/shared/useCountdown";
 
 function App() {
   const state = useSessionState();
@@ -142,25 +144,48 @@ function UserEmail() {
   );
 }
 
-// The refresh at page load got no answer it could use (network down, 5xx, 429): the login may
-// still be fine, so this is not the login page.
+// The refresh at page load got no answer it could use: the login may still be fine, so this is
+// not the login page. A 429 says why and for how long; anything else (network down, 5xx) does not.
 function Unavailable() {
   const [retrying, setRetrying] = useState(false);
+  const [rateLimit, setRateLimit] = useState(getRefreshRateLimit);
+  // Read once, at the first render: the 429 that brought the page here. retry() restarts it.
+  const [retryIn, startCountdown] = useCountdown(getRefreshRateLimit()?.retryAfterSeconds ?? null);
+
   async function retry() {
     setRetrying(true);
     await restoreSession();
+    // Still on this page only if the state stayed 'unavailable'.
+    const next = getRefreshRateLimit();
+    setRateLimit(next);
+    if (next?.retryAfterSeconds != null) {
+      startCountdown(next.retryAfterSeconds);
+    }
     setRetrying(false);
   }
+
   // The footer too: someone reporting a link may arrive while the API is down.
   return (
     <>
       {/* Its own width: two max-w classes on one element would depend on the order Tailwind emits them. */}
       <main className="mx-auto grid w-full max-w-md gap-4 px-4 py-8">
-        <h1>Can't reach the server</h1>
-        <p className="text-muted-foreground">
-          This is a problem on our side, not something you did. Please try again in a moment.
-        </p>
-        <Button type="button" className="w-fit" onClick={retry} disabled={retrying}>
+        {rateLimit === null ? (
+          <>
+            <h1>Can't reach the server</h1>
+            <p className="text-muted-foreground">
+              This is a problem on our side, not something you did. Please try again in a moment.
+            </p>
+          </>
+        ) : (
+          <>
+            <h1>Too many requests</h1>
+            <p className="text-muted-foreground">
+              Too many requests from your network. Your login is fine:{" "}
+              {retryIn > 0 ? `try again in ${formatWait(retryIn)}.` : "you can try again now."}
+            </p>
+          </>
+        )}
+        <Button type="button" className="w-fit" onClick={retry} disabled={retrying || retryIn > 0}>
           {retrying ? "Trying…" : "Try again"}
         </Button>
       </main>
