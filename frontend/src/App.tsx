@@ -10,6 +10,7 @@ import { useSessionState } from "./features/auth/useSessionState";
 import { CreatePage } from "./features/links/CreatePage";
 import { LinksPage } from "./features/links/LinksPage";
 import { ThemeMenu } from "./features/shared/ThemeMenu";
+import { SiteFooter } from "./features/shared/SiteFooter";
 import { dismissToast } from "./features/shared/toasts";
 import { Toasts } from "./features/shared/Toasts";
 import { StatsPage } from "./features/stats/StatsPage";
@@ -122,6 +123,7 @@ function Layout() {
       <main className={MAIN}>
         <Outlet />
       </main>
+      <SiteFooter />
     </>
   );
 }
@@ -149,17 +151,21 @@ function Unavailable() {
     await restoreSession();
     setRetrying(false);
   }
+  // The footer too: someone reporting a link may arrive while the API is down.
   return (
-    // Its own width: two max-w classes on one element would depend on the order Tailwind emits them.
-    <main className="mx-auto grid w-full max-w-md gap-4 px-4 py-8">
-      <h1>Can't reach the server</h1>
-      <p className="text-muted-foreground">
-        This is a problem on our side, not something you did. Please try again in a moment.
-      </p>
-      <Button type="button" className="w-fit" onClick={retry} disabled={retrying}>
-        {retrying ? "Trying…" : "Try again"}
-      </Button>
-    </main>
+    <>
+      {/* Its own width: two max-w classes on one element would depend on the order Tailwind emits them. */}
+      <main className="mx-auto grid w-full max-w-md gap-4 px-4 py-8">
+        <h1>Can't reach the server</h1>
+        <p className="text-muted-foreground">
+          This is a problem on our side, not something you did. Please try again in a moment.
+        </p>
+        <Button type="button" className="w-fit" onClick={retry} disabled={retrying}>
+          {retrying ? "Trying…" : "Try again"}
+        </Button>
+      </main>
+      <SiteFooter />
+    </>
   );
 }
 
