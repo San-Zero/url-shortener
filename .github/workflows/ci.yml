@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check doc translations                # 中英 README／runbook 結構不同就失敗；放在 build 之前，幾秒就紅
+        run: scripts/check-doc-sync.sh
       - name: Write .env
         run: |                                    # runner 是全新的機器，沒有 .env；值跑完就丟
           {
@@ -35,7 +37,7 @@ jobs:
             echo DB_PASSWORD=smoke
             echo "JWT_SECRET=$(openssl rand -base64 32)"
             echo APP_REGISTRATION_ENABLED=true
-            echo APP_ANONYMOUS_LINKS_ENABLED=true     # smoke 第 7 步的匿名建立；沒有它是 401
+            echo APP_ANONYMOUS_LINKS_ENABLED=true     # smoke 的匿名建立；沒有它是 401
           } > .env
       - name: Start the stack
         run: docker compose up -d --build --wait
