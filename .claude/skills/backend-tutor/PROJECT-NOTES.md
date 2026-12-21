@@ -221,4 +221,4 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   `phase-review` 的 `references/phase-checklists.md`。
 - 導師、reviewer、出題者可能由不同模型擔任——品質依靠檔案裡的契約與 checklist，不依靠模型記憶。
 - 學習者職涯總圖在 vault：`30_Resources/Backend/roadmap-backend-engineer.md`
-  （本專案＝其 Stage 0，出貨定義＝P2.5→P3→P4＋B-01、B-05）。
+  （本專案＝其 Stage 0，範圍＝P2.5→P3→P4＋B-01、B-05；出貨定義＝雲端可訪問＋README 完整＋CI 綠燈）。

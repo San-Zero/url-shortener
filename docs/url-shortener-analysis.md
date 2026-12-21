@@ -362,10 +362,12 @@ Done so far: B-01, B-04, B-16, B-17, B-19, B-21.
 **Next**
 
 1. **B-31 + B-38** — what the short-link host serves besides short codes: the page every expired anonymous link now leads to (raw `410` JSON today), `/favicon.ico` and `/robots.txt` (both `401` today)
-2. **B-05** — the load test; the last item of Stage 0's definition of shipped (vault roadmap: P2.5 to P4 plus B-01 and B-05)
+2. **B-05** — the load test; the last task in Stage 0's scope (vault roadmap: P2.5 to P4 plus B-01 and B-05), and the source of the measured p99 that Stage 0's milestone asks for
 3. **Checkpoint**
    - Deploy everything on `dev` in one go, app and frontend: P5.5-02 waits here on purpose (no other users yet)
-   - Decide: keep working through this backlog, or start project two
+   - Sync the learning notes into the vault (its `note` skill: 「同步並提煉 url-shortener」); the vault has P-notes only up to P4-04
+   - Re-run the vault roadmap's evidence inventory and update its Stage 0 section (its own rule: after each Stage; untouched since 2026-07-10)
+   - Decide, from that inventory: keep working through this backlog, or start project two
 
 **If continuing** — each guard (B-33 to B-36) goes right before the tasks that could break its rule
 
