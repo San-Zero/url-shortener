@@ -196,7 +196,6 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
-| xhigh | P5.5-02 | 換新流程與限流：改錯會讓已登入者看起來被登出，或重新打開 P5-04 的多分頁 reuse 問題 |
 | high | B-33 | CI 裡 git diff 的比對基準：push 和 PR 事件不同、checkout 預設是淺的；基準選錯，檢查永遠綠，不會報錯 |
 | high | B-34 | 導入第三方工具、分類 finding（修，還是寫理由忽略）；工具本身也要釘版本 |
 | medium | B-35 | 兩條 ArchUnit 規則；驗收要求每條看它紅一次，寫錯會直接看到 |
