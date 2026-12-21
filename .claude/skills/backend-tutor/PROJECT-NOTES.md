@@ -196,7 +196,6 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
-| high | P5.5-01 | 監控與 runbook：判錯不報錯（訊號一直沒來），但不碰認證或資料 |
 | xhigh | P5.5-02 | 換新流程與限流：改錯會讓已登入者看起來被登出，或重新打開 P5-04 的多分頁 reuse 問題 |
 | medium | P5.5-03 | 文件同步＋一個 CI step；檢查寫錯會直接紅 |
 | high | B-33 | CI 裡 git diff 的比對基準：push 和 PR 事件不同、checkout 預設是淺的；基準選錯，檢查永遠綠，不會報錯 |
