@@ -355,10 +355,42 @@ src/main/java/com/urlshortener/
 
 ### 🗄️ Backlog — post-Phase-4 electives (B-01…B-06 from the 2026-07-08 review)
 
-> Suggested order (arranged 2026-11-11 by job-search value: skills that backend job postings commonly ask for and this project cannot show yet; updated 2026-12-21). Done so far: B-01, B-16, B-17, B-19, B-21.
-> **Next:** B-04 (pagination; the frontend's "my links" page lists through it) → **Phase 5 (frontend)** (it ends by turning on B-19's anonymous links in production, P5-07) → **Phase 5.5** (review 2026-12-20) → B-33 → B-35 → B-34 → B-36 → B-37 (rules that people had to remember become checks, added 2026-12-21; placement provisional — once Phase 5.5 is done, review the whole order before the next task) → B-31 (every anonymous link expires within 24 hours, so its recipients now regularly hit the raw `410` body) → B-03 (purge job: B-19's 24-hour links pile up as expired rows; decide first why rows are deleted — deleting a `urls` row releases its code and cascades its clicks, so design it together with B-23). **Then:** B-05 (load test). **Worth doing:** B-20 (metrics) → B-08 → B-02 (Redis failure handling, shared state across instances). **If time allows:** B-15 (automated deploys) → B-25 (before registration reopens or B-07) → B-07 (OAuth).
-> Optional after that: B-23, B-10, B-11, B-24, B-26, B-27, B-38. Low job-search value, do only out of interest: B-06, B-09, B-12, B-13, B-14, B-18, B-22.
-> Message queues, requirements analysis and ADRs are not in this backlog — they belong to project two (vault `30_Resources/Backend/roadmap-backend-engineer.md`, Stage 2).
+**Suggested order** — arranged 2026-11-11 by job-search value (skills that backend job postings commonly ask for and this project cannot show yet); reviewed as a whole 2026-12-22, after Phase 5.5. Each task's own entry below holds its details and prerequisites.
+
+Done so far: B-01, B-04, B-16, B-17, B-19, B-21.
+
+**Next**
+
+1. **B-31 + B-38** — what the short-link host serves besides short codes: the page every expired anonymous link now leads to (raw `410` JSON today), `/favicon.ico` and `/robots.txt` (both `401` today)
+2. **B-05** — the load test; the last item of Stage 0's definition of shipped (vault roadmap: P2.5 to P4 plus B-01 and B-05)
+3. **Checkpoint**
+   - Deploy everything on `dev` in one go, app and frontend: P5.5-02 waits here on purpose (no other users yet)
+   - Decide: keep working through this backlog, or start project two
+
+**If continuing** — each guard (B-33 to B-36) goes right before the tasks that could break its rule
+
+4. **B-35 → B-33** — before the next migrations and `@Modifying` deletes (B-23 adds a migration; B-03 and B-29 may)
+5. **B-20** — metrics
+6. **B-08 → B-02** — Redis failure handling, then rate-limit state shared across instances; B-02's fallback builds on B-08
+7. **B-29** — idempotency, a gap the vault roadmap lists under API design
+8. **B-03 + B-23** — one design: why rows are deleted at all (a deleted `urls` row releases its code and cascades its clicks); both are `@Scheduled` batch deletes
+9. **B-34 → B-15** — check the workflows before adding one that holds an SSH key
+10. **B-25 → B-24 → B-36 → B-07** — OAuth (B-07) needs the other three first:
+    - B-25: a suspended state before another path creates accounts
+    - B-24: a trusted host before Spring builds the `redirect_uri` from it
+    - B-36: a derived CSRF list before the callback sets the refresh cookie
+
+**Optional, on a trigger**
+
+- **B-11** — the first abuse report or a Safe Browsing flag (the cheaper `vm-health.sh` step in its entry can come first)
+- **B-26** — "log out all devices", a list of active logins, or any wider revoke
+- **B-28** — before short links move to a domain of their own
+
+**Optional, for interest:** B-37 · B-27 + B-32 together (both change the login and refresh responses and the frontend's `src/api`) · B-30 · B-10
+
+**Low job-search value, only out of interest:** B-06 · B-09 · B-12 · B-13 · B-14 · B-18 · B-22
+
+Message queues, requirements analysis and ADRs are not in this backlog — they belong to project two (vault `30_Resources/Backend/roadmap-backend-engineer.md`, Stage 2).
 
 - [x] **B-01** Refresh token flow (access 15 min + refresh 7 d) — `LoginResponse.refreshToken` is currently a stub. Blocking an account must also revoke all of its refresh tokens, or a blocked user keeps minting access tokens for up to 7 days without a password: add that step to `docs/deploy.md` *Disable an account* (P4.6-01; learner decision 2026-11-18)
 - [ ] **B-02** Redis-backed rate limiting (multi-instance correctness; replaces in-memory map). Buckets need an expiry: the in-memory map is never evicted, and under IPv6 one client can own a whole /64 → unbounded keys even without trusting XFF (review 2026-10-27, other observations). P4.5-01 moves the key to /64 and may bound the in-memory map; Redis buckets still need a TTL (review 2026-11-09 §F1). **Done in P4.5-01 (`e04bc98`):** key = IPv4 address / IPv6 /64; buckets live in a Bucket4j Caffeine `ProxyManager` (`basedOnTimeForRefillingBucketUpToMax`, 100,000 cap) → B-02 swaps it for the Lettuce `ProxyManager` with the same expiration strategy. **Redis-down policy (learner decision 2026-11-10):** fall back to the in-memory Caffeine `ProxyManager` (per-instance limits, × N with N instances) — not fail open (the login BCrypt amplifier returns), not fail closed (login goes down with Redis); keep the Caffeine dependencies. Design the switch-over condition here; filter becomes a bean (Redis connection lifecycle, see PROJECT-NOTES)

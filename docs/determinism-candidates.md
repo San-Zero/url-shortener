@@ -85,6 +85,7 @@ Lean／Coq／Z3、確定性模擬測試（FoundationDB、Antithesis 那類）、
 | D TLA+ | 不另立任務，列為 B-26 重新設計前的選修 | — |
 
 - **順序**：先做完 Phase 5.5。暫定 B-33 → B-35 → B-34 → B-36 → B-37，排在 B-31 前面；Phase 5.5 做完後，整個 Backlog 的順序再重看一次。
+  **2026-12-22 重看後改了：** 每項改排在它要保護的任務前面（B-35 → B-33 在新增 migration 的任務前、B-34 在 B-15 前、B-36 在 B-07 前），B-37 進選修；順序見 `url-shortener-analysis.md` Backlog 開頭。
 - **分工**：照規則都由學習者寫，開課時問。
 - **第 7 類**：phase-review 的評估列為選修，不登記；「有效」定義成對已知缺陷的召回率（拿歷次報告裡「早一輪就該抓到」的缺陷，checkout 修之前的 commit 重跑）。backend-tutor 不做：沒有能機械判斷的標準，session-log 的「導師失誤」就是現在的人工訊號。
 
