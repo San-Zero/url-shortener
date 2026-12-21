@@ -9,6 +9,7 @@ import com.urlshortener.backend.application.service.AuthService;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.model.User;
+import com.urlshortener.backend.infrastructure.security.RefreshTokenCookie;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -33,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
-    private static final String REFRESH_TOKEN_COOKIE = "__Host-refresh_token";
+    private static final String REFRESH_TOKEN_COOKIE = RefreshTokenCookie.NAME;
     private static final String CSRF_HEADER = "X-CSRF-Protection";
 
     private final UserService userService;

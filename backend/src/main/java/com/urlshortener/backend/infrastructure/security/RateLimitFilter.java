@@ -26,6 +26,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.WebUtils;
 
 // 刻意不加 @Component：Filter 型別的 bean 會被 Spring Boot 自動註冊到 servlet container（url pattern /*），
 // 形成第二個進入點。本 filter 只由 SecurityConfig 以 new 建立，僅存在於 security filter chain 中。
@@ -49,6 +50,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         PathPatternRequestMatcher createUrl =
                 PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/urls");
 
+        PathPatternRequestMatcher refresh =
+                PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh");
+
         this.policies = List.of(
                 new Policy(
                         "login",
@@ -58,9 +62,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         "register",
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/register"),
                         toConfiguration(rateLimitProperties.register())),
+                // 沒帶 refresh cookie 時 AuthController 在呼叫 service 前就回 401、不碰資料庫，所以不扣令牌。
+                //   只有「完全沒有這個 cookie」才不扣（空白值照扣），而且要和 @CookieValue 一樣用 WebUtils.getCookie：
+                //   這裡判定沒有、controller 卻讀得到時，帶假 cookie 的 refresh 每次查資料庫都不受限流，沒有測試會紅。
                 new Policy(
                         "refresh",
-                        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh"),
+                        request -> refresh.matches(request)
+                                && WebUtils.getCookie(request, RefreshTokenCookie.NAME) != null,
                         toConfiguration(rateLimitProperties.refresh())),
                 new Policy(
                         "logout",
