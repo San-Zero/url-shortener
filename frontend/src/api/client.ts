@@ -12,6 +12,11 @@ const listeners = new Set<() => void>();
 // The refresh in progress, shared by every 401 that arrives while it runs (see refreshOnce).
 let refreshing: Promise<SessionState> | null = null;
 
+// Set when the last refresh got a 429: the server is fine, this address sent too many requests.
+// retryAfterSeconds counts from the moment the 429 arrived.
+export type RefreshRateLimit = { retryAfterSeconds: number | null };
+let refreshRateLimit: RefreshRateLimit | null = null;
+
 // What a request gives back: the body on success, or what went wrong. A failure is returned,
 // never thrown, so TypeScript refuses to read data before the caller has checked ok.
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError };
@@ -57,6 +62,38 @@ const CSRF_HEADER = { "X-CSRF-Protection": "1" };
 const REFRESH_LOCK = "url-shortener:refresh";
 // How long a tab waits for another tab's refresh before it gives up with 'unavailable'.
 const REFRESH_LOCK_WAIT_MS = 15_000;
+
+// Not a secret: whether this browser may hold a refresh cookie, which JavaScript cannot see
+// (HttpOnly). A page load refreshes only when it is set: every refresh spends a token of the
+// refresh limit, which everyone behind the same IP address shares (an office, a mobile network),
+// so visitors who never logged in would use it up for the users who did.
+const LOGIN_HINT_KEY = "url-shortener:may-be-logged-in";
+
+function rememberLogin(): void {
+  try {
+    localStorage.setItem(LOGIN_HINT_KEY, "1");
+  } catch {
+    // Storage refused (disabled, full): the next page load shows the user logged out.
+  }
+}
+
+function forgetLogin(): void {
+  try {
+    localStorage.removeItem(LOGIN_HINT_KEY);
+  } catch {
+    // Nothing to forget if storage cannot be used.
+  }
+}
+
+// Unreadable storage counts as "may be logged in": one refresh too many is harmless, a login
+// that is never restored is not.
+function mayBeLoggedIn(): boolean {
+  try {
+    return localStorage.getItem(LOGIN_HINT_KEY) !== null;
+  } catch {
+    return true;
+  }
+}
 
 // Every tab of this origin listens here, so a logout in one tab logs out all of them at once
 // instead of leaving each with an access token that works for up to 15 more minutes. Only
@@ -239,6 +276,7 @@ export async function login(email: string, password: string): Promise<ApiResult<
     return result;
   }
   accessToken = result.data.accessToken;
+  rememberLogin();
   setSessionState("loggedIn");
   return { ok: true, data: undefined };
 }
@@ -299,6 +337,7 @@ export async function logout(): Promise<ApiResult<void>> {
     return result;
   }
   accessToken = null;
+  forgetLogin();
   // Before setSessionState: a subscriber that throws must not keep the other tabs logged in.
   sessionChannel.postMessage("loggedOut");
   setSessionState("loggedOut");
@@ -317,14 +356,19 @@ function refreshOnce(): Promise<SessionState> {
   return refreshing;
 }
 
-type RefreshOutcome = { result: SessionState; token: string | null };
+type RefreshOutcome = {
+  result: SessionState;
+  token: string | null;
+  // Only for a 429: how long the server asked to wait.
+  rateLimit: RefreshRateLimit | null;
+};
 
 // The refresh cookie is shared by every tab and rotated by every refresh. Two tabs presenting
 // it at once would look like a reused token and revoke the whole login, so each refresh runs
 // alone under a lock all tabs share. A tab that gets the lock after another tab refreshed still
 // refreshes: the browser attaches the cookie when the request is sent, so it presents the new one.
 async function refresh(): Promise<SessionState> {
-  let outcome: RefreshOutcome = { result: "unavailable", token: null };
+  let outcome: RefreshOutcome = { result: "unavailable", token: null, rateLimit: null };
   try {
     // The signal limits only the wait for the lock. A request already sent is never aborted:
     // the server may have rotated the cookie by then, and an aborted response leaves the used
@@ -340,11 +384,15 @@ async function refresh(): Promise<SessionState> {
     // secure context) lands here too, on purpose: refreshing without the lock is not a fallback.
   }
   // Applied outside the try, so a listener that throws is not mistaken for a network failure.
+  // Before setSessionState, so a page re-rendered by it reads this refresh's 429, not the last one's.
+  refreshRateLimit = outcome.rateLimit;
   if (outcome.result === "loggedIn") {
     accessToken = outcome.token;
+    rememberLogin();
     setSessionState("loggedIn");
   } else if (outcome.result === "loggedOut") {
     accessToken = null;
+    forgetLogin();
     setSessionState("loggedOut");
   }
   // 'unavailable' keeps the expired token: the next request then gets a 401 and refreshes again
@@ -358,25 +406,38 @@ async function callRefreshEndpoint(): Promise<RefreshOutcome> {
   const response = await send("/api/auth/refresh", { method: "POST", headers: CSRF_HEADER }, null);
   if (response.ok) {
     const body: { accessToken: string } = await response.json();
-    return { result: "loggedIn", token: body.accessToken };
+    return { result: "loggedIn", token: body.accessToken, rateLimit: null };
+  }
+  if (response.status === 429) {
+    const retryAfterSeconds = parseRetryAfter(response.headers.get("Retry-After"));
+    return { result: "unavailable", token: null, rateLimit: { retryAfterSeconds } };
   }
   if (response.status === 401) {
     // Only this type means the login is over. Any other failure (a 401 about:blank from a
     // missing CSRF header, 429, a 502 during a deploy) must not send the user to the login page.
     const problem: { type?: string } = await response.json();
     if (problem.type === "/problems/invalid-refresh-token") {
-      return { result: "loggedOut", token: null };
+      return { result: "loggedOut", token: null, rateLimit: null };
     }
   }
-  return { result: "unavailable", token: null };
+  return { result: "unavailable", token: null, rateLimit: null };
 }
 
 // On every full page load the token is gone (module state does not survive a reload);
-// only the refresh cookie is left.
+// only the refresh cookie is left, and only a browser that logged in can have one.
 export async function restoreSession(): Promise<SessionState> {
+  if (!mayBeLoggedIn()) {
+    setSessionState("loggedOut");
+    return "loggedOut";
+  }
   const result = await refreshOnce();
   if (result === "unavailable") {
     setSessionState("unavailable");
   }
   return result;
+}
+
+// Why the last refresh was unavailable, when the reason was a 429; null for any other reason.
+export function getRefreshRateLimit(): RefreshRateLimit | null {
+  return refreshRateLimit;
 }

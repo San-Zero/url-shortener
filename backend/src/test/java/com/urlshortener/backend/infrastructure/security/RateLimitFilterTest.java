@@ -7,6 +7,7 @@ import io.github.bucket4j.BucketConfiguration;
 import io.github.bucket4j.TimeMeter;
 import io.github.bucket4j.caffeine.CaffeineProxyManager;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
@@ -66,14 +67,18 @@ public class RateLimitFilterTest {
         assertThat(filter.shouldNotFilter(req("POST", "/api/auth/register"))).isFalse();
         assertThat(filter.shouldNotFilter(req("POST", "/api/urls"))).isFalse();
         assertThat(filter.shouldNotFilter(req("GET", "/abc123"))).isFalse();
-        assertThat(filter.shouldNotFilter(req("POST", "/api/auth/refresh"))).isFalse();
         assertThat(filter.shouldNotFilter(req("POST", "/api/auth/logout"))).isFalse();
+
+        MockHttpServletRequest refreshWithCookie = req("POST", "/api/auth/refresh");
+        refreshWithCookie.setCookies(new Cookie(RefreshTokenCookie.NAME, "any"));
+        assertThat(filter.shouldNotFilter(refreshWithCookie)).isFalse();
 
         // 不該被限流 —— 這幾條就是坑 2 的迴歸測試
         assertThat(filter.shouldNotFilter(req("GET", "/api/urls"))).isTrue(); // 不同 method
         assertThat(filter.shouldNotFilter(req("POST", "/api/urls/bulk"))).isTrue(); // 子資源
         assertThat(filter.shouldNotFilter(req("POST", "/api/urls-export"))).isTrue(); // 前綴撞名
         assertThat(filter.shouldNotFilter(req("GET", "/api/auth/login"))).isTrue();
+        assertThat(filter.shouldNotFilter(req("POST", "/api/auth/refresh"))).isTrue(); // 沒帶 refresh cookie
     }
 
     @Test
@@ -95,14 +100,43 @@ public class RateLimitFilterTest {
     @Test
     void refresh_shouldReturn429_whenCapacityExhausted() throws ServletException, IOException {
         for (int i = 0; i < REFRESH_CAPACITY; i++) {
-            MockFilterChain refreshChain = send("/api/auth/refresh", TEST_IP, new MockHttpServletResponse());
+            MockFilterChain refreshChain =
+                    sendWithRefreshCookie("/api/auth/refresh", TEST_IP, "any", new MockHttpServletResponse());
             assertThat(refreshChain.getRequest()).isNotNull();
         }
 
         MockHttpServletResponse refreshResponse = new MockHttpServletResponse();
-        MockFilterChain refreshChain = send("/api/auth/refresh", TEST_IP, refreshResponse);
+        MockFilterChain refreshChain = sendWithRefreshCookie("/api/auth/refresh", TEST_IP, "any", refreshResponse);
         assertThat(refreshResponse.getStatus()).isEqualTo(429);
         assertThat(refreshChain.getRequest()).isNull(); // 代表沒有往下傳給 controller
+    }
+
+    @Test
+    void refresh_shouldNotSpendTokens_whenNoRefreshCookie() throws ServletException, IOException {
+        // 比容量多 1 次：沒帶 cookie 的請求如果被限流，第 21 次就會被擋
+        for (int i = 0; i < REFRESH_CAPACITY + 1; i++) {
+            MockFilterChain chain = send("/api/auth/refresh", TEST_IP, new MockHttpServletResponse());
+            assertThat(chain.getRequest()).isNotNull();
+        }
+
+        // 沒帶 cookie 的請求如果有扣令牌（只是沒擋），桶已經空了，這一次會被擋
+        MockFilterChain withCookie =
+                sendWithRefreshCookie("/api/auth/refresh", TEST_IP, "any", new MockHttpServletResponse());
+        assertThat(withCookie.getRequest()).isNotNull();
+    }
+
+    @Test
+    void refresh_shouldSpendTokens_whenRefreshCookieIsBlank() throws ServletException, IOException {
+        for (int i = 0; i < REFRESH_CAPACITY; i++) {
+            MockFilterChain chain =
+                    sendWithRefreshCookie("/api/auth/refresh", TEST_IP, "", new MockHttpServletResponse());
+            assertThat(chain.getRequest()).isNotNull();
+        }
+
+        MockHttpServletResponse withCookieResponse = new MockHttpServletResponse();
+        MockFilterChain withCookieChain = sendWithRefreshCookie("/api/auth/refresh", TEST_IP, "", withCookieResponse);
+        assertThat(withCookieResponse.getStatus()).isEqualTo(429);
+        assertThat(withCookieChain.getRequest()).isNull();
     }
 
     @Test
@@ -299,6 +333,16 @@ public class RateLimitFilterTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", uri);
         request.setRemoteAddr(ip);
         request.addHeader("Authorization", "Bearer any"); // filter 不驗 token，有 header 就好
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        return chain;
+    }
+
+    private MockFilterChain sendWithRefreshCookie(String uri, String ip, String value, MockHttpServletResponse response)
+            throws ServletException, IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", uri);
+        request.setRemoteAddr(ip);
+        request.setCookies(new Cookie(RefreshTokenCookie.NAME, value));
         MockFilterChain chain = new MockFilterChain();
         filter.doFilter(request, response, chain);
         return chain;

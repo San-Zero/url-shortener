@@ -3,7 +3,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { ApiResult, SessionSnapshot } from "./api/client";
+import type { ApiResult, RefreshRateLimit, SessionSnapshot } from "./api/client";
 import App from "./App";
 import { dismissAllToasts } from "./features/shared/toasts";
 
@@ -28,6 +28,8 @@ const session = vi.hoisted(() => {
     },
     restoreSession: vi.fn(async () => state),
     logout: vi.fn<() => Promise<ApiResult<void>>>(),
+    // The 429 of the last refresh, if that was why it is unavailable.
+    rateLimit: null as RefreshRateLimit | null,
   };
 });
 
@@ -37,6 +39,7 @@ vi.mock("./api/client", () => ({
   subscribe: session.subscribe,
   restoreSession: session.restoreSession,
   logout: session.logout,
+  getRefreshRateLimit: () => session.rateLimit,
 }));
 
 // The list and stats pages ask the API as soon as they show; these tests are about the guards.
@@ -74,6 +77,7 @@ function heading(): string | null {
 beforeEach(() => {
   session.restoreSession.mockClear();
   session.logout.mockReset();
+  session.rateLimit = null;
 });
 
 afterEach(() => {
@@ -95,6 +99,27 @@ describe("before the login is known", () => {
     expect(heading()).toBe("Can't reach the server");
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(session.restoreSession).toHaveBeenCalledTimes(1);
+  });
+
+  // A 429 is not a problem on our side: this address sent too many requests, and Retry-After
+  // says for how long. The retry waits for it: before then it could only get another 429.
+  test("on a 429 says so, counts down Retry-After, and offers the retry only after it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    session.rateLimit = { retryAfterSeconds: 2 };
+    renderAt("/", "unavailable");
+
+    expect(heading()).toBe("Too many requests");
+    expect(screen.getByText(/Too many requests from your network/).textContent).toContain(
+      "try again in 2 s",
+    );
+    expect(screen.queryByText(/problem on our side/)).toBeNull();
+    const retry = screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(true);
+
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    expect(retry.disabled).toBe(false);
+    vi.useRealTimers();
   });
 });
 
@@ -226,6 +251,31 @@ describe("log out", () => {
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("on a 429 says the address sent too many requests and how long to wait, not that we failed", async () => {
+    session.logout.mockResolvedValue({
+      ok: false,
+      error: {
+        kind: "http",
+        status: 429,
+        type: "about:blank",
+        title: "Too Many Requests",
+        detail: null,
+        requestId: null,
+        retryAfterSeconds: 30,
+        fieldErrors: [],
+      },
+    });
+    renderAt("/", "loggedIn");
+
+    await userEvent.click(screen.getByRole("button", { name: "Log out" }));
+
+    const message = screen.getByRole("alert").textContent;
+    expect(message).toContain("Too many requests from your network");
+    expect(message).toContain(STILL_LOGGED_IN);
+    expect(message).toContain("in 30 s");
+    expect(message).not.toContain("our side");
   });
 
   test("drops that message once a logout in another tab has logged this one out", async () => {

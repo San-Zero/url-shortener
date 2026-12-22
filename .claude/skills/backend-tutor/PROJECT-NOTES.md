@@ -196,7 +196,6 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 | 等級 | 任務 | 為什麼 |
 |---|---|---|
-| xhigh | P5.5-02 | 換新流程與限流：改錯會讓已登入者看起來被登出，或重新打開 P5-04 的多分頁 reuse 問題 |
 | high | B-33 | CI 裡 git diff 的比對基準：push 和 PR 事件不同、checkout 預設是淺的；基準選錯，檢查永遠綠，不會報錯 |
 | high | B-34 | 導入第三方工具、分類 finding（修，還是寫理由忽略）；工具本身也要釘版本 |
 | medium | B-35 | 兩條 ArchUnit 規則；驗收要求每條看它紅一次，寫錯會直接看到 |
@@ -212,7 +211,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 | xhigh | B-23 | rollup 之後 `allTimeClicks` 和 UTC 日桶都不能變；刪除與 rollup 的交易邊界 |
 | xhigh | B-15 | SSH key 放進 secret、port 22 開給 GitHub runner、digest pin 不能退回只用 tag |
 | xhigh | B-26 | 一把鎖管一次登入：每條路徑都要先拿，漏一條不報錯、只會把死結帶回來；也牽動 P4.7-02、P4.7-05 的撤銷語意 |
-| high | B-05、B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-27 | 有取捨但不容易藏著靜默漏洞；B-13 的風險在版本與產品事實，要查文件，想更久幫助不大 |
+| high | B-10、B-11、B-12、B-13、B-14、B-18、B-20、B-27、B-39 | 有取捨但不容易藏著靜默漏洞；B-13 的風險在版本與產品事實，要查文件，想更久幫助不大 |
 | medium | B-09 | 純 refactor，JSON key 已被 `jsonPath` 測試釘住，改錯直接紅燈 |
 
 ## 交接紀錄
@@ -222,4 +221,4 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
   `phase-review` 的 `references/phase-checklists.md`。
 - 導師、reviewer、出題者可能由不同模型擔任——品質依靠檔案裡的契約與 checklist，不依靠模型記憶。
 - 學習者職涯總圖在 vault：`30_Resources/Backend/roadmap-backend-engineer.md`
-  （本專案＝其 Stage 0，出貨定義＝P2.5→P3→P4＋B-01、B-05）。
+  （本專案＝其 Stage 0，範圍＝P2.5→P3→P4＋B-01、B-05；出貨定義＝雲端可訪問＋README 完整＋CI 綠燈）。

@@ -121,3 +121,14 @@ grep -q '^Contact: mailto:security@sanzero.me' "$body" || { echo "FAIL frontend 
 expect_header "frontend security.txt" "content-type: text/plain; charset=utf-8"
 expect 302 "short-link root" "$BASE/" -D "$headers"
 expect_header "short-link root" "location: https://url-app.sanzero.me/"
+
+# 10. What a person sees when a short link does not work: nginx swaps the JSON for a page, for browsers only (B-31)
+# 狀態碼都是 410，只看它分不出拿到的是網頁還是 JSON，所以要看內容和 header。$ALIAS 在第 5 段已經停用
+expect 410 "browser error page" "$BASE/$ALIAS" -H 'Accept: text/html' -D "$headers"
+grep -q 'This short link no longer works' "$body" || { echo "FAIL browser error page: not 410.html" >&2; exit 1; }
+# error_page 會丟掉 app 的 header，no-store 是 nginx 補回來的：少了它，瀏覽器可以把錯誤頁存起來重用
+expect_header "browser error page" "cache-control: no-store"
+# curl 預設送 Accept: */*，和 API client 一樣要拿到原本的 problem detail
+expect 410 "api error body" "$BASE/$ALIAS" -D "$headers"
+expect_header "api error body" "content-type: application/problem+json"
+expect 404 "favicon" "$BASE/favicon.ico"

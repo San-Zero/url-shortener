@@ -125,6 +125,9 @@ scripts/smoke.sh                        # 預設打 http://127.0.0.1；第一個
 | 15 | `GET /.well-known/security.txt`（Nginx 從 `docker/nginx/static/` 直接回：`text/plain; charset=utf-8`，有 `Contact:` 那一行） | `200` |
 | 16 | 同一個請求，帶 `Host: url-app.sanzero.me`（也會檢查內容：少了它自己的 `location`，前端會回 `200` 的 `index.html`） | `200` |
 | 17 | `GET /`（短網址網域的根目錄轉到 `https://url-app.sanzero.me/`，那裡的頁尾列了檢舉信箱） | `302` |
+| 18 | 對停用的連結打 `GET /{alias}`，帶瀏覽器會送的 `Accept: text/html`（Nginx 把 JSON 換成一般人看得懂的網頁，並帶 `Cache-Control: no-store`） | `410` |
+| 19 | 同一個請求，不帶那個 header（API client 照舊拿到 `application/problem+json`） | `410` |
+| 20 | 在短網址網域打 `GET /favicon.ico`（Nginx 自己回答） | `404` |
 
 第 2、3、9、10 步也會送 `X-CSRF-Protection` header（[原因](#refresh-token)）。
 
@@ -155,6 +158,37 @@ cd backend
 ```
 
 整合測試用 Testcontainers 自己啟動 PostgreSQL 和 Redis，所以需要 Docker，但不需要 `.env`，也不需要 Compose。
+
+### 壓力測試
+
+目標是每秒 500 個請求時，轉址的 p99 低於 50 ms。[k6](https://grafana.com/docs/k6/latest/) 從 Nginx 入口送出請求；至少 99.9% 的回應是預期的狀態碼，而且沒有任何請求被跳過，才算通過。每次跑 75 秒，因為時間太短會漏掉下面說的問題。
+
+| 請求 | 每個請求要做的事 | p99 | 結果 |
+|------|------------------|-----|------|
+| 已快取的連結（`302`） | 讀 1 次 Redis | 1.96 ms | 通過 |
+| 不存在的 code（`404`） | 讀 1 次 Redis、2 次 `SELECT` | 2.84 ms | 通過 |
+| 已停用的連結（`410`） | 讀 1 次 Redis、1 次 `SELECT` | 2.32 ms | 通過 |
+
+- **找到的問題**：Nginx 原本每個請求都對 app 開一條新連線。連線關閉後，本機的 port 還要占用 60 秒，所以每秒 500 個請求不到一分鐘就用完 28,232 個 port，75 秒的測試有 7% 回 `502`。改用 `upstream` 區塊讓連線保持開啟、重複使用之後，降到 0。
+- **超過目標的流量**：在 12 秒的測試裡，三種請求到每秒 4,000 個都還通過。以已快取的連結來說，這時 app、Nginx、Redis 合計約用 2 個 CPU 核心。
+- **重啟之後**，前 5 秒比較慢（p99 約 500 ms），因為 JVM 還在暖機；接下來的 5 秒就回到約 2 ms。
+- **這些數字的限制**：2026 年 12 月在一台 20 核心的開發機上量的，k6 也在同一台，而且資料庫是健康的。正式站的機器比較小，沒有做過壓力測試。每秒 500 個請求是假設的流量，不是量出來的。
+
+要重跑的話，啟動時加上 `docker-compose.loadtest.yaml`，它會調高每個 IP 的轉址限流（不然幾乎都是 `429`）。這個檔案和腳本都不可以用在正式站。
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.loadtest.yaml up -d --build --wait
+
+# 建立一條不指向任何網站的連結，記下 shortCode
+curl -s -H 'Content-Type: application/json' \
+  -d '{"originalUrl":"https://loadtest.invalid/"}' http://127.0.0.1/api/urls
+
+docker run --rm --network url-shortener_app_network -v "$PWD/loadtest:/loadtest:ro" \
+  -e CODE=<shortCode> -e EXPECT=302 -e RATE=500 -e DURATION=75s \
+  grafana/k6:2.4.0 run --quiet /loadtest/redirect.js
+
+docker compose up -d --wait    # 恢復原本的限流
+```
 
 ### 資料庫 migration
 
@@ -188,7 +222,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/logout` | — | `204` | 結束 cookie 所屬的那次登入並清掉 cookie；沒帶 cookie、不存在或已作廢的 token 也回 `204`（有限流） |
 | `POST` | `/api/urls` | Bearer，可省略 | `201` | 建立短網址；可選 `customAlias`（限登入）與 `expiresAt`（最多 1 年後；匿名連結最多 24 小時就過期，`expiresAt` 更晚會被縮短到 24 小時）。不帶 token 只在匿名建立開啟時可用（有限流） |
 | `GET` | `/api/urls` | Bearer | `200` | 列出自己的短網址，停用與過期的也列：`?page=0&size=20&sort=created&direction=desc`（都可省略，寫的是預設值；`size` 1–100）。回 `{items, page, size, total, totalPages}`；超過最後一頁回 `200` 和空的 `items` |
-| `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410` |
+| `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410`。瀏覽器（`Accept: text/html`）遇到 `404`、`410`、`429` 時看到的是網頁，不是 JSON |
 | `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
 | `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204` |
 | `GET` | `/livez`、`/readyz` | — | `200` | Liveness 與 readiness 探測 |
@@ -199,7 +233,7 @@ login、refresh、logout 還要帶 `X-CSRF-Protection` header（值不限；沒�
 
 ### 錯誤格式
 
-所有錯誤都是 RFC 9457 problem detail（`application/problem+json`）。有自己意義的錯誤會有一個 `type`，讓 client 據以分辨：
+所有錯誤都是 RFC 9457 problem detail（`application/problem+json`）。有自己意義的錯誤會有一個 `type`，讓 client 據以分辨。唯一的例外是用瀏覽器打開失效的短網址：Nginx 保留狀態碼，把內容換成網頁。
 
 | 狀態碼 | `type` |
 |---|---|

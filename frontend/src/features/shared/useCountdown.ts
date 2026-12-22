@@ -3,9 +3,14 @@ import { useEffect, useState } from "react";
 // Whole seconds left until a deadline, for a 429's Retry-After. Recomputed from the clock on
 // every tick rather than counted down: a background tab runs its timers late, and a counter
 // would then show more time left than there is.
-export function useCountdown(): [secondsLeft: number, start: (seconds: number) => void] {
-  const [deadline, setDeadline] = useState<number | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState(0);
+// initialSeconds starts it at the first render, for a page that opens on a 429.
+export function useCountdown(
+  initialSeconds: number | null = null,
+): [secondsLeft: number, start: (seconds: number) => void] {
+  const [deadline, setDeadline] = useState(() =>
+    initialSeconds === null ? null : Date.now() + initialSeconds * 1000,
+  );
+  const [secondsLeft, setSecondsLeft] = useState(initialSeconds ?? 0);
 
   useEffect(() => {
     if (deadline === null) {
