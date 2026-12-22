@@ -969,3 +969,7 @@
   學習者拍板：① 護欄排在要保護的任務前面（推薦），不再整段排最前：B-35 → B-33 在 B-29／B-03＋B-23 前、B-34 在 B-15 前、B-36 在 B-07 前、B-37 進選修；② B-31 先於 B-05；③ B-38 和 B-31 一起做（短網址網域的 `/favicon.ico`、`/robots.txt` 都回 401，同一個決定）；④ **P5.5-02 先不部署**（沒有其他使用者），延到 B-05 之後的檢查點，`dev` 上的東西一次部署（app＋frontend）。新順序寫在 `analysis.md` Backlog 開頭。
   **還沒決定：** 檢查點上「繼續這個 Backlog，還是開專案二」（路線圖：Stage 0 出貨後開 Stage 2；路線圖寫於 11/03，當時還沒有 Phase 5）。
   **導師失誤：** ① 說「下一個任務開始後，部署就做不到」——錯：runbook 只要求部署 commit 之前 `dev` 的東西都已進 `main`，先開 `dev` → `main` 的 PR 就行，條件是 `dev` 上沒有做到一半的任務（下一則更正）。② 提案把 B-18 從「低價值」挪到選修卻沒列在「改了什麼」裡；寫回 `analysis.md` 時留在原處。
+- **B-31＋B-38 完成**（2026-12-22 開課並完成，筆記 `B-31-browser-error-pages-and-robots.md`，跳過暖身；沒有教案；Effort 表 high，學習者開課時 xhigh、提醒後改 high）。步驟：1 哪一層看得到哪些錯誤 → 2 做在哪一層 → 3 `default.conf`＋三個 HTML → 4 `/favicon.ico` → 5 `/robots.txt`（兩個網域）→ 6 `smoke.sh`、README、文件、筆記。`smoke.sh` 第 10 段原定學習者寫，學習者說「這裡給你操作」→ 導師寫，四種改壞都紅。驗收題（`location` 裡加 `proxy_set_header Host` 會怎樣）答對 B。**還沒部署**，和 P5.5-02 一起等檢查點。
+  答錯的點：哪些錯誤 `GlobalExceptionHandler` 接不到，答「只有 502」（漏了 filter 的 429，P4-03 教過）；只看狀態碼的 nginx 寫不出哪句話，答「點太快」（漏看過期和停用都是 410）；`/_err/404.html` 會挑到哪個 `location`、沒有 `no-store` 時誰看到錯的結果，都答「我不知道」→ 拆成「有幾個 `/`」和對照表後一次就對。nginx 決策表第一次「看不懂這兩個選項」→ 兩張時序圖（誰把 JSON 換成網頁）後就能選。
+  實作：`map`、regex `location`、移動 `proxy_set_header` 一次寫對；`add_header Cache-Control: "no-store"`（多了冒號）、另外三行漏了值（`always` 被當成值）、漏 `internal;`。
+  導師失誤：決策 1 前的表把 502 算成 nginx 的優點，查了才知道正式站由 Cloudflare 換掉（下一則更正）；第一個檢查點只看狀態碼和 `Content-Type`，三處錯都沒抓到——**補 header 的步驟，檢查點要把那些 header 印出來。**
