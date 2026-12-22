@@ -989,3 +989,7 @@
   Step 4 的答題：停用後每秒 500 次 `SELECT` 答對；兩種冷哪個慢，預測「刪 cache」（題目已寫明 Step 3 只重建 app、Redis 沒動）→ 實驗後說明；擊穿估算 200 ms × 500 = 100 個、排隊等連線，兩題都對。
   Step 5：負面快取的代價題（建立 `/sale` 後仍回 404）答對；學習者拍板「先不做，登記 Backlog」→ B-39（`analysis.md`）。`decisions.md`、`traps.md` 已寫。README 兩份（Load test 一節）、`CLAUDE.md` 由導師寫、學習者審。口頭驗收：「為什麼跑 75 秒」填對 60 秒和 28,232，「20 秒用掉幾個」答「忘了」（500 × 20 = 10,000）；「正式站能不能到 4000/s」答對且自己寫了理由。quiz-me 候選題：20 秒為什麼看不到 port 用完；`queued` 是 0 的兩種可能；重啟後變慢是誰的問題。**`default.conf` 還沒部署**，和 P5.5-02、B-31 一起等檢查點。
   導師失誤：一路說「8% 是 502」，寫 README 時重算是 7.45% → 四份檔案改成 7%。**寫進文件的百分比要從原始數字重算，不要從工具四捨五入後的「92%」反推。**
+- **檢查點進行中**（2026-12-23 開始，Backlog 開頭的四項：1 部署 → 2 筆記同步 vault → 3 重跑路線圖證據盤點 → 4 決定繼續 Backlog 或開專案二；沒有教案，開始時 effort max，學習者改 high）。
+  **第 1 項部署完成**：PR #53（`dev` → `main`，merge `cfb8be8`）、部署 PR #54（app、frontend 都 `sha-cfb8be8`，merge `71c1ba5`），學習者自己開和合併；導師核對 digest 與 CI log 一致。帶上 P5.5-02、B-31、B-05 的 nginx。VM 順序：`pull` → `nginx -t` → `up -d --wait` → `--force-recreate nginx`；IP 真的對調（見 `traps.md`〈nginx 只在啟動時解析 `app`〉）。外部十項檢查全過（含 25 次不帶 cookie 的 refresh 都是 401），Chrome 三段學習者回報都如預期。預測題「IP 對調時 UptimeRobot 會怎樣」答對 C，沒寫理由（導師補）。VM 的指令又貼到筆電跑過一次（`grep ghcr` 擋下，沒有影響）。好問題：GitHub 的 stacked PR 提示是什麼（不要按 Create stack：會把 Dependabot 的 PR 改成指向 `main`）。
+  補洞的決策：學習者選「現在做 1（runbook 每次都最後重建 nginx），登記 3（`resolve`）為 **B-40**」，同導師推薦，沒寫為什麼不選 2（導師補：條件式的步驟漏掉時不報錯）；runbook 導師寫、學習者審。
+  **待辦**：Dependabot #47（Gradle）、#48（rclone，部署後手動跑一次備份）、#49（前端）逐一處理。第 2 項的現況：vault 缺 36 篇，已有的 46 篇內容一致；vault 有學習者未 commit 的修改，同步前先問。
