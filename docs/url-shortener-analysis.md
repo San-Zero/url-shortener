@@ -357,27 +357,26 @@ src/main/java/com/urlshortener/
 
 **Suggested order** — arranged 2026-11-11 by job-search value (skills that backend job postings commonly ask for and this project cannot show yet); reviewed as a whole 2026-12-22, after Phase 5.5. Each task's own entry below holds its details and prerequisites.
 
-Done so far: B-01, B-04, B-16, B-17, B-19, B-21.
+Done so far: B-01, B-04, B-16, B-17, B-19, B-21, B-31, B-38.
 
 **Next**
 
-1. **B-31 + B-38** — what the short-link host serves besides short codes: the page every expired anonymous link now leads to (raw `410` JSON today), `/favicon.ico` and `/robots.txt` (both `401` today)
-2. **B-05** — the load test; the last task in Stage 0's scope (vault roadmap: P2.5 to P4 plus B-01 and B-05), and the source of the measured p99 that Stage 0's milestone asks for
-3. **Checkpoint**
-   - Deploy everything on `dev` in one go, app and frontend: P5.5-02 waits here on purpose (no other users yet)
+1. **B-05** — the load test; the last task in Stage 0's scope (vault roadmap: P2.5 to P4 plus B-01 and B-05), and the source of the measured p99 that Stage 0's milestone asks for
+2. **Checkpoint**
+   - Deploy everything on `dev` in one go, app and frontend: P5.5-02 waits here on purpose (no other users yet). B-31 also needs the nginx files: copy `docker/nginx/static` before recreating nginx
    - Sync the learning notes into the vault (its `note` skill: 「同步並提煉 url-shortener」); the vault has P-notes only up to P4-04
    - Re-run the vault roadmap's evidence inventory and update its Stage 0 section (its own rule: after each Stage; untouched since 2026-07-10)
    - Decide, from that inventory: keep working through this backlog, or start project two
 
 **If continuing** — each guard (B-33 to B-36) goes right before the tasks that could break its rule
 
-4. **B-35 → B-33** — before the next migrations and `@Modifying` deletes (B-23 adds a migration; B-03 and B-29 may)
-5. **B-20** — metrics
-6. **B-08 → B-02** — Redis failure handling, then rate-limit state shared across instances; B-02's fallback builds on B-08
-7. **B-29** — idempotency, a gap the vault roadmap lists under API design
-8. **B-03 + B-23** — one design: why rows are deleted at all (a deleted `urls` row releases its code and cascades its clicks); both are `@Scheduled` batch deletes
-9. **B-34 → B-15** — check the workflows before adding one that holds an SSH key
-10. **B-25 → B-24 → B-36 → B-07** — OAuth (B-07) needs the other three first:
+3. **B-35 → B-33** — before the next migrations and `@Modifying` deletes (B-23 adds a migration; B-03 and B-29 may)
+4. **B-20** — metrics
+5. **B-08 → B-02** — Redis failure handling, then rate-limit state shared across instances; B-02's fallback builds on B-08
+6. **B-29** — idempotency, a gap the vault roadmap lists under API design
+7. **B-03 + B-23** — one design: why rows are deleted at all (a deleted `urls` row releases its code and cascades its clicks); both are `@Scheduled` batch deletes
+8. **B-34 → B-15** — check the workflows before adding one that holds an SSH key
+9. **B-25 → B-24 → B-36 → B-07** — OAuth (B-07) needs the other three first:
     - B-25: a suspended state before another path creates accounts
     - B-24: a trusted host before Spring builds the `redirect_uri` from it
     - B-36: a derived CSRF list before the callback sets the refresh cookie
