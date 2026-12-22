@@ -159,6 +159,37 @@ cd backend
 
 整合測試用 Testcontainers 自己啟動 PostgreSQL 和 Redis，所以需要 Docker，但不需要 `.env`，也不需要 Compose。
 
+### 壓力測試
+
+目標是每秒 500 個請求時，轉址的 p99 低於 50 ms。[k6](https://grafana.com/docs/k6/latest/) 從 Nginx 入口送出請求；至少 99.9% 的回應是預期的狀態碼，而且沒有任何請求被跳過，才算通過。每次跑 75 秒，因為時間太短會漏掉下面說的問題。
+
+| 請求 | 每個請求要做的事 | p99 | 結果 |
+|------|------------------|-----|------|
+| 已快取的連結（`302`） | 讀 1 次 Redis | 1.96 ms | 通過 |
+| 不存在的 code（`404`） | 讀 1 次 Redis、2 次 `SELECT` | 2.84 ms | 通過 |
+| 已停用的連結（`410`） | 讀 1 次 Redis、1 次 `SELECT` | 2.32 ms | 通過 |
+
+- **找到的問題**：Nginx 原本每個請求都對 app 開一條新連線。連線關閉後，本機的 port 還要占用 60 秒，所以每秒 500 個請求不到一分鐘就用完 28,232 個 port，75 秒的測試有 7% 回 `502`。改用 `upstream` 區塊讓連線保持開啟、重複使用之後，降到 0。
+- **超過目標的流量**：在 12 秒的測試裡，三種請求到每秒 4,000 個都還通過。以已快取的連結來說，這時 app、Nginx、Redis 合計約用 2 個 CPU 核心。
+- **重啟之後**，前 5 秒比較慢（p99 約 500 ms），因為 JVM 還在暖機；接下來的 5 秒就回到約 2 ms。
+- **這些數字的限制**：2026 年 12 月在一台 20 核心的開發機上量的，k6 也在同一台，而且資料庫是健康的。正式站的機器比較小，沒有做過壓力測試。每秒 500 個請求是假設的流量，不是量出來的。
+
+要重跑的話，啟動時加上 `docker-compose.loadtest.yaml`，它會調高每個 IP 的轉址限流（不然幾乎都是 `429`）。這個檔案和腳本都不可以用在正式站。
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.loadtest.yaml up -d --build --wait
+
+# 建立一條不指向任何網站的連結，記下 shortCode
+curl -s -H 'Content-Type: application/json' \
+  -d '{"originalUrl":"https://loadtest.invalid/"}' http://127.0.0.1/api/urls
+
+docker run --rm --network url-shortener_app_network -v "$PWD/loadtest:/loadtest:ro" \
+  -e CODE=<shortCode> -e EXPECT=302 -e RATE=500 -e DURATION=75s \
+  grafana/k6:2.4.0 run --quiet /loadtest/redirect.js
+
+docker compose up -d --wait    # 恢復原本的限流
+```
+
 ### 資料庫 migration
 
 Flyway 在啟動時套用 `backend/src/main/resources/db/migration/`。Migration 只能往後加：已經套用過的 `V*` 檔案絕對不要改，要改就新增一個版本。

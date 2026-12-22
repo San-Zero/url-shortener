@@ -159,6 +159,37 @@ cd backend
 
 Integration tests start their own PostgreSQL and Redis with Testcontainers, so they need Docker but neither `.env` nor the Compose stack.
 
+### Load test
+
+The target is a redirect p99 under 50 ms at 500 requests per second. [k6](https://grafana.com/docs/k6/latest/) sends the load through Nginx, and a run passes only if at least 99.9% of the responses have the expected status and no request was skipped. Each run lasts 75 seconds, because a shorter one missed the problem described below.
+
+| Request | Work per request | p99 | Result |
+|---------|------------------|-----|--------|
+| Cached link (`302`) | 1 Redis read | 1.96 ms | pass |
+| Unknown code (`404`) | 1 Redis read, 2 `SELECT`s | 2.84 ms | pass |
+| Deactivated link (`410`) | 1 Redis read, 1 `SELECT` | 2.32 ms | pass |
+
+- **What it found**: Nginx opened a new connection to the app for every request. A closed connection holds its local port for 60 seconds, so 500 requests per second used up all 28,232 ports within a minute, and 7% of a 75-second run failed with `502`. An `upstream` block, which keeps connections open for reuse, brought that to 0.
+- **Above the target**: in 12-second runs all three cases still passed at 4,000 requests per second. For cached links, that took about two CPU cores (app, Nginx and Redis together).
+- **After a restart**, the first 5 seconds are slow (p99 about 500 ms) while the JVM warms up; the next 5 seconds are back to about 2 ms.
+- **Limits of these numbers**: they were measured in December 2026 on one 20-core development machine that also ran k6, with a healthy database. The live site is a smaller machine and has not been load-tested. 500 requests per second is an assumed load, not a measured one.
+
+To repeat it, start the stack with `docker-compose.loadtest.yaml`, which raises the per-IP redirect limit (otherwise almost every response is `429`). Never use that file or this script against the live site.
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.loadtest.yaml up -d --build --wait
+
+# create a link that points nowhere, and note its shortCode
+curl -s -H 'Content-Type: application/json' \
+  -d '{"originalUrl":"https://loadtest.invalid/"}' http://127.0.0.1/api/urls
+
+docker run --rm --network url-shortener_app_network -v "$PWD/loadtest:/loadtest:ro" \
+  -e CODE=<shortCode> -e EXPECT=302 -e RATE=500 -e DURATION=75s \
+  grafana/k6:2.4.0 run --quiet /loadtest/redirect.js
+
+docker compose up -d --wait    # back to the normal limits
+```
+
 ### Database migrations
 
 Flyway applies `backend/src/main/resources/db/migration/` at startup. Migrations are append-only: never edit an applied `V*` file; add a new version.

@@ -973,7 +973,7 @@
   答錯的點：哪些錯誤 `GlobalExceptionHandler` 接不到，答「只有 502」（漏了 filter 的 429，P4-03 教過）；只看狀態碼的 nginx 寫不出哪句話，答「點太快」（漏看過期和停用都是 410）；`/_err/404.html` 會挑到哪個 `location`、沒有 `no-store` 時誰看到錯的結果，都答「我不知道」→ 拆成「有幾個 `/`」和對照表後一次就對。nginx 決策表第一次「看不懂這兩個選項」→ 兩張時序圖（誰把 JSON 換成網頁）後就能選。
   實作：`map`、regex `location`、移動 `proxy_set_header` 一次寫對；`add_header Cache-Control: "no-store"`（多了冒號）、另外三行漏了值（`always` 被當成值）、漏 `internal;`。
   導師失誤：決策 1 前的表把 502 算成 nginx 的優點，查了才知道正式站由 Cloudflare 換掉（下一則更正）；第一個檢查點只看狀態碼和 `Content-Type`，三處錯都沒抓到——**補 header 的步驟，檢查點要把那些 header 印出來。**
-- **B-05 進行中**（2026-12-22 開課，跳過暖身；沒有教案；Effort 表 high、實際 high；筆記草稿 `B-05-load-testing.md`）。步驟：1 定義目標 → 2 k6＋壓測環境（限流）→ 3 cache 命中（k6 對 Actuator）→ 4 miss 三類＋連線池 → 5 決定負面快取、報告、筆記。**Step 1–3 完成，下一步 Step 4。**
+- **B-05 完成**（2026-12-22 開課、12-23 完成，跳過暖身；沒有教案；Effort 表 high、實際 high；筆記 `B-05-load-testing.md`）。步驟：1 定義目標 → 2 k6＋壓測環境（限流）→ 3 cache 命中（k6 對 Actuator）→ 4 miss 三類＋連線池 → 5 決定負面快取、報告、筆記。
   學習者拍板：① 流量＝固定 500/s 當及格線＋逐步加壓找極限（500 是假設，報告要寫明）；② miss（404、410）和命中同一條及格線：p99 < 50 ms 且 ≥ 99.9% 回預期狀態碼；冷啟動只記錄恢復時間（導師建議，學習者沒有反對）。k6 判定、Actuator 找原因；只在本機跑。
   答錯的點：忘了調高限流時的結果答「不通過」（以為失敗的請求會自動算不通過；實際上只檢查寫下的條件）→ 逐類追蹤表後，下一題（`http_req_failed` 用在 404 情境）答對。三次決策都沒寫理由，導師補。好問題：主動問「不會和 rate limit 有衝突嗎？」
   Step 2（分工：學習者選 C——compose 檔和第一支 k6 腳本由學習者寫，其餘情境由導師照他的版本改）：`docker-compose.loadtest.yaml`（只調高 `rate-limit.redirect`）、`loadtest/redirect-hit.js`。啟動：`docker compose -f docker-compose.yaml -f docker-compose.loadtest.yaml up -d --wait`；執行：`docker run --rm --network url-shortener_app_network -v "$PWD/loadtest:/loadtest:ro" -e CODE=<短碼> grafana/k6:2.4.0 run --quiet /loadtest/redirect-hit.js`。測試連結是匿名建立的 `dG`（24 小時後過期，隔天要重建）。第一次 500/s × 20 s：302 100%、p99 3.93 ms、max 41.81 ms、三條都過。
@@ -985,3 +985,7 @@
   3i–3l 修好後重跑：1000／2000／4000/s 全過，8000/s p99 18.42 ms 但跳過 366 圈（k6 自己用 2.4 核心）；4000/s 約用 2 核心 → 正式站（2 核心）做不到，答對。點擊額度調高：第一次沒加（或沒存檔）那兩行 → `queued` 全 0，查容器環境變數才發現；重跑後 4000/s 排隊 12,151，估每秒寫約 2,800 筆，`pending` 一直是 0。學習者拍板：正式站不做批次寫入（額度 20/s）；理由沒寫，導師補。
   3m 閒置連線的逾時：實測 Tomcat 閒置 60 秒關連線，nginx `upstream` 的 `keepalive_timeout` 預設也是 60 秒 → 可能重用到剛被關的連線（GET 會自動重送，POST 不會 → 502）。學習者選「nginx 先關」→ `keepalive_timeout 30s;`。改完 `smoke.sh` 22 行全綠。設定錯一次：`CLICK_REFILL` 的預設值寫成 1000（應為 20），靠 `env | grep` 檢查點抓到。
   Step 4 開始前：app 已回到正式站的點擊額度（1000＋20/s）。`dG` 在 2026-12-23 20:22（台北）過期，之後剛好可以當「過期 → 410」的測試連結；命中要重建一條。壓測寫進本機 `click_events` 的 99,876 筆以上（都屬於 `dG`）結束時要告知並清掉。報告要寫 k6 和 app 在同一台、互相搶 CPU。
+  Step 4（2026-12-23）：腳本改名 `loadtest/redirect.js`，加 `EXPECT`（導師改）。500/s × 75 秒：404 p99 2.84 ms、410 p99 2.32 ms；4000/s 也過，PostgreSQL CPU 58% 對 30%（2 次對 1 次 `SELECT`），`pending` 都是 0。冷啟動：刪 cache → 只有 1 個 miss、p99 1.58 ms；重啟 app（cache 還在）→ 前 5 秒 p99 499.53 ms、之後 2.15 ms。
+  Step 4 的答題：停用後每秒 500 次 `SELECT` 答對；兩種冷哪個慢，預測「刪 cache」（題目已寫明 Step 3 只重建 app、Redis 沒動）→ 實驗後說明；擊穿估算 200 ms × 500 = 100 個、排隊等連線，兩題都對。
+  Step 5：負面快取的代價題（建立 `/sale` 後仍回 404）答對；學習者拍板「先不做，登記 Backlog」→ B-39（`analysis.md`）。`decisions.md`、`traps.md` 已寫。README 兩份（Load test 一節）、`CLAUDE.md` 由導師寫、學習者審。口頭驗收：「為什麼跑 75 秒」填對 60 秒和 28,232，「20 秒用掉幾個」答「忘了」（500 × 20 = 10,000）；「正式站能不能到 4000/s」答對且自己寫了理由。quiz-me 候選題：20 秒為什麼看不到 port 用完；`queued` 是 0 的兩種可能；重啟後變慢是誰的問題。**`default.conf` 還沒部署**，和 P5.5-02、B-31 一起等檢查點。
+  導師失誤：一路說「8% 是 502」，寫 README 時重算是 7.45% → 四份檔案改成 7%。**寫進文件的百分比要從原始數字重算，不要從工具四捨五入後的「92%」反推。**
