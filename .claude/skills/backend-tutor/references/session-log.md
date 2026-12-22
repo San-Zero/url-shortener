@@ -992,4 +992,5 @@
 - **檢查點進行中**（2026-12-23 開始，Backlog 開頭的四項：1 部署 → 2 筆記同步 vault → 3 重跑路線圖證據盤點 → 4 決定繼續 Backlog 或開專案二；沒有教案，開始時 effort max，學習者改 high）。
   **第 1 項部署完成**：PR #53（`dev` → `main`，merge `cfb8be8`）、部署 PR #54（app、frontend 都 `sha-cfb8be8`，merge `71c1ba5`），學習者自己開和合併；導師核對 digest 與 CI log 一致。帶上 P5.5-02、B-31、B-05 的 nginx。VM 順序：`pull` → `nginx -t` → `up -d --wait` → `--force-recreate nginx`；IP 真的對調（見 `traps.md`〈nginx 只在啟動時解析 `app`〉）。外部十項檢查全過（含 25 次不帶 cookie 的 refresh 都是 401），Chrome 三段學習者回報都如預期。預測題「IP 對調時 UptimeRobot 會怎樣」答對 C，沒寫理由（導師補）。VM 的指令又貼到筆電跑過一次（`grep ghcr` 擋下，沒有影響）。好問題：GitHub 的 stacked PR 提示是什麼（不要按 Create stack：會把 Dependabot 的 PR 改成指向 `main`）。
   補洞的決策：學習者選「現在做 1（runbook 每次都最後重建 nginx），登記 3（`resolve`）為 **B-40**」，同導師推薦，沒寫為什麼不選 2（導師補：條件式的步驟漏掉時不報錯）；runbook 導師寫、學習者審。
-  **待辦**：Dependabot #47（Gradle）、#48（rclone，部署後手動跑一次備份）、#49（前端）逐一處理。第 2 項的現況：vault 缺 36 篇，已有的 46 篇內容一致；vault 有學習者未 commit 的修改，同步前先問。
+  Dependabot #47、#48、#49 和 runbook 的 commit 一起進 PR #55；正式站只換 rclone 1.76.1，手動跑一次備份成功（vault snapshot `20261222T184503Z`）。#49 的前端套件還沒上線，跟下一次前端部署。**第 1 項全部完成。** 導師失誤：檢查指令寫 `… version | head -1`，`head` 提早結束讓 rclone 印出 `broken pipe`，看起來像錯誤。
+  **下一步：第 2 項。** 第 2 項的現況：vault 缺 36 篇，已有的 46 篇內容一致；vault 有學習者未 commit 的修改，同步前先問。
