@@ -125,6 +125,9 @@ scripts/smoke.sh                        # 預設打 http://127.0.0.1；第一個
 | 15 | `GET /.well-known/security.txt`（Nginx 從 `docker/nginx/static/` 直接回：`text/plain; charset=utf-8`，有 `Contact:` 那一行） | `200` |
 | 16 | 同一個請求，帶 `Host: url-app.sanzero.me`（也會檢查內容：少了它自己的 `location`，前端會回 `200` 的 `index.html`） | `200` |
 | 17 | `GET /`（短網址網域的根目錄轉到 `https://url-app.sanzero.me/`，那裡的頁尾列了檢舉信箱） | `302` |
+| 18 | 對停用的連結打 `GET /{alias}`，帶瀏覽器會送的 `Accept: text/html`（Nginx 把 JSON 換成一般人看得懂的網頁，並帶 `Cache-Control: no-store`） | `410` |
+| 19 | 同一個請求，不帶那個 header（API client 照舊拿到 `application/problem+json`） | `410` |
+| 20 | 在短網址網域打 `GET /favicon.ico`（Nginx 自己回答） | `404` |
 
 第 2、3、9、10 步也會送 `X-CSRF-Protection` header（[原因](#refresh-token)）。
 
@@ -188,7 +191,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/logout` | — | `204` | 結束 cookie 所屬的那次登入並清掉 cookie；沒帶 cookie、不存在或已作廢的 token 也回 `204`（有限流） |
 | `POST` | `/api/urls` | Bearer，可省略 | `201` | 建立短網址；可選 `customAlias`（限登入）與 `expiresAt`（最多 1 年後；匿名連結最多 24 小時就過期，`expiresAt` 更晚會被縮短到 24 小時）。不帶 token 只在匿名建立開啟時可用（有限流） |
 | `GET` | `/api/urls` | Bearer | `200` | 列出自己的短網址，停用與過期的也列：`?page=0&size=20&sort=created&direction=desc`（都可省略，寫的是預設值；`size` 1–100）。回 `{items, page, size, total, totalPages}`；超過最後一頁回 `200` 和空的 `items` |
-| `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410` |
+| `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410`。瀏覽器（`Accept: text/html`）遇到 `404`、`410`、`429` 時看到的是網頁，不是 JSON |
 | `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
 | `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204` |
 | `GET` | `/livez`、`/readyz` | — | `200` | Liveness 與 readiness 探測 |
@@ -199,7 +202,7 @@ login、refresh、logout 還要帶 `X-CSRF-Protection` header（值不限；沒�
 
 ### 錯誤格式
 
-所有錯誤都是 RFC 9457 problem detail（`application/problem+json`）。有自己意義的錯誤會有一個 `type`，讓 client 據以分辨：
+所有錯誤都是 RFC 9457 problem detail（`application/problem+json`）。有自己意義的錯誤會有一個 `type`，讓 client 據以分辨。唯一的例外是用瀏覽器打開失效的短網址：Nginx 保留狀態碼，把內容換成網頁。
 
 | 狀態碼 | `type` |
 |---|---|

@@ -51,7 +51,7 @@ flowchart LR
 |---|---|---|
 | Cloudflare | DNS `url` 和 `url-app` → A `15.134.22.31`，兩筆都開橘色雲（proxied）；SSL/TLS 模式 **Full (strict)**（整個網域共用）；Always Use HTTPS。Email Routing 把 `abuse@sanzero.me` 和 `security@sanzero.me` 轉寄到管理者的信箱（catch-all 關閉：其他地址都會退信）；寄給 Cloudflare 的濫用檢舉會轉給帳號設定的 abuse contact | Cloudflare 後台，網域 `sanzero.me`（Email → Email Routing）；帳號的 abuse contact |
 | Security group | 443 只接受 prefix list `cloudflare-ipv4`（`pl-051a9337dff8b52a4`，目前 15 筆、上限 20）；22 只接受管理者的 IP | AWS 主控台 → EC2 → Security Groups |
-| nginx | 處理 TLS（一張 Origin CA 憑證，涵蓋 `url.sanzero.me` 和 `url-app.sanzero.me`，效期到 2041-12-16）；只有連線來自 Cloudflare 的 IP 範圍時才相信 `CF-Connecting-IP`；自己寫入 `X-Forwarded-For` 和 `X-Forwarded-Proto`，不轉傳 client 送來的。兩個網域的 `/.well-known/security.txt` 都由 nginx 自己回，`https://url.sanzero.me/` 轉到前端（`302`）。依 `Host` 分流：`url-app.sanzero.me` 交給前端，其他都交給 app——app 的 server block 必須排第一，因為對不上任何名字的請求會交給第一個區塊 | `docker/nginx/default.conf`、`docker/nginx/cloudflare-realip.conf`、`docker/nginx/tls.conf`、`docker/nginx/static/` |
+| nginx | 處理 TLS（一張 Origin CA 憑證，涵蓋 `url.sanzero.me` 和 `url-app.sanzero.me`，效期到 2041-12-16）；只有連線來自 Cloudflare 的 IP 範圍時才相信 `CF-Connecting-IP`；自己寫入 `X-Forwarded-For` 和 `X-Forwarded-Proto`，不轉傳 client 送來的。兩個網域的 `/.well-known/security.txt` 都由 nginx 自己回，`https://url.sanzero.me/` 轉到前端（`302`）。瀏覽器打開的短網址回 `404`、`410` 或 `429` 時，nginx 把 app 的 JSON 換成 `static/_err/` 裡的網頁。依 `Host` 分流：`url-app.sanzero.me` 交給前端，其他都交給 app——app 的 server block 必須排第一，因為對不上任何名字的請求會交給第一個區塊 | `docker/nginx/default.conf`、`docker/nginx/cloudflare-realip.conf`、`docker/nginx/tls.conf`、`docker/nginx/static/` |
 | app | 只相信私有網段送來的 `X-Forwarded-*`（`server.forward-headers-strategy: native`）；不對外發布 port | `application.yaml`（打包在 image 裡） |
 | frontend | build 好的 React app，由以 `nginx` 使用者執行的 nginx 提供：找不到的路徑回 `index.html`、`/assets/` 裡缺的檔案回 404、帶 hash 的檔案快取一年。送出 Content-Security-Policy、`nosniff` 和 HSTS——它們跟著程式碼一起部署、一起回滾。API 網址在 build 時就固定（`https://url.sanzero.me`）；不對外發布 port | `frontend/Dockerfile`、`frontend/nginx.conf`、`frontend/.env.production`（打包在 image 裡） |
 | Compose | 正式環境 override：不 build、PostgreSQL／Redis 不發布 port、發布 443、log 輪替、WAL 封存。三個 GHCR image（tag＋digest）放在獨立的檔案裡，部署只改一兩行 | `docker-compose.yaml` ＋ `docker-compose.prod.yaml` ＋ `docker-compose.versions.yaml` |
@@ -199,7 +199,7 @@ scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@15.134.22.31:~/url
 scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@15.134.22.31:~/url-shortener/ops/backup/
 ```
 
-`static` 要整個目錄複製，不要寫 `static/*`：shell 的 `*` 會跳過點開頭的名字，而裡面的東西全都在 `.well-known/` 底下。compose 會把這個目錄掛進 nginx；VM 上沒有這個目錄的話，下一次 `up` 時 Docker 會自己建一個空的、屬於 root 的目錄。結果 nginx 照常啟動，`security.txt` 回 `404`，下一次 `scp` 會停在 `Permission denied`：在 VM 上跑 `sudo rm -r ~/url-shortener/docker/nginx/static`，再複製一次。
+`static` 要整個目錄複製，不要寫 `static/*`：shell 的 `*` 會跳過點開頭的名字，例如 `.well-known/`。compose 會把這個目錄掛進 nginx；VM 上沒有這個目錄的話，下一次 `up` 時 Docker 會自己建一個空的、屬於 root 的目錄。結果 nginx 照常啟動，`security.txt` 回 `404`，瀏覽器打開過期的連結也會拿到 `404` 而不是 `410`（錯誤頁的檔案不在），下一次 `scp` 會停在 `Permission denied`：在 VM 上跑 `sudo rm -r ~/url-shortener/docker/nginx/static`，再複製一次。
 
 ```bash
 # VM
@@ -506,7 +506,7 @@ nginx 不會顯示 `(healthy)`：它沒有設 health check，而且要等 app he
 
 **9. 檢查。**
 
-- **演練：** 在 VM 上跑 `bash scripts/smoke.sh`（預設打 `http://127.0.0.1`，也就是 nginx 的 port 80）：十九行 `ok`：主流程十二行、前端四行，最後三行是兩個網域的 `security.txt` 和短網址根目錄的轉址（少了 `static/` 會在這裡失敗）。它來自 `main`，所以和部署中的 image 對得上。再拿下架紀錄裡的一個 code：`curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` 應該回 `410`。下架紀錄是空的話，在演練前至少一小時先下架一條自己的測試連結，讓它被封存。
+- **演練：** 在 VM 上跑 `bash scripts/smoke.sh`（預設打 `http://127.0.0.1`，也就是 nginx 的 port 80）：二十二行 `ok`：主流程十二行、前端四行，兩個網域的 `security.txt` 和短網址根目錄的轉址三行，最後三行是錯誤頁、同一個錯誤的 JSON 和 `/favicon.ico`（少了 `static/` 會在最後六行裡失敗）。它來自 `main`，所以和部署中的 image 對得上。再拿下架紀錄裡的一個 code：`curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` 應該回 `410`。下架紀錄是空的話，在演練前至少一小時先下架一條自己的測試連結，讓它被封存。
 - **真的還原：** 絕不跑 `smoke.sh`（註冊是關的；每跑一次都會寫入一個帳號和一條連結）。先把 Elastic IP 轉到新機器上（EC2 → Elastic IPs → Associate）；DNS 不用改。接著跑[部署新版](#部署新版)的第 5 步，再加一個你知道已經停用的 code（`410`），以及 `https://url.sanzero.me/.well-known/security.txt`（`200`）。
 - 不論哪一種，已經停用的 code 回 `302` 代表漏了一步：`SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` 如果是 `f`，是 Redis 沒清（第 7 步）；如果是 `t`，是下架紀錄沒重放（第 6 步）。
 

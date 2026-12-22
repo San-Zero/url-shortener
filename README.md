@@ -125,6 +125,9 @@ scripts/smoke.sh                        # http://127.0.0.1 by default; another b
 | 15 | `GET /.well-known/security.txt` (Nginx serves it from `docker/nginx/static/`: `text/plain; charset=utf-8` with a `Contact:` line) | `200` |
 | 16 | The same with `Host: url-app.sanzero.me` (the content is checked too: without its own `location`, the frontend would answer `200` with `index.html`) | `200` |
 | 17 | `GET /` (the short-link host's root redirects to `https://url-app.sanzero.me/`, whose footer lists where to report) | `302` |
+| 18 | `GET /{alias}` of the deactivated link with `Accept: text/html`, as a browser sends (Nginx swaps the JSON for a page a person can read, with `Cache-Control: no-store`) | `410` |
+| 19 | The same without that header (an API client still gets `application/problem+json`) | `410` |
+| 20 | `GET /favicon.ico` on the short-link host (Nginx answers it itself) | `404` |
 
 Steps 2, 3, 9 and 10 also send the `X-CSRF-Protection` header ([why](#refresh-tokens)).
 
@@ -188,7 +191,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/logout` | — | `204` | End the login the cookie belongs to and clear the cookie; also `204` without a cookie or for an unknown or already revoked token (rate-limited) |
 | `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited) |
 | `GET` | `/api/urls` | Bearer | `200` | List your own links, deactivated and expired ones included: `?page=0&size=20&sort=created&direction=desc` (all optional, defaults shown; `size` 1–100). Returns `{items, page, size, total, totalPages}`; a page past the last one is `200` with empty `items` |
-| `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated |
+| `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated. A browser (`Accept: text/html`) sees a page instead of the JSON for `404`, `410` and `429` |
 | `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
 | `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again |
 | `GET` | `/livez`, `/readyz` | — | `200` | Liveness and readiness probes |
@@ -199,7 +202,7 @@ Field-level details (request bodies, validation rules, every response) are in Sw
 
 ### Errors
 
-Every error is an RFC 9457 problem detail (`application/problem+json`). Errors with their own meaning have a `type` that clients can branch on:
+Every error is an RFC 9457 problem detail (`application/problem+json`). Errors with their own meaning have a `type` that clients can branch on. The one exception is a browser opening a short link that does not work: Nginx keeps the status and swaps the body for a page.
 
 | Status | `type` |
 |---|---|
