@@ -149,17 +149,20 @@ cd ~/url-shortener
 docker compose config --images | grep ghcr       # docker-compose.versions.yaml 裡 app、frontend 和 postgres 那三行
 docker compose pull app frontend
 docker compose up -d --wait                       # 重建有變的：app 約 20–30 秒中斷，frontend 一兩秒
+docker compose up -d --force-recreate nginx       # 每次都跑，而且一定在上一行之後：約一秒連不上
 docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(app|frontend) '   # 第 2 步那幾行 image；app 要 (healthy)
 ```
 
+**每次部署都最後重建 nginx，就算它的檔案沒有改。** nginx 只在啟動時查 `app` 和 `frontend` 的位址，而這兩個容器在同一次 `up` 重建時，位址可能對調：2026-12-23 那次 app 從 `172.18.0.4` 變成 `.6`，frontend 從 `.6` 變成 `.4`。兩個都聽 8080，所以沒有重建的 nginx 會把短網址和 API 的請求送到前端，而前端對不認識的路徑（包括 `/readyz`）一律回 `200` 和自己的頁面：短網址全部壞掉，UptimeRobot 卻還是綠的。讓 nginx 自己重新查位址是 B-40。
+
 最後一行看的是正在跑的 image，不是檔案裡寫的那個。新版本對第 5 步各項檢查的回應和舊版一樣時，第 5 步分不出兩者：2026 年 12 月有一次在部署 PR 合併之前就從 `main` 複製了檔案，app 用舊 image 重建，第 5 步的檢查照樣全部通過。
 
-如果這次合併也改了 `docker/nginx/`、`ops/backup/` 底下的檔案或其他 compose 檔，也要一起複製：見〈改了 nginx、compose 或 ops 檔〉。要和這個檔案在同一次一起複製：`default.conf` 要是轉發到 VM 的 compose 還沒在跑的服務，nginx 啟動時就會停下來，兩個網站一起掛。
+如果這次合併也改了 `docker/nginx/`、`ops/backup/` 底下的檔案或其他 compose 檔，也要一起複製：見〈改了 nginx、compose 或 ops 檔〉，那一節的 `nginx -t` 要在上面兩行 `up` 之前跑。要和這個檔案在同一次一起複製：`default.conf` 要是轉發到 VM 的 compose 還沒在跑的服務，nginx 啟動時就會停下來，兩個網站一起掛。
 
 5. 從外面驗收。要真的打一次 redirect，不能只看 health（Redis 主機設錯時，app 照樣顯示 healthy）：
 
 ```bash
-curl -sS https://url.sanzero.me/readyz                                    # {"status":"UP"}
+curl -sS https://url.sanzero.me/readyz                                    # {"status":"UP"}；拿到 HTML 網頁代表 nginx 沒有最後重建（第 4 步）
 curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/hello     # 302
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth/register \
   -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
@@ -184,7 +187,7 @@ curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'conten
 先救正式環境，再讓 `main` 跟上：
 
 1. 在筆電上跑 `git log -p -- docker-compose.versions.yaml`，每次部署都在裡面；拿要退掉的那一版之前那次改動的 `app:` 或 `frontend:` 那一行。前端呼叫的是和它一起 build 的那版 app 的 API：前端在跑的時候，app 絕不要退到 `sha-2cef2e2` 之前（它是第一個上線、帶 refresh token cookie 和 `url-app` CORS 的版本）——否則 `url-app` 上無法登入。不確定時，兩行一起退到曾經一起部署過的那一組。
-2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和 `up` 兩行，再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。
+2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。
 3. 當天就讓 `main` 跟上：在 `dev` commit 同一行（`chore(deploy): roll back app to sha-OLDSHA`），照部署第 3 步合併。在那之前，`main` 記錄的版本是錯的，這時候還原，會把剛退掉的那一版又裝回來。
 
 ## 改了 nginx、compose 或 ops 檔

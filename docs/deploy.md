@@ -149,17 +149,20 @@ cd ~/url-shortener
 docker compose config --images | grep ghcr       # the app, frontend and postgres lines of docker-compose.versions.yaml
 docker compose pull app frontend
 docker compose up -d --wait                       # recreates what changed: the app ~20-30 s of downtime, the frontend a second or two
+docker compose up -d --force-recreate nginx       # always, and always after the line above: a second or so of refused connections
 docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(app|frontend) '   # the image lines from step 2; the app (healthy)
 ```
 
+**nginx is recreated last on every deploy, even when its files did not change.** It looks up the addresses of `app` and `frontend` only when it starts, and recreating both in one `up` can swap them: on 2026-12-23 the app went from `172.18.0.4` to `.6` and the frontend from `.6` to `.4`. Both listen on 8080, so an nginx that was not recreated would send short links and the API to the frontend, which answers unknown paths, `/readyz` included, with `200` and its page: every short link is broken and UptimeRobot stays green. Having nginx look the addresses up again by itself is B-40.
+
 The last line shows the image that is running, not the one the files name. Step 5 cannot tell the two apart whenever the new version answers its checks the same way as the old one: in December 2026 the files were copied from `main` before the deploy pull request was merged, the app was recreated on the old image, and every check in step 5 still passed.
 
-If the merge also changed files under `docker/nginx/` or `ops/backup/`, or another compose file, copy them too: [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files). Copy them together with this file and in the same session: a `default.conf` that proxies to a service the VM's compose files do not run yet stops nginx at startup, and both sites with it.
+If the merge also changed files under `docker/nginx/` or `ops/backup/`, or another compose file, copy them too: [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files). Run that section's `nginx -t` before the `up` lines above. Copy them together with this file and in the same session: a `default.conf` that proxies to a service the VM's compose files do not run yet stops nginx at startup, and both sites with it.
 
 5. Verify from outside — a real redirect, not just health (a wrong Redis host still reports healthy):
 
 ```bash
-curl -sS https://url.sanzero.me/readyz                                    # {"status":"UP"}
+curl -sS https://url.sanzero.me/readyz                                    # {"status":"UP"}; an HTML page means nginx was not recreated last (step 4)
 curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/hello     # 302
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth/register \
   -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
@@ -184,7 +187,7 @@ There is a short outage on every deploy: one app instance, recreated in place. T
 Production first, then `main`:
 
 1. On the laptop, `git log -p -- docker-compose.versions.yaml` shows every deploy; take the `app:` or `frontend:` line from the change before the one you are rolling back. The frontend calls the API of the app it was built with: never roll the app back past `sha-2cef2e2` (the first deployed release with the refresh-token cookie and CORS for `url-app`) while the frontend runs — login on `url-app` would stop working. When in doubt, roll both back to a pair that was deployed together.
-2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` and `up` lines of step 4 and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
+2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
 3. The same day, make `main` agree: commit the same line on `dev` (`chore(deploy): roll back app to sha-OLDSHA`) and merge it as in step 3 of the deploy. Until then `main` is wrong about production, and a restore would bring back the release you just removed.
 
 ## Change nginx, compose or ops files
