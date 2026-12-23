@@ -12,7 +12,7 @@ flowchart LR
     cf["Cloudflare edge<br/>TLS for browsers · DDoS protection<br/>Always Use HTTPS (301)"]
     user -- "HTTPS" --> cf
 
-    subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP 15.134.22.31"]
+    subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP"]
         sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP only"}}
         nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto<br/>routes by Host"]
         frontend["frontend<br/>nginx (non-root) + built app<br/>CSP · SPA fallback"]
@@ -49,8 +49,8 @@ flowchart LR
 
 | Layer | What it does | Where it is configured |
 |---|---|---|
-| Cloudflare | DNS `url` and `url-app` → A `15.134.22.31`, both proxied (orange cloud); SSL/TLS mode **Full (strict)** (zone-wide); Always Use HTTPS. Email Routing forwards `abuse@sanzero.me` and `security@sanzero.me` to the admin's mailbox (catch-all off: any other address bounces); abuse reports sent to Cloudflare are forwarded to the account's abuse contact | Cloudflare dashboard, zone `sanzero.me` (Email → Email Routing); account abuse contact |
-| Security group | Inbound 443 only from prefix list `cloudflare-ipv4` (`pl-051a9337dff8b52a4`, 15 of max 20 entries); 22 only from the admin's IP | AWS console → EC2 → Security Groups |
+| Cloudflare | DNS `url` and `url-app` → A `<elastic-ip>`, both proxied (orange cloud); SSL/TLS mode **Full (strict)** (zone-wide); Always Use HTTPS. Email Routing forwards `abuse@sanzero.me` and `security@sanzero.me` to the admin's mailbox (catch-all off: any other address bounces); abuse reports sent to Cloudflare are forwarded to the account's abuse contact | Cloudflare dashboard, zone `sanzero.me` (Email → Email Routing); account abuse contact |
+| Security group | Inbound 443 only from prefix list `cloudflare-ipv4` (`<prefix-list-id>`, 15 of max 20 entries); 22 only from the admin's IP | AWS console → EC2 → Security Groups |
 | nginx | Terminates TLS (one Origin CA certificate for `url.sanzero.me` and `url-app.sanzero.me`, valid to 2041-12-16); trusts `CF-Connecting-IP` only from Cloudflare ranges; overwrites `X-Forwarded-For` and `X-Forwarded-Proto`. Serves `/.well-known/security.txt` itself on both hosts and redirects `https://url.sanzero.me/` to the frontend (`302`). When a browser opens a short link that answers `404`, `410` or `429`, it swaps the app's JSON for a page from `static/_err/`. Routes by `Host`: `url-app.sanzero.me` goes to the frontend, everything else to the app — the app's server block must stay first, because a request that matches no name goes to the first block | `docker/nginx/default.conf`, `docker/nginx/cloudflare-realip.conf`, `docker/nginx/tls.conf`, `docker/nginx/static/` |
 | frontend | The built React app, served by nginx running as the `nginx` user: `index.html` for unknown paths, 404 for missing `/assets/` files, hashed assets cached for a year. Sends the Content-Security-Policy, `nosniff` and HSTS — they ship with the code and roll back with it. The API address is fixed at build time (`https://url.sanzero.me`); publishes no port | `frontend/Dockerfile`, `frontend/nginx.conf`, `frontend/.env.production` (baked into the image) |
 | app | Trusts `X-Forwarded-*` only from private-network peers (`server.forward-headers-strategy: native`); publishes no port | `application.yaml` (baked into the image) |
@@ -60,9 +60,11 @@ flowchart LR
 
 ## The VM
 
-- **Instance:** `i-0d491974fed9c3c9f` (`url-shortener`), Ubuntu 24.04 LTS (arm64), 20 GiB gp3, CPU credits **Standard** (no surplus charges), IMDSv2 required, no IAM role.
+`<elastic-ip>`, `<instance-id>` and `<prefix-list-id>` are placeholders, because this repository is public. The real values are in the AWS console: EC2 → Elastic IPs, EC2 → Instances, VPC → Managed prefix lists.
+
+- **Instance:** `<instance-id>` (`url-shortener`), Ubuntu 24.04 LTS (arm64), 20 GiB gp3, CPU credits **Standard** (no surplus charges), IMDSv2 required, no IAM role.
 - **Account:** the "AWS (new)" experience — the Region (Sydney) is assigned from the contact country and cannot be changed without activating advanced features, which is irreversible. Free plan.
-- **SSH:** `ssh -i ~/.ssh/url-shortener-aws ubuntu@15.134.22.31`. If it suddenly times out, the admin's home IP has probably changed — update the port 22 rule.
+- **SSH:** `ssh -i ~/.ssh/url-shortener-aws ubuntu@<elastic-ip>`. If it suddenly times out, the admin's home IP has probably changed — update the port 22 rule.
 - **Files on the VM** (`~/url-shortener/`, copied with `scp`, not a git checkout):
 
 ```
@@ -140,7 +142,7 @@ Open a pull request from `dev` to `main` and merge it when `test` and `smoke` pa
 ```bash
 # laptop
 git switch main && git pull
-scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
+scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@<elastic-ip>:~/url-shortener/
 ```
 
 ```bash
@@ -196,10 +198,10 @@ These files are not in the image. Like everything on the VM they come from `main
 
 ```bash
 # laptop, repo root, on main
-scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
-scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
-scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
-scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@15.134.22.31:~/url-shortener/ops/backup/
+scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml docker-compose.versions.yaml ubuntu@<elastic-ip>:~/url-shortener/
+scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@<elastic-ip>:~/url-shortener/docker/nginx/
+scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@<elastic-ip>:~/url-shortener/docker/nginx/
+scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<elastic-ip>:~/url-shortener/ops/backup/
 ```
 
 Copy `static` as a directory, never `static/*`: the shell's `*` skips names that start with a dot, such as `.well-known/`. Compose mounts that directory into nginx; if it is missing on the VM, Docker creates it empty and owned by root at the next `up`. nginx then starts, `security.txt` answers `404`, a browser gets `404` instead of `410` for an expired link (the page itself is missing), and the next `scp` stops with `Permission denied`: run `sudo rm -r ~/url-shortener/docker/nginx/static` on the VM, then copy again.
@@ -564,8 +566,8 @@ Dependabot (`docker-compose` ecosystem) opens one pull request per image on Mond
 ```bash
 # laptop
 git switch main && git pull
-scp -i ~/.ssh/url-shortener-aws docker-compose.yaml ubuntu@15.134.22.31:~/url-shortener/            # nginx or Redis
-scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/   # rclone
+scp -i ~/.ssh/url-shortener-aws docker-compose.yaml ubuntu@<elastic-ip>:~/url-shortener/            # nginx or Redis
+scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@<elastic-ip>:~/url-shortener/   # rclone
 ```
 
 3. On the VM, pull and recreate only that service:
@@ -662,7 +664,7 @@ Cloudflare's ranges live in two places that must change together:
 2. The AWS prefix list `cloudflare-ipv4` — who may connect to 443. In CloudShell (Sydney):
 
 ```bash
-aws ec2 get-managed-prefix-list-entries --prefix-list-id pl-051a9337dff8b52a4 --query 'Entries[].Cidr'
+aws ec2 get-managed-prefix-list-entries --prefix-list-id <prefix-list-id> --query 'Entries[].Cidr'
 # add or remove with: aws ec2 modify-managed-prefix-list --prefix-list-id … --current-version N --add-entries Cidr=… / --remove-entries Cidr=…
 ```
 

@@ -12,7 +12,7 @@ flowchart LR
     cf["Cloudflare edge<br/>TLS for browsers · DDoS protection<br/>Always Use HTTPS (301)"]
     user -- "HTTPS" --> cf
 
-    subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP 15.134.22.31"]
+    subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP"]
         sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP only"}}
         nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto<br/>routes by Host"]
         frontend["frontend<br/>nginx (non-root) + built app<br/>CSP · SPA fallback"]
@@ -49,8 +49,8 @@ flowchart LR
 
 | 層 | 做什麼 | 設定在哪裡 |
 |---|---|---|
-| Cloudflare | DNS `url` 和 `url-app` → A `15.134.22.31`，兩筆都開橘色雲（proxied）；SSL/TLS 模式 **Full (strict)**（整個網域共用）；Always Use HTTPS。Email Routing 把 `abuse@sanzero.me` 和 `security@sanzero.me` 轉寄到管理者的信箱（catch-all 關閉：其他地址都會退信）；寄給 Cloudflare 的濫用檢舉會轉給帳號設定的 abuse contact | Cloudflare 後台，網域 `sanzero.me`（Email → Email Routing）；帳號的 abuse contact |
-| Security group | 443 只接受 prefix list `cloudflare-ipv4`（`pl-051a9337dff8b52a4`，目前 15 筆、上限 20）；22 只接受管理者的 IP | AWS 主控台 → EC2 → Security Groups |
+| Cloudflare | DNS `url` 和 `url-app` → A `<elastic-ip>`，兩筆都開橘色雲（proxied）；SSL/TLS 模式 **Full (strict)**（整個網域共用）；Always Use HTTPS。Email Routing 把 `abuse@sanzero.me` 和 `security@sanzero.me` 轉寄到管理者的信箱（catch-all 關閉：其他地址都會退信）；寄給 Cloudflare 的濫用檢舉會轉給帳號設定的 abuse contact | Cloudflare 後台，網域 `sanzero.me`（Email → Email Routing）；帳號的 abuse contact |
+| Security group | 443 只接受 prefix list `cloudflare-ipv4`（`<prefix-list-id>`，目前 15 筆、上限 20）；22 只接受管理者的 IP | AWS 主控台 → EC2 → Security Groups |
 | nginx | 處理 TLS（一張 Origin CA 憑證，涵蓋 `url.sanzero.me` 和 `url-app.sanzero.me`，效期到 2041-12-16）；只有連線來自 Cloudflare 的 IP 範圍時才相信 `CF-Connecting-IP`；自己寫入 `X-Forwarded-For` 和 `X-Forwarded-Proto`，不轉傳 client 送來的。兩個網域的 `/.well-known/security.txt` 都由 nginx 自己回，`https://url.sanzero.me/` 轉到前端（`302`）。瀏覽器打開的短網址回 `404`、`410` 或 `429` 時，nginx 把 app 的 JSON 換成 `static/_err/` 裡的網頁。依 `Host` 分流：`url-app.sanzero.me` 交給前端，其他都交給 app——app 的 server block 必須排第一，因為對不上任何名字的請求會交給第一個區塊 | `docker/nginx/default.conf`、`docker/nginx/cloudflare-realip.conf`、`docker/nginx/tls.conf`、`docker/nginx/static/` |
 | app | 只相信私有網段送來的 `X-Forwarded-*`（`server.forward-headers-strategy: native`）；不對外發布 port | `application.yaml`（打包在 image 裡） |
 | frontend | build 好的 React app，由以 `nginx` 使用者執行的 nginx 提供：找不到的路徑回 `index.html`、`/assets/` 裡缺的檔案回 404、帶 hash 的檔案快取一年。送出 Content-Security-Policy、`nosniff` 和 HSTS——它們跟著程式碼一起部署、一起回滾。API 網址在 build 時就固定（`https://url.sanzero.me`）；不對外發布 port | `frontend/Dockerfile`、`frontend/nginx.conf`、`frontend/.env.production`（打包在 image 裡） |
@@ -60,9 +60,11 @@ flowchart LR
 
 ## VM
 
-- **機器：** `i-0d491974fed9c3c9f`（`url-shortener`），Ubuntu 24.04 LTS（arm64），20 GiB gp3，CPU credit 設 **Standard**（不會產生超額費用），IMDSv2 required，沒有 IAM role。
+`<elastic-ip>`、`<instance-id>`、`<prefix-list-id>` 是占位符，因為這個 repo 是公開的。真正的值在 AWS 主控台：EC2 → Elastic IPs、EC2 → Instances、VPC → Managed prefix lists。
+
+- **機器：** `<instance-id>`（`url-shortener`），Ubuntu 24.04 LTS（arm64），20 GiB gp3，CPU credit 設 **Standard**（不會產生超額費用），IMDSv2 required，沒有 IAM role。
 - **帳號：** AWS 新版帳號（AWS (new)）。區域（雪梨）依聯絡地址的國家自動指定，要改只能啟用 advanced features，而那是不能復原的。目前是 Free plan。
-- **SSH：** `ssh -i ~/.ssh/url-shortener-aws ubuntu@15.134.22.31`。如果突然連不上（逾時），多半是管理者家裡的 IP 變了，去更新 port 22 那條規則。
+- **SSH：** `ssh -i ~/.ssh/url-shortener-aws ubuntu@<elastic-ip>`。如果突然連不上（逾時），多半是管理者家裡的 IP 變了，去更新 port 22 那條規則。
 - **VM 上的檔案**（`~/url-shortener/`，用 `scp` 複製，不是 git checkout）：
 
 ```
@@ -140,7 +142,7 @@ git push
 ```bash
 # 筆電
 git switch main && git pull
-scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
+scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@<elastic-ip>:~/url-shortener/
 ```
 
 ```bash
@@ -196,10 +198,10 @@ curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'conten
 
 ```bash
 # 筆電，repo 根目錄，在 main 上
-scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/
-scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
-scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@15.134.22.31:~/url-shortener/docker/nginx/
-scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@15.134.22.31:~/url-shortener/ops/backup/
+scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml docker-compose.versions.yaml ubuntu@<elastic-ip>:~/url-shortener/
+scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@<elastic-ip>:~/url-shortener/docker/nginx/
+scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@<elastic-ip>:~/url-shortener/docker/nginx/
+scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<elastic-ip>:~/url-shortener/ops/backup/
 ```
 
 `static` 要整個目錄複製，不要寫 `static/*`：shell 的 `*` 會跳過點開頭的名字，例如 `.well-known/`。compose 會把這個目錄掛進 nginx；VM 上沒有這個目錄的話，下一次 `up` 時 Docker 會自己建一個空的、屬於 root 的目錄。結果 nginx 照常啟動，`security.txt` 回 `404`，瀏覽器打開過期的連結也會拿到 `404` 而不是 `410`（錯誤頁的檔案不在），下一次 `scp` 會停在 `Permission denied`：在 VM 上跑 `sudo rm -r ~/url-shortener/docker/nginx/static`，再複製一次。
@@ -564,8 +566,8 @@ Dependabot（`docker-compose` ecosystem）每週一替每個 image 各開一個 
 ```bash
 # 筆電
 git switch main && git pull
-scp -i ~/.ssh/url-shortener-aws docker-compose.yaml ubuntu@15.134.22.31:~/url-shortener/            # nginx 或 Redis
-scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@15.134.22.31:~/url-shortener/   # rclone
+scp -i ~/.ssh/url-shortener-aws docker-compose.yaml ubuntu@<elastic-ip>:~/url-shortener/            # nginx 或 Redis
+scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@<elastic-ip>:~/url-shortener/   # rclone
 ```
 
 3. 在 VM 上，只拉、只重建那一個服務：
@@ -662,7 +664,7 @@ Cloudflare 的 IP 範圍存在兩個地方，改的時候要一起改：
 2. AWS 的 prefix list `cloudflare-ipv4`：誰能連 443。在 CloudShell（雪梨區域）：
 
 ```bash
-aws ec2 get-managed-prefix-list-entries --prefix-list-id pl-051a9337dff8b52a4 --query 'Entries[].Cidr'
+aws ec2 get-managed-prefix-list-entries --prefix-list-id <prefix-list-id> --query 'Entries[].Cidr'
 # 新增或移除：aws ec2 modify-managed-prefix-list --prefix-list-id … --current-version N --add-entries Cidr=… / --remove-entries Cidr=…
 ```
 

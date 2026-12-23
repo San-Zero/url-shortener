@@ -44,3 +44,7 @@ out/
 
 ### Local MCP server config (per machine) ###
 .mcp.json
+
+### Private tutor notes (local only) ###
+.claude/skills/backend-tutor/PROJECT-NOTES.md
+.claude/skills/backend-tutor/references/session-log.md

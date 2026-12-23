@@ -207,7 +207,7 @@
   （`start_period` 內改用 `start_interval`，預設 5 s → postgres 的 `interval: 30s` 沒有拖慢啟動）
   ④ `stop_grace_period: 40s`（`StopTimeout` 40 已驗；閒置 stop 0.6 s、exit 143；graceful log 兩組＝8080、8081 兩個 Tomcat）；`deploy.resources.limits.memory: 1g` → `MaxHeapSize` 805306368；
   `restart: unless-stopped`（導師提議；設定錯誤時會 restart loop）
-  ⑤ postgres／redis／app 的 `ports:` 都綁 `127.0.0.1`（修改前 Redis 在區網 IP `192.168.50.40` 回 `+PONG`，修改後 `Connection refused`）；8081 不發布（主機 `000`／exit 28）
+  ⑤ postgres／redis／app 的 `ports:` 都綁 `127.0.0.1`（修改前 Redis 在區網 IP `<lan-ip>` 回 `+PONG`，修改後 `Connection refused`）；8081 不發布（主機 `000`／exit 28）
   ⑥ `image:`＋`build:` 同時寫：image 已存在 → compose 不會自己 build；改程式碼或 `application.yaml` 要 `--build`，只改 compose 設定 `up -d` 會自動 Recreate
 - **錯誤格式（P4-03，2026-10-31 課中定案，學習者拍板；2026-11-02 全部完成，筆記 `P4-03-problem-details-error-contract.md`）：** 全部錯誤改 RFC 9457（取代 7807）Problem Details，`application/problem+json`，用 Spring `ProblemDetail`。
   ① **代碼放 `type`（決策 1 = A，Zalando 規則 176 做法）**：相對 URI、完整路徑、不可解析，`/problems/<kebab-case>`（例 `/problems/duplicate-alias`）； **不加 `code` 擴充欄位**（兩個來源）。
