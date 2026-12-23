@@ -791,8 +791,8 @@ T 的觸發條件：**想要零入站 port，或機器沒有公開 IP**（學習
 | SSH 來源 | **My IP**（精靈預設是 `0.0.0.0/0`） | 22 對全世界開 → 幾分鐘內被掃 |
 | 磁碟 | 20 GiB gp3 | image＋資料庫綽綽有餘 |
 
-- **SSH 金鑰**：自己用 `ssh-keygen -t ed25519` 產生、只上傳公鑰（私鑰從頭到尾不離開筆電）。第一次連線出現 host key 指紋 → TOFU；換 IP 後 ssh 說「這把 host key 也是 `52.64.177.204` 的」→ 同一台機器，不是冒充。
-- **Elastic IP**：自動指派的 IP 在 stop/start 後會換（reboot 不會）→ DNS 會悄悄指錯 → 換成 Elastic IP `15.134.22.31`。費用不變（2024 起所有公開 IPv4 都收費），但**沒綁機器時照樣收** → 刪 VM 要記得 release。
+- **SSH 金鑰**：自己用 `ssh-keygen -t ed25519` 產生、只上傳公鑰（私鑰從頭到尾不離開筆電）。第一次連線出現 host key 指紋 → TOFU；換 IP 後 ssh 說「這把 host key 也是 `<old-public-ip>` 的」→ 同一台機器，不是冒充。
+- **Elastic IP**：自動指派的 IP 在 stop/start 後會換（reboot 不會）→ DNS 會悄悄指錯 → 換成 Elastic IP `<elastic-ip>`。費用不變（2024 起所有公開 IPv4 都收費），但**沒綁機器時照樣收** → 刪 VM 要記得 release。
 
 **一句話記憶法**
 > 架構對齊、點數設上限、鑰匙自己打、IP 要固定。
@@ -815,7 +815,7 @@ aws ec2 create-managed-prefix-list --prefix-list-name cloudflare-ipv4 --address-
 ```
 
 - 只要 IPv4：VM 沒有 IPv6 位址，Cloudflare 只能用 IPv4 連過來。
-- 規則：22 ← `1.173.174.104/32`；443 ← `pl-051a…`。80 不開（§20 選了不需要 80 的憑證）。
+- 規則：22 ← `<admin-ip>/32`；443 ← `<prefix-list-id>`。80 不開（§20 選了不需要 80 的憑證）。
 - 主控台錯誤「You may not specify a prefix list for an existing IPv4 CIDR rule」：改到既有規則了 → Add rule 新增一列。
 - 驗證「逾時」的意義：防火牆放行但沒人聽 → 立刻 `refused`；**逾時＝封包在防火牆被丟掉**。
 - Cloudflare 清單現在有**兩份**（`cloudflare-realip.conf`＋prefix list），要一起改。
@@ -969,7 +969,7 @@ nginx 沒寫 `X-Forwarded-Proto`，HSTS 卻已經出現了：**Cloudflare 送的
 | # | 檢查 | 結果 |
 |---|------|------|
 | 1 | HTTPS／HTTP／redirect | `UP`／`301`／`302` |
-| 2 | 點擊記到真實 IP | `1.173.174.104`（Step 2 的正向路徑在這裡第一次真的跑到） |
+| 2 | 點擊記到真實 IP | `<admin-ip>`（Step 2 的正向路徑在這裡第一次真的跑到） |
 | 3 | 偽造 `CF-Connecting-IP` | **Cloudflare 邊緣 403**（`error code: 1000`），請求根本沒到 VM |
 | 4 | 偽造 `X-Forwarded-For` | nginx 覆蓋，記到真實 IP |
 | 5 | 限流以 IP 為單位 | 筆電 `401×5 → 429`，同時 VM 照樣 `200`（Step 1 結束時的全世界共用額度修好了） |

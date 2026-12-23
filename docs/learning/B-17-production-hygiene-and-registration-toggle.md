@@ -137,7 +137,7 @@ interviewer clicks /hello ◄───┘  sees a red warning page
 docker compose logs nginx --no-log-prefix | awk '{print $1}' | sort | uniq -c | sort -rn | head -20
 ```
 
-  結果只有學習者自己（`1.173.174.104`）和 VM 自己的 Elastic IP（從 VM 打公開網址，經 Cloudflare 繞回來）。⚠️ `docker compose logs` 只看得到**這個容器建立之後**的 log。
+  結果只有學習者自己（`<admin-ip>`）和 VM 自己的 Elastic IP（從 VM 打公開網址，經 Cloudflare 繞回來）。⚠️ `docker compose logs` 只看得到**這個容器建立之後**的 log。
 - 但「沒公布」≠「找不到」：**security through obscurity** 的問題是洩漏時間點你不知道。這次的洩漏時間點甚至是已知的：
 
 ```
@@ -747,7 +747,7 @@ flowchart TD
   - formatter 預覽（`spotlessApply -PspotlessIdeHook=… -PspotlessIdeHookUseStdOut`）：導師加註解後兩個 Java 檔皆 clean。
   - GitLab 文件：「Require administrator approval for new sign ups」13.5 引入、13.6 起新實例預設開啟；不適用於 LDAP／OmniAuth 使用者；GitLab Dedicated 預設關閉新註冊。
 - **學習者實測：**
-  - VM 盤點：`users` 只有 smoke（id 1）、`urls` 只有 `b`／`hello`（user 1）；nginx log 只有 `1.173.174.104`（7 次）與 `15.134.22.31`（1 次）。
+  - VM 盤點：`users` 只有 smoke（id 1）、`urls` 只有 `b`／`hello`（user 1）；nginx log 只有 `<admin-ip>`（7 次）與 `<elastic-ip>`（1 次）。
   - Step 1c `UPDATE 1`、1d `(0 rows)`＋`DELETE 1`；外網 GET `/hello` 302、stats 200（`allTimeClicks` 5）、`curl -sI` 401。
   - 紅燈實驗三個（§11 表）；全套 `./gradlew check` 綠。
   - 本機 compose：三個 grep、`config` 合併 `true`／`false`、註冊 201。

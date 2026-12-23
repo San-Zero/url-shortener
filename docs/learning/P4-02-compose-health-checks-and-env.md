@@ -419,7 +419,7 @@ container 之間走 compose 網路，不需要 `ports:`；`ports:` 是在主機�
 
 ```bash
 # 修改前（導師實測，唯讀）：用區網 IP 連 Redis，沒有密碼
-timeout 3 bash -c 'exec 3<>/dev/tcp/192.168.50.40/6379; printf "PING\r\n" >&3; head -c 7 <&3'
+timeout 3 bash -c 'exec 3<>/dev/tcp/<lan-ip>/6379; printf "PING\r\n" >&3; head -c 7 <&3'
 +PONG
 # 修改後（學習者實測）
 bash: connect: Connection refused   → exit=1
