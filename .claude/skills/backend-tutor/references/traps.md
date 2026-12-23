@@ -421,7 +421,7 @@
   新增會大量打 login／register／`POST /api/urls` 的整合測試時，記得總量 < 50
   ⑥ ~~候選任務（未登記）~~ → **已登記為 P3.6-02（§F2@10-27）**：`RateLimitFilter:68` 的 `Retry-After` 用整數除法捨去 → 剩不到 1 秒時送 `Retry-After: 0`，client 立刻重試又 429。
   應無條件進位。`4d28691` 起的舊碼；與 P3.5-08 的 `EX 0` 同型（秒數捨去成 0）→ **P3.6-02 已修（`2762573`）**
-- **決策（2026-09-30，學習者拍板）：pgAdmin 密碼 `qqq123` 留在 git 歷史，不改寫。** 理由：只用於本機 pgAdmin、
+- **決策（2026-09-30，學習者拍板）：pgAdmin 密碼 `<pgadmin-password>` 留在 git 歷史，不改寫。** 理由：只用於本機 pgAdmin、
   學習者確認沒有重複使用、repo private；改寫會讓 46 個 commit hash 全變、兩個遠端分支 force push。
   原則：密碼進過 commit 就當外流，**輪替才是讓它失效的方法**；改寫歷史只留給無法輪替的內容（個資）
 - **health 語意（P3-05 課中定案，2026-10-09）：** DB、Redis **都不放進 liveness／readiness**（Boot 預設也只放 `livenessState`／`readinessState`，
