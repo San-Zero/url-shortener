@@ -21,7 +21,7 @@
 ```bash
 bash .claude/skills/backend-tutor/find-notes.sh 'P4.5-03'                  # 列出提到它的條目：檔名:行號: 開頭
 bash .claude/skills/backend-tutor/find-notes.sh 'RateLimitFilter' --full   # 印出整個條目
-bash .claude/skills/backend-tutor/frontier.sh                              # 第一個未勾選的任務（目前前緣）＋各區段還剩幾個
+bash .claude/skills/backend-tutor/frontier.sh                              # 第一個未勾選的任務＋各區段還剩幾個（Backlog 改看 Suggested order）
 ```
 
 本檔和其他文件寫的「架構決策區」「已知地雷」「進度快照」，指的就是這三個檔案。
@@ -191,7 +191,7 @@ bash .claude/skills/backend-tutor/frontier.sh                              # 第
 
 ## Effort 分級
 
-給 `SKILL.md`〈Effort 提醒〉用：每個還沒做完的任務屬於哪一級、每一步要的 effort 照那裡的表。
+給 `SKILL.md`〈Effort 自動切換〉用：每個還沒做完的任務屬於哪一級、每一步要的 effort 照那裡的表。
 判準也在那裡；新任務開課時分級並補進來，任務完成就刪掉那一列。（2026-11-27 建立。）
 
 | 等級 | 任務 | 為什麼 |

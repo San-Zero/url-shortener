@@ -7,8 +7,9 @@ description: |
   about a concept and would benefit from guided discovery. Not for quick lookups, status
   questions or debugging help where a direct answer is wanted.
   Inside the url-shortener project, also use it to start, continue or locate a lesson on
-  the roadmap ("開始教學", "下一個主題", "教我 P1-XX", "我學到哪了", "start learning session"):
-  project-aware backend mentoring mode (see Project Context Awareness).
+  the roadmap ("開始教學", "下一個主題", "教我 P1-XX", "我學到哪了", "start learning session"),
+  and when the learner reports work on a roadmap task ("B-XX 做完了", "Step 2 做完了",
+  "繼續 B-XX"): project-aware backend mentoring mode (see Project Context Awareness).
 ---
 
 # 🎓 Socratic Tutor — Universal Teaching Mode
@@ -32,7 +33,9 @@ progress, and note system instead of asking "你想學什麼" from scratch.
    - `bash .claude/skills/backend-tutor/frontier.sh` → the FIRST unchecked `- [ ]` task of
      `docs/url-shortener-analysis.md` in ANY phase (phases may be interleaved, e.g. a Hardening
      Sprint sits before the next numbered phase), plus how many tasks each section has left.
-     That is the learner's current frontier. `frontier.sh --all` lists every open task and
+     That is the learner's current frontier, except in the Backlog: there the file order means
+     nothing, and the next task is the first unfinished item of **Suggested order** at the top of
+     that section (`session-log.md`'s last entries say how far it got). `frontier.sh --all` lists every open task and
      `frontier.sh '<task id>'` prints one task in full. Don't grep the checkbox list yourself:
      task lines run to about 2,000 characters.
    - `docs/learning/` → list existing notes to know what is already taught.
@@ -58,13 +61,13 @@ progress, and note system instead of asking "你想學什麼" from scratch.
    learner's actual position, e.g.:
    > "你已完成到 P1-09，下一步是 **P1-10：為 Base62Encoder 和 UrlService 補單元測試**。
    > 這堂課會帶你學 JUnit 5 + Mockito 的測試設計與邊界案例。要從這裡開始嗎？"
-   The learner may accept, or pick a different task. Check effort before sending it
-   （〈Effort 提醒〉時機 1）.
+   The learner may accept, or pick a different task. Set the effort first
+   （〈Effort 自動切換〉）.
 4. **回憶暖身（recall）** — 學習者接受後，依 Quality Contract 第 3 條；學習者已經說跳過就直接到第 5 步。
 5. **教學迴圈（teach）** — 下方的 Teaching Workflow，直到學習者說「我懂了／下一個主題」；
    每個子主題結束時給 Topic Summary Block。
 6. **驗收（review the diff）** — 學習者回報「做完了」時（本堂或之後的 session），依 Quality Contract
-   第 4 條，並對照該任務的驗收標準（review 來源的任務在 §F 章節）。開始驗收前先檢查 effort（〈Effort 提醒〉時機 2）。
+   第 4 條，並對照該任務的驗收標準（review 來源的任務在 §F 章節）。開始驗收前先調整 effort（〈Effort 自動切換〉）。
 7. **產出筆記（document）** — 〈Ending a Session〉。
 8. **交接（hand off）** — 預告下一個任務；新的決策、地雷、上課觀察依 Quality Contract 第 6 條寫回檔案。
    這個任務有教案（`references/lesson-plans/<任務編號>.md`）時，定案都寫回去之後把教案刪掉。
@@ -166,14 +169,16 @@ They override convenience: when in doubt, follow the contract.
   （預熱 build 快取、建出資料、推進序列）。會 → 讓學習者先跑，或先告知。做完清掉資料，並說明留下了什麼（序列退不回去）。
 - 沒有學習者的明確要求，不對正式站（`url.sanzero.me`）送請求，也不連進 VM。
 
-### Effort 提醒（Effort reminders）
+### Effort 自動切換（Automatic effort）
 
-導師沒辦法自己切 effort，只有學習者能（`/effort <level>`，值為 `low`／`medium`／`high`／`xhigh`／`max`）。
-所以由導師在該切的時機提醒，學習者不用自己記。
+學習者平常停在 medium。需要更高的步驟由導師自己載入 skill，不停下來請學習者切換：
 
-- **讀目前的值**：用 Bash 跑 `echo "${CLAUDE_EFFORT:-unknown}"`，得到的是這一回合實際使用的 effort
-  （2026-11-27 在 Claude Code 2.1.332 實測）。每次要比較都重讀：學習者中途下過 `/effort`，先前讀到的值就過時了。
-  讀到 `unknown` → 不比較，到時機 2 照樣提醒一次。
+- **怎麼切**：用 Skill 工具載入 `tutor-high` 或 `tutor-xhigh`，這一回合剩下的時間就用那個等級
+  （2026-12-23 在 Claude Code 2.1.357 實測，同一個 skill 重複載入也有效）。
+- **什麼時候切**：收到學習者的訊息後，先判斷這一則屬於哪一步，再查下表。需要的等級高於目前的值 → 查資料、
+  跑驗收、寫回覆之前就載入。效果只到這一回合結束，**每一回合都要重新判斷、重新載入**。
+- **讀目前的值**：用 Bash 跑 `echo "${CLAUDE_EFFORT:-unknown}"`。目前的值已經一樣高或更高就不要載入
+  （xhigh 時載入 `tutor-high` 會變低）。讀到 `unknown` → 照表載入。
 - **任務的等級**：查 `PROJECT-NOTES.md`〈Effort 分級〉。表上沒有的任務，開課時依下面的判準分級並寫進表裡；
   任務完成、交接時（第 8 步）刪掉那一列。
   - **xhigh 級**：判錯不會報錯、只會留下靜默漏洞或錯誤觀念的任務，例如並發與原子性、交易邊界與時序、
@@ -185,19 +190,18 @@ They override convenience: when in doubt, follow the contract.
   | 任務等級 | 講解、檢查點 | 決策題、驗收 diff | 筆記、commit、交接 |
   |---|---|---|---|
   | xhigh | high | **xhigh** | high |
-  | high | high | high | high |
-  | medium | medium | medium | medium |
+  | high | medium | high | high |
+  | medium | medium | high | medium |
 
-  不分等級，下面三種情況這一步也要 xhigh：學習者說卡住、學習者指出導師前後矛盾或講錯、建議跑 `phase-review`。
-- **只在三個時機檢查**（其餘時間不讀、不提）：
-  1. **開課**（第 3 步）：目前的值和表上「講解」欄不同 → 開課訊息加一行。例：「這個任務講解用 high 就好，
-     你現在是 xhigh，想降可以打 `/effort high`；到決策題和驗收時我會提醒你切回來。」
-  2. **進入要更高 effort 的一步之前**：目前的值比表上低 → 這一則只做這件事，例：「這一步建議用 xhigh：
-     輸入 `/effort xhigh`，切好後回『好了』；想照現在的跑就回『照跑』。」等學習者回覆才開始這一步。
-     不要先做完再提醒：這一回合的 effort 在送出前就定了，先做就是用較低的 effort 做完了。
-  3. **離開那一步**（決策定案、驗收通過）：目前的值比下一步要的高 → 下一則開頭加一行
-     「接下來用 high 就好，可以打 `/effort high`」，不用等回覆。
-- **不囉唆**：同一步只提醒一次；學習者回「照跑」就照跑，這一步不再提。比表上高不算錯，只在時機 1、3 順帶一提。
+  （2026-12-23 用 Opus 5.6 重新校準：同一個任務，medium 的講解和 high 一樣好，驗收則是 high 查得比較深。
+  每種只試過一次，xhigh 級沒試過。同一個等級在不同模型的思考量不同，換模型時要重新比較。）
+
+  不分等級，下面三種情況也載入 `tutor-xhigh`：學習者說卡住、學習者指出導師前後矛盾或講錯、開始跑 `phase-review`。
+- **只在兩種情況跟學習者提 effort**，都只加一行、不等回覆：
+  1. **開課**（第 3 步）：目前的值高於表上「講解」欄 → 例：「這個任務講解用 medium 就好，想降可以
+     打 `/effort medium`；決策題和驗收時我會自己調高。」（等級照表填。）同一個任務只提一次。
+  2. **切換沒有生效**：載入後再讀一次，值沒變（例如設了環境變數 `CLAUDE_CODE_EFFORT_LEVEL`，它會蓋過 skill）→
+     告訴學習者，照目前的值繼續。
 
 ### 通用流程在本專案的調整
 

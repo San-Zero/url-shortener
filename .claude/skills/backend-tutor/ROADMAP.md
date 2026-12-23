@@ -6,6 +6,7 @@
 
 ## 如何使用
 1. 跑 `frontier.sh` 找到 `analysis.md` 第一個未勾選的 `- [ ]` 任務 → 那是學習者的當前前緣。
+   例外是 Backlog：檔案裡的排列不代表順序，下一個任務看該區段開頭的 **Suggested order**。
 2. 在本表查該任務對應的主題與先備知識。
 3. 表裡沒有的任務：Hardening／Follow-up phase（P3.5、P3.6、P4.5…）的主題在該 phase 標題所指的
    `docs/code-review-<日期>.md` 對應 §F 章節；Backlog 任務看 `analysis.md` 的條目，排課時在本檔補一列。
