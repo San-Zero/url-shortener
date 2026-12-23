@@ -22,29 +22,36 @@
 
 ## 架構
 
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 480}}}%%
+flowchart TB
+    client(["Client"]) --> nginx["nginx<br/>reverse proxy · sets X-Forwarded-For"]
+    nginx --> filters
+
+    subgraph boot["Spring Boot app"]
+        filters["Filters<br/>RequestId → RateLimit → JwtAuthentication"]
+        rest["interfaces<br/>REST controllers · GlobalExceptionHandler (RFC 9457)"]
+        services["application<br/>AuthService · UrlService · UserService<br/>AnalyticsService · ClickService (@Async)"]
+        domain["domain<br/>models: Url · User · ClickEvent · RefreshToken<br/>ports: repositories · UrlCache<br/>AccessTokenIssuer · AnonymousLinkQuota"]
+        adapters["infrastructure<br/>JPA adapters · RedisCacheService<br/>JwtTokenProvider · InMemoryAnonymousLinkQuota"]
+        filters --> rest --> services -->|"calls ports"| domain
+        adapters -.->|"implements ports"| domain
+    end
+
+    adapters --> pg[("PostgreSQL 16<br/>schema by Flyway")]
+    adapters --> redis[("Redis 7")]
+
+    classDef edge fill:#fde68a,stroke:#b45309,color:#1f2937
+    classDef service fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+    classDef core fill:#fecaca,stroke:#b91c1c,color:#1f2937
+    classDef data fill:#bbf7d0,stroke:#15803d,color:#1f2937
+    class nginx edge
+    class filters,rest,services,adapters service
+    class domain core
+    class pg,redis data
 ```
-client
-  │
-  ▼
-nginx            reverse proxy, the app's only entry point; passes the client IP as X-Forwarded-For
-  │
-  ▼
-filters          RequestIdFilter → RateLimitFilter → JwtAuthenticationFilter
-  │
-  ▼
-interfaces       REST controllers, GlobalExceptionHandler (RFC 9457)
-  │
-  ▼
-application      UrlService, UserService, AnalyticsService, ClickService (@Async)
-  │                transaction boundaries; reaches adapters only through ports
-  ▼
-domain           models: Url, User, ClickEvent, RedirectTarget
-                 ports:  UrlRepository, UserRepository, ClickEventRepository, UrlCache
-  ▲
-  │ implements the ports
-infrastructure   JPA adapters ───────► PostgreSQL 16 (schema by Flyway)
-                 RedisCacheService ──► Redis 7
-```
+
+實線是請求經過的路；虛線表示是 `infrastructure` 依賴 domain，不是反過來。交易邊界在 `application`，它只透過 port 使用 adapter。
 
 依賴方向是一個測試，不只是慣例：`ArchitectureTest`（ArchUnit）在 domain 依賴 Spring 或任何外層、或 `application` 依賴 `infrastructure` 時，會讓建置失敗。
 
@@ -64,19 +71,34 @@ infrastructure   JPA adapters ───────► PostgreSQL 16 (schema by 
 
 ## 部署
 
-線上服務跑在一台 AWS EC2 上，前面是 Cloudflare：
+線上服務跑在一台 AWS EC2（`t4g.small`、ARM、Docker Compose）上，前面是 Cloudflare。實線是請求，虛線是部署和備份：
 
 ```mermaid
-flowchart LR
-    user(["Browser / curl"]) -- "HTTPS" --> cf["Cloudflare<br/>TLS · DDoS protection"]
-    cf -- "HTTPS · Origin CA · Full (strict)" --> nginx
-    subgraph vm["AWS EC2 t4g.small (ARM) · Docker Compose"]
-        nginx["nginx<br/>real client IP from Cloudflare"] --> app["Spring Boot"]
+%%{init: {"flowchart": {"wrappingWidth": 480}}}%%
+flowchart TB
+    user(["Browser / curl"]) -->|HTTPS| cf["Cloudflare<br/>TLS · DDoS protection"]
+    cf -->|"HTTPS · Full (strict)"| nginx
+
+    subgraph vm["AWS EC2"]
+        nginx["nginx<br/>real client IP · routes by host"]
+        nginx -->|url-app.sanzero.me| fe["Frontend<br/>React, static files"]
+        nginx -->|url.sanzero.me| app["Spring Boot API"]
         app --> pg[("PostgreSQL")]
         app --> redis[("Redis")]
     end
-    ci["GitHub Actions<br/>ARM runner"] -- "sha-tagged image" --> ghcr[("GHCR")]
-    ghcr -.-> app
+
+    pg -.->|"backups + WAL"| r2[("Cloudflare R2")]
+    ci["GitHub Actions"] -.->|"push images"| ghcr[("GHCR")]
+    ghcr -.->|"manual deploy"| vm
+
+    classDef edge fill:#fde68a,stroke:#b45309,color:#1f2937
+    classDef service fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+    classDef data fill:#bbf7d0,stroke:#15803d,color:#1f2937
+    classDef delivery fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
+    class cf,nginx edge
+    class fe,app service
+    class pg,redis,r2 data
+    class ci,ghcr delivery
 ```
 
 - 瀏覽器的 TLS 由 Cloudflare 處理；機器的防火牆只讓 Cloudflare 的 IP 範圍連 443，所以沒有人能繞過它。

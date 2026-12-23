@@ -6,45 +6,64 @@ How the live service is built, deployed and operated: the API and short links at
 
 ## Topology
 
-```mermaid
-flowchart LR
-    user(["Browser / curl"])
-    cf["Cloudflare edge<br/>TLS for browsers · DDoS protection<br/>Always Use HTTPS (301)"]
-    user -- "HTTPS" --> cf
+**Requests and deploys.** Everything runs on one EC2 `t4g.small` (ARM, 2 GB) in AWS `ap-southeast-2` with an Elastic IP. Solid arrows are requests, dotted ones are deploys:
 
-    subgraph aws["AWS ap-southeast-2 · EC2 t4g.small (ARM, 2 GB) · Elastic IP"]
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 480}}}%%
+flowchart TB
+    user(["Browser / curl"]) -->|HTTPS| cf["Cloudflare edge<br/>TLS for browsers · DDoS protection<br/>Always Use HTTPS (301)"]
+    cf -->|"HTTPS :443 · Full (strict)"| sg
+
+    subgraph vm["EC2"]
         sg{{"Security group<br/>443 ← Cloudflare prefix list<br/>22 ← admin IP only"}}
-        nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto<br/>routes by Host"]
-        frontend["frontend<br/>nginx (non-root) + built app<br/>CSP · SPA fallback"]
-        app["Spring Boot app<br/>image pinned in docker-compose.versions.yaml"]
-        pg[("PostgreSQL 16 + pgBackRest<br/>image pinned in docker-compose.versions.yaml")]
-        redis[("Redis 7")]
-        timers["systemd timers<br/>backup 20:00 UTC · health every 30 min"]
-        sg --> nginx -- "url.sanzero.me<br/>HTTP :8080" --> app
-        nginx -- "url-app.sanzero.me<br/>HTTP :8080" --> frontend
-        app --> pg
-        app --> redis
+        nginx["nginx<br/>TLS with Cloudflare Origin CA<br/>realip · sets X-Forwarded-For/Proto · routes by Host"]
+        sg --> nginx
+        nginx -->|"url-app.sanzero.me<br/>HTTP :8080"| frontend["frontend<br/>nginx (non-root) + built app<br/>CSP · SPA fallback"]
+        nginx -->|"url.sanzero.me<br/>HTTP :8080"| app["Spring Boot app"]
+        app --> pg[("PostgreSQL 16")]
+        app --> redis[("Redis 7")]
     end
 
-    cf -- "HTTPS :443<br/>Full (strict)" --> sg
+    gha["GitHub Actions<br/>ubuntu-24.04-arm"] -.->|"push sha-&lt;short sha&gt;<br/>and latest"| ghcr[("GHCR<br/>url-shortener · url-shortener-frontend<br/>url-shortener-postgres")]
+    ghcr -.->|"docker pull, by digest"| vm
 
-    gha["GitHub Actions<br/>ubuntu-24.04-arm"]
-    ghcr[("GHCR<br/>url-shortener · url-shortener-frontend<br/>url-shortener-postgres")]
-    gha -- "push sha-&lt;short sha&gt;, latest" --> ghcr
-    ghcr -. "docker pull" .-> app
-    ghcr -. "docker pull" .-> frontend
+    classDef edge fill:#fde68a,stroke:#b45309,color:#1f2937
+    classDef service fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+    classDef data fill:#bbf7d0,stroke:#15803d,color:#1f2937
+    classDef delivery fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
+    class cf,sg,nginx edge
+    class frontend,app service
+    class pg,redis data
+    class gha,ghcr delivery
+```
 
-    repo[("R2 url-shortener-backup<br/>pgBackRest repo, encrypted")]
-    vault[("R2 url-shortener-vault<br/>copies · bucket lock 14 days")]
-    pg -- "WAL at least hourly<br/>full backup daily" --> repo
-    repo -. "rclone copy after each backup" .-> vault
+**Backups and monitoring.** The same instance, seen from its timers and from outside:
 
-    hc["Healthchecks.io<br/>daily-backup · vm-health · abuse-signals"]
-    sb["Google Safe Browsing<br/>Lookup API"]
-    ur["UptimeRobot<br/>HEAD /readyz · HEAD url-app /<br/>every 5 min"]
-    timers -- "pings" --> hc
-    timers -- "looks up both roots" --> sb
-    ur --> cf
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 480}}}%%
+flowchart TB
+    subgraph vm["EC2"]
+        pg[("PostgreSQL 16<br/>+ pgBackRest")]
+        timers["systemd timers<br/>backup 20:00 UTC · health every 30 min"]
+        timers -->|"start the backup,<br/>check WAL and links"| pg
+    end
+
+    pg -->|"WAL at least hourly<br/>full backup daily"| repo[("R2 url-shortener-backup<br/>pgBackRest repo, encrypted")]
+    repo -->|"rclone copy<br/>after each backup"| vault[("R2 url-shortener-vault<br/>copies · bucket lock 14 days")]
+
+    timers -->|"look up both roots"| sb["Google Safe Browsing<br/>Lookup API"]
+    timers -->|pings| hc["Healthchecks.io<br/>daily-backup · vm-health · abuse-signals"]
+    ur["UptimeRobot<br/>every 5 min"] -->|"HEAD /readyz<br/>HEAD url-app /"| cf["Cloudflare edge"]
+    cf --> vm
+
+    classDef edge fill:#fde68a,stroke:#b45309,color:#1f2937
+    classDef service fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+    classDef data fill:#bbf7d0,stroke:#15803d,color:#1f2937
+    classDef monitor fill:#fbcfe8,stroke:#be185d,color:#1f2937
+    class cf edge
+    class timers service
+    class pg,repo,vault data
+    class hc,sb,ur monitor
 ```
 
 | Layer | What it does | Where it is configured |
