@@ -208,7 +208,7 @@ There is a short outage on every deploy: one app instance, recreated in place. T
 Production first, then `main`:
 
 1. On the laptop, `git log -p -- docker-compose.versions.yaml` shows every deploy; take the `app:` or `frontend:` line from the change before the one you are rolling back. The frontend calls the API of the app it was built with: never roll the app back past `sha-2cef2e2` (the first deployed release with the refresh-token cookie and CORS for `url-app`) while the frontend runs — login on `url-app` would stop working. When in doubt, roll both back to a pair that was deployed together.
-2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead.
+2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead. Never roll the app back past the release that added `users.suspended_at` (V7) while any account is suspended: an older app ignores the column, and the account works again.
 3. The same day, make `main` agree: commit the same line on `dev` (`chore(deploy): roll back app to sha-OLDSHA`) and merge it as in step 3 of the deploy. Until then `main` is wrong about production, and a restore would bring back the release you just removed.
 
 ## Change nginx, compose or ops files
@@ -507,8 +507,8 @@ UPDATE refresh_tokens SET revoked_at = now() WHERE revoked_at IS NULL;   -- ever
 ```
 
 - The sequence: codes issued after the restore point are already out in the world.
-- The refresh tokens: those revoked after the restore point (logout, reuse detection, a locked account) are valid again. Revoking all of them costs one login per user; leaving them lets a stolen token work for up to 7 days.
-- Then **replay the whole takedown log** from the password manager, oldest first, done or not. [Take down a link](#take-down-a-link) and [Disable an account](#disable-an-account) can be repeated safely, so there is no need to work out which entries came after the restore point. Run only their SQL: skip `redis-cli DEL` and the `curl` (step 7 empties Redis) and *Disable an account* step 3 (the new `JWT_SECRET` has already ended every access token). Paste `BEGIN` and the `UPDATE … RETURNING` first, and `COMMIT` only after reading the rows.
+- The refresh tokens: those revoked after the restore point (logout, reuse detection, a suspended account) are valid again. Revoking all of them costs one login per user; leaving them lets a stolen token work for up to 7 days.
+- Then **replay the whole takedown log** from the password manager, oldest first, done or not. [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account) and [Lift a suspension](#lift-a-suspension) can be repeated safely, so there is no need to work out which entries came after the restore point. One exception: skip a *Disable an account* line whose account has a later *Lift a suspension* line — its step 2 would also deactivate the links created since — and run only the lift (no row → `ROLLBACK`, it was not suspended). Run only their SQL: skip `redis-cli DEL` and the `curl` (step 7 empties Redis). Paste `BEGIN` and the `UPDATE … RETURNING` first, and `COMMIT` only after reading the rows.
 
 **7. Empty Redis.** A fresh VM's Redis is empty already; after a lost volume on a surviving VM it still holds links as they were before the restore, for up to 12 hours. The command is the same either way:
 
@@ -798,11 +798,13 @@ Rehearsed on a throwaway local stack (2026-12-10): the query listed the three an
 
 ## Disable an account
 
-There is no admin API and no suspended state yet (B-25). To block an account — someone creating phishing links, for example — lock it and revoke its refresh tokens first, then deactivate every link it owns, and do both again once its last access token has expired. **Never `DELETE` the user row:** `urls.user_id` is `ON DELETE SET NULL`, so the links would lose their owner — they would keep redirecting, and nothing would show who created them.
+There is no admin API. To block an account — someone creating phishing links, for example — suspend it with SQL (`users.suspended_at`, B-25), then deactivate every link it owns. **Never `DELETE` the user row:** `urls.user_id` is `ON DELETE SET NULL`, so the links would lose their owner — they would keep redirecting, and nothing would show who created them.
 
-**First add a line to the takedown log** in the password manager: the UTC time, the email, the reason and this section's name. Mark it `done` when the last check passes. Write the line before you start: a takedown that was done but never written is lost when the database is restored to an earlier point, while one written but not finished is completed by the replay ([Restore production](#restore-production), step 6).
+A suspended account cannot do anything that needs a login, from the moment step 1 commits: the app checks `suspended_at` at login, at every refresh and at every use of an access token. Logging in with the right password answers `403` (`/problems/account-suspended`) and the site shows where to write; a wrong password answers the usual `401`, so nobody else learns that the account exists. It stops the account, not the person: they can still create anonymous links like anyone else.
 
-**1. Lock the account and revoke its refresh tokens.** Replace the password hash with a note. It does not look like BCrypt, so every login fails (the app logs `Encoded password does not look like BCrypt`), and the row records when and why. A refresh token gets new tokens without the password, so revoke them in the same transaction. Note the time: step 3 counts from here.
+**First add a line to the takedown log** in the password manager: the UTC time, the email, the reason and this section's name. Mark it `done` when the last check passes. Write the line before you start: a takedown that was done but never written is lost when the database is restored to an earlier point, while one written but not finished is completed by the replay ([Restore production](#restore-production), step 6). The log is also the only place that says why: the row keeps only the time.
+
+**1. Suspend the account and revoke its refresh tokens.** The check alone would block them only while the suspension lasts; a token that is not revoked works again once it is lifted.
 
 ```bash
 # VM
@@ -812,19 +814,19 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 
 ```sql
 BEGIN;
-UPDATE users SET password_hash = '!disabled YYYY-MM-DD REASON'   -- keep the '!disabled' prefix: steps 2 and 3 check it
+UPDATE users SET suspended_at = COALESCE(suspended_at, now())   -- run again, it keeps the first time
   WHERE email = lower('EMAIL')
-  RETURNING id, email;     -- exactly one row → go on; anything else → ROLLBACK
+  RETURNING id, email, suspended_at;     -- exactly one row → go on; anything else → ROLLBACK
 UPDATE refresh_tokens SET revoked_at = now()
   WHERE user_id = (SELECT id FROM users
-                    WHERE email = lower('EMAIL') AND password_hash LIKE '!disabled%')
-    AND revoked_at IS NULL;    -- UPDATE n: its active tokens; 0 is fine (no login in the last 7 days)
+                    WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL)
+    AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();   -- UPDATE n: its open logins; 0 is fine
 COMMIT;
 ```
 
-Its refresh tokens stop working at once. Access tokens issued before the lock keep working for up to 15 minutes (`jwt.expiration`): they are checked by signature and expiry only. The account still exists, so it can create links until they expire.
+**2. Deactivate all of its links and delete their cache keys.** Suspending does not touch links: they keep redirecting until this step. As with a single link, a cached link keeps redirecting until its entry expires. For a stolen account whose owner's own links are harmless, skip this step and take down only the harmful ones ([Take down a link](#take-down-a-link)): nothing here can tell them apart afterwards.
 
-**2. Deactivate all of its links and delete their cache keys.** As with a single link, a cached link keeps redirecting until its entry expires. The `UPDATE` touches only an account locked in step 1, so a misspelled email or a skipped step 1 changes nothing and prints `0`. Keep the placeholder inside the quotes: an unquoted placeholder that matches a column name (`WHERE user_id = USER_ID`) compares the column with itself and matches every row — in the rehearsal it deactivated every user's links. That is why this step finds the account by its quoted email, not by an id.
+The `UPDATE` touches only an account suspended in step 1, so a misspelled email or a skipped step 1 changes nothing and prints `0`. Keep the placeholder inside the quotes: an unquoted placeholder that matches a column name (`WHERE user_id = USER_ID`) compares the column with itself and matches every row — in a rehearsal it deactivated every user's links. That is why this step finds the account by its quoted email, not by an id.
 
 ```bash
 # VM, ~/url-shortener; replace EMAIL inside the SQL
@@ -832,25 +834,49 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 WITH d AS (
   UPDATE urls SET is_active = false
    WHERE user_id = (SELECT id FROM users
-                     WHERE email = lower('EMAIL') AND password_hash LIKE '!disabled%')
+                     WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL)
   RETURNING short_code, custom_alias
 )
 SELECT 'url:v2:' || short_code FROM d
 UNION ALL
 SELECT 'url:v2:' || custom_alias FROM d WHERE custom_alias IS NOT NULL;
 SQL
-wc -l < /tmp/disable-keys.txt     # cache keys: one per link plus one per alias; 0 → check the email and step 1
+wc -l < /tmp/disable-keys.txt     # cache keys: one per link plus one per alias; 0 → no links, or check the email and step 1
 xargs -r docker compose exec -T redis redis-cli DEL < /tmp/disable-keys.txt     # how many of them were cached
 curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/disable-keys.txt | cut -d: -f3)"   # 410
 ```
 
 It covers every link the account owns, already deactivated ones included, so running it again is harmless.
 
-**3. Fifteen minutes after step 1, run step 2 again, and the `refresh_tokens` `UPDATE` from step 1 on its own.** Step 2 catches the links created with an access token issued before the lock. The `UPDATE` catches a refresh that was in flight while step 1 ran: it can commit a new token after the `UPDATE` has read the table. It should print `UPDATE 0`. After that the account can do nothing: it cannot log in, its refresh tokens are revoked, and every access token it held has expired.
+### Lift a suspension
 
-When B-25 adds a suspended state, it replaces step 1.
+For an account suspended by mistake. If its password leaked, do not lift it: whoever has the password can log in again, and there is no password reset yet (B-47).
 
-Rehearsed on a throwaway PostgreSQL + Redis: step 2 deactivated the locked account's links (one with an alias) and deleted their keys, left another user's link and keys alone, and printed `0` for an unlocked account and for the unchanged placeholder; the second run caught a link added after the first. Rehearsed on the local stack (2026-11-18): after step 1, login returned `401` and the app logged the BCrypt warning; the first run of step 2 found 3 keys (two links and an alias), deleted 3, and all three codes returned `410`; a link created afterwards with the token from before the lock returned `302` until the second run (4 keys, 1 deleted), then `410`. The refresh-token part was rehearsed on a throwaway Compose stack (2026-11-26): for an account logged in twice, step 1 printed `UPDATE 2`; both of its refresh tokens then got `401`, another user's still got `200`, and logging in returned `401`; the unchanged placeholder and the step 3 rerun both printed `UPDATE 0`.
+**First add a line to the takedown log**, as above, with this section's name. The restore replays the log, so without this line it would suspend the account again.
+
+```bash
+# VM
+cd ~/url-shortener
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+```sql
+BEGIN;
+UPDATE refresh_tokens SET revoked_at = now()
+  WHERE user_id = (SELECT id FROM users
+                    WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL)
+    AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();   -- usually 0
+UPDATE users SET suspended_at = NULL
+  WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL
+  RETURNING id, email;     -- exactly one row → COMMIT; anything else → ROLLBACK
+COMMIT;
+```
+
+- The first `UPDATE` is not a repeat of step 1: a refresh in flight while step 1 ran can commit a new token that step 1 did not see. It was useless while the account was suspended and would work again now. No new token can appear during a suspension, so this one catches it.
+- The user logs in again with the same password. An access token from before the suspension also works again if fewer than 15 minutes (`jwt.expiration`) have passed since it was issued.
+- **Its links stay deactivated:** the rows do not say whether the owner or step 2 deactivated them.
+
+Rehearsed on the local stack (2026-12-25): after step 1 the access token issued before it, a refresh and a wrong password all got `401`, the right password `403`, while the links still returned `302`; step 2 listed two keys, one of them cached, and that link kept returning `302` until the `DEL`, then `410`. After lifting, the old refresh token still got `401`, logging in returned `200`, and the link stayed `410`. On a throwaway PostgreSQL: the unchanged placeholder and an account that was not suspended changed nothing, a repeated step 1 kept the first time, another user's tokens and links were left alone, and lifting revoked a token added after step 1.
 
 ## Logs
 
@@ -883,4 +909,4 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
 - **No destination screening:** links are not checked against threat intelligence (B-11). Registration is closed in production, but anonymous creation is on (P5-07): anyone can create a link, which lives at most 24 hours, within the per-address limit (29 a day) and the site-wide quota (120 in any 24 hours). A reported link is taken down by hand ([Take down a link](#take-down-a-link)).
 - **Logs stay in the containers:** recreating a container discards its logs, and nothing ships them elsewhere — the app's log starts at the last deploy.
-- **No admin tools:** taking down someone else's link or blocking an account is a manual procedure — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account). There is no suspended state (B-25).
+- **No admin tools:** taking down someone else's link or suspending an account is SQL by hand — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account).

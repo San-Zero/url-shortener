@@ -208,7 +208,7 @@ curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'conten
 先救正式環境，再讓 `main` 跟上：
 
 1. 在筆電上跑 `git log -p -- docker-compose.versions.yaml`，每次部署都在裡面；拿要退掉的那一版之前那次改動的 `app:` 或 `frontend:` 那一行。前端呼叫的是和它一起 build 的那版 app 的 API：前端在跑的時候，app 絕不要退到 `sha-2cef2e2` 之前（它是第一個上線、帶 refresh token cookie 和 `url-app` CORS 的版本）——否則 `url-app` 上無法登入。不確定時，兩行一起退到曾經一起部署過的那一組。
-2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。
+2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。只要還有帳號被停權，app 絕不要退到加入 `users.suspended_at`（V7）之前的版本：舊版不認得這個欄位，被停權的帳號會恢復可用。
 3. 當天就讓 `main` 跟上：在 `dev` commit 同一行（`chore(deploy): roll back app to sha-OLDSHA`），照部署第 3 步合併。在那之前，`main` 記錄的版本是錯的，這時候還原，會把剛退掉的那一版又裝回來。
 
 ## 改了 nginx、compose 或 ops 檔
@@ -507,8 +507,8 @@ UPDATE refresh_tokens SET revoked_at = now() WHERE revoked_at IS NULL;   -- 所�
 ```
 
 - 序列：還原點之後發出去的短碼已經流傳在外。
-- refresh token：還原點之後被撤銷的（登出、重複使用偵測、被鎖的帳號）又變回有效。全部撤銷的代價是每個人重新登入一次；不撤銷的話，被偷的 token 最長能用 7 天。
-- 接著**重放整份下架紀錄**（密碼管理器裡），從最舊的開始，不管有沒有標 done。[下架一條連結](#下架一條連結)和[停用帳號](#停用帳號)重複執行都安全，所以不必判斷哪幾筆在還原點之後。只跑它們的 SQL：略過 `redis-cli DEL` 和 `curl`（第 7 步會清空 Redis），也略過〈停用帳號〉的第 3 步（新的 `JWT_SECRET` 已經讓所有 access token 失效）。先貼 `BEGIN` 和 `UPDATE … RETURNING`，看過回傳的資料列再 `COMMIT`。
+- refresh token：還原點之後被撤銷的（登出、重複使用偵測、被停權的帳號）又變回有效。全部撤銷的代價是每個人重新登入一次；不撤銷的話，被偷的 token 最長能用 7 天。
+- 接著**重放整份下架紀錄**（密碼管理器裡），從最舊的開始，不管有沒有標 done。[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)和[解除停權](#解除停權)重複執行都安全，所以不必判斷哪幾筆在還原點之後。唯一的例外：同一個帳號後面還有〈解除停權〉的話，略過前面那筆〈停用帳號〉（它的第 2 步會連解除之後新建的連結也停用），只跑解除那一筆（沒有回傳任何一列 → `ROLLBACK`，代表它沒有被停權）。只跑它們的 SQL：略過 `redis-cli DEL` 和 `curl`（第 7 步會清空 Redis）。先貼 `BEGIN` 和 `UPDATE … RETURNING`，看過回傳的資料列再 `COMMIT`。
 
 **7. 清空 Redis。** 新 VM 的 Redis 本來就是空的；VM 還在、只有 volume 消失時，Redis 裡還留著還原之前的連結，最長 12 小時。兩種情況都跑同一個指令：
 
@@ -798,11 +798,13 @@ docker compose logs nginx --no-log-prefix | grep 'rid=REQUEST_ID'               
 
 ## 停用帳號
 
-沒有管理員 API，也還沒有「停權」狀態（B-25）。要封鎖一個帳號（例如有人在大量建立釣魚連結），先鎖住帳號並作廢他的 refresh token，再停用他所有的連結，等他手上最後一顆 access token 過期後，這兩件事都再做一次。**不要 `DELETE` 帳號那一列：** `urls.user_id` 是 `ON DELETE SET NULL`，他的連結會失去擁有者——照常轉址，而且再也查不出是誰建的。
+沒有管理員 API。要封鎖一個帳號（例如有人在大量建立釣魚連結），用 SQL 把它停權（`users.suspended_at`，B-25），再停用他所有的連結。**不要 `DELETE` 帳號那一列：** `urls.user_id` 是 `ON DELETE SET NULL`，他的連結會失去擁有者——照常轉址，而且再也查不出是誰建的。
 
-**先在密碼管理器的下架紀錄寫一行**：UTC 時間、email、原因、這一節的名稱。最後一項檢查通過後標上 `done`。動手之前就要先寫：做了但沒寫下來的下架，資料庫還原到更早的時間點時就會遺失；寫了但沒做完的，會在還原的重放步驟補完（[還原正式環境](#還原正式環境)第 6 步）。
+第 1 步 commit 之後，被停權的帳號立刻不能做任何需要登入的事：登入、每次換新 token、每次使用 access token，app 都會檢查 `suspended_at`。用正確的密碼登入會得到 `403`（`/problems/account-suspended`），網站會顯示可以寫信到哪裡；密碼錯誤則和平常一樣是 `401`，所以別人查不出這個帳號存在。停權擋的是帳號，不是人：他仍然可以像任何人一樣建立匿名連結。
 
-**1. 鎖住帳號，並作廢他的 refresh token。** 把密碼 hash 換成一段說明。它看起來不像 BCrypt，所以每次登入都會失敗（app 會記一行 `Encoded password does not look like BCrypt`），這一列也記下了何時、為什麼被封鎖。refresh token 不需要密碼就能換到新的 token，所以在同一個交易裡把它們作廢。記下現在的時間：第 3 步從這裡開始算。
+**先在密碼管理器的下架紀錄寫一行**：UTC 時間、email、原因、這一節的名稱。最後一項檢查通過後標上 `done`。動手之前就要先寫：做了但沒寫下來的下架，資料庫還原到更早的時間點時就會遺失；寫了但沒做完的，會在還原的重放步驟補完（[還原正式環境](#還原正式環境)第 6 步）。原因也只記在這裡：資料庫那一列只有時間。
+
+**1. 把帳號停權，並作廢他的 refresh token。** 只靠檢查，擋得住的只有停權期間；沒作廢的 token，解除停權後又能用。
 
 ```bash
 # VM
@@ -812,19 +814,19 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 
 ```sql
 BEGIN;
-UPDATE users SET password_hash = '!disabled YYYY-MM-DD 原因'   -- 開頭的 '!disabled' 要留著：第 2、3 步會檢查它
+UPDATE users SET suspended_at = COALESCE(suspended_at, now())   -- 重跑時保留第一次的時間
   WHERE email = lower('EMAIL')
-  RETURNING id, email;     -- 剛好一列 → 繼續；其他情況 → ROLLBACK
+  RETURNING id, email, suspended_at;     -- 剛好一列 → 繼續；其他情況 → ROLLBACK
 UPDATE refresh_tokens SET revoked_at = now()
   WHERE user_id = (SELECT id FROM users
-                    WHERE email = lower('EMAIL') AND password_hash LIKE '!disabled%')
-    AND revoked_at IS NULL;    -- UPDATE n：他還有效的 token 數；0 也正常（7 天內沒登入過）
+                    WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL)
+    AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();   -- UPDATE n：他還有效的登入數；0 也正常
 COMMIT;
 ```
 
-他的 refresh token 立刻失效。鎖住之前發出的 access token 最多還能用 15 分鐘（`jwt.expiration`），因為驗證只看簽章和到期時間。帳號也還在，所以 access token 過期前他還能建立連結。
+**2. 停用他所有的連結，刪掉快取 key。** 停權不會動到連結：做完這一步之前，它們照常轉址。和下架單一連結一樣：已經被快取的連結會繼續轉址，直到快取過期。如果是帳號被盜、本人原有的連結沒有問題，就跳過這一步，只下架有害的那幾條（[下架一條連結](#下架一條連結)）：全部停用之後，就分不出哪些是本人的了。
 
-**2. 停用他所有的連結，刪掉快取 key。** 和下架單一連結一樣：已經被快取的連結會繼續轉址，直到快取過期。`UPDATE` 只會動到第 1 步鎖住的帳號，所以 email 打錯、或跳過了第 1 步，什麼都不會改，印出 `0`。佔位字要留在引號裡：沒加引號、又剛好和欄位同名的佔位字（`WHERE user_id = USER_ID`）會變成「欄位等於自己」，每一列都符合——演練時它停用了所有人的連結。所以這一步用加了引號的 email 找帳號，不用 id。
+`UPDATE` 只會動到第 1 步停權的帳號，所以 email 打錯、或跳過了第 1 步，什麼都不會改，印出 `0`。佔位字要留在引號裡：沒加引號、又剛好和欄位同名的佔位字（`WHERE user_id = USER_ID`）會變成「欄位等於自己」，每一列都符合——有一次演練時，它停用了所有人的連結。所以這一步用加了引號的 email 找帳號，不用 id。
 
 ```bash
 # VM，~/url-shortener；把 SQL 裡的 EMAIL 換掉
@@ -832,25 +834,49 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 WITH d AS (
   UPDATE urls SET is_active = false
    WHERE user_id = (SELECT id FROM users
-                     WHERE email = lower('EMAIL') AND password_hash LIKE '!disabled%')
+                     WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL)
   RETURNING short_code, custom_alias
 )
 SELECT 'url:v2:' || short_code FROM d
 UNION ALL
 SELECT 'url:v2:' || custom_alias FROM d WHERE custom_alias IS NOT NULL;
 SQL
-wc -l < /tmp/disable-keys.txt     # 快取 key 數：每條連結一個，有 alias 再多一個；0 → 檢查 email 和第 1 步
+wc -l < /tmp/disable-keys.txt     # 快取 key 數：每條連結一個，有 alias 再多一個；0 → 他沒有連結，或檢查 email 和第 1 步
 xargs -r docker compose exec -T redis redis-cli DEL < /tmp/disable-keys.txt     # 其中有幾個真的在快取裡
 curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/disable-keys.txt | cut -d: -f3)"   # 410
 ```
 
 它涵蓋這個帳號的每一條連結（包括已經停用的），所以重跑沒有副作用。
 
-**3. 第 1 步滿 15 分鐘後，再跑一次第 2 步，並單獨再跑一次第 1 步裡 `refresh_tokens` 的那句 `UPDATE`。** 第 2 步會掃到他用「鎖住之前拿到的 access token」建立的連結。那句 `UPDATE` 則是補抓第 1 步執行時正在進行的換新：它可能在 `UPDATE` 讀過這張表之後，才 commit 一張新的 token。這次應該印出 `UPDATE 0`。之後這個帳號什麼都做不了：不能登入，refresh token 都已作廢，手上的 access token 也全部過期了。
+### 解除停權
 
-B-25 加入停權狀態之後，第 1 步會換成設定停權。
+用在停錯的帳號。如果是密碼外洩，不要解除：拿到密碼的人又能登入，而現在還沒有重設密碼的功能（B-47）。
 
-已經在臨時的 PostgreSQL＋Redis 演練過：第 2 步停用了被鎖帳號的連結（其中一條有 alias）並刪掉它們的 key，另一個使用者的連結和 key 都沒動到；帳號沒鎖、或佔位字沒換時都印出 `0`；第二次執行掃到了第一次之後才新增的連結。也在本機 stack 演練過（2026-11-18）：第 1 步之後登入回 `401`，app 記下了 BCrypt 的警告；第一次跑第 2 步找到 3 個 key（兩條連結＋一個 alias）、刪掉 3 個，三個 code 都回 `410`；之後用鎖住前拿到的 token 建的連結回 `302`，直到第二次執行（4 個 key、刪掉 1 個）後變成 `410`。作廢 refresh token 的部分在臨時的 Compose stack 演練過（2026-11-26）：一個登入過兩次的帳號，第 1 步印出 `UPDATE 2`；之後它的兩個 refresh token 都回 `401`，另一個使用者的仍回 `200`，登入也回 `401`；佔位字沒換、以及第 3 步重跑，都印出 `UPDATE 0`。
+**先在下架紀錄寫一行**，寫法同上，註明這一節的名稱。還原時會重放這份紀錄，少了這一行，帳號會再被停權一次。
+
+```bash
+# VM
+cd ~/url-shortener
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+```sql
+BEGIN;
+UPDATE refresh_tokens SET revoked_at = now()
+  WHERE user_id = (SELECT id FROM users
+                    WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL)
+    AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();   -- 通常是 0
+UPDATE users SET suspended_at = NULL
+  WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL
+  RETURNING id, email;     -- 剛好一列 → COMMIT；其他情況 → ROLLBACK
+COMMIT;
+```
+
+- 第一句 `UPDATE` 不是重複第 1 步：第 1 步執行時正在進行的換新，可能 commit 一張第 1 步沒看到的新 token。它在停權期間沒有用，現在卻又能用了。停權期間不會產生新的 token，所以這一次補得到。
+- 使用者用原本的密碼重新登入。停權前發出的 access token，如果離發出還不到 15 分鐘（`jwt.expiration`），也會恢復有效。
+- **他的連結仍然是停用的：** 資料庫沒有記錄是本人停用的，還是第 2 步停用的。
+
+已在本機 stack 演練過（2026-12-25）：第 1 步之後，停權前發出的 access token、換新 token、錯誤的密碼都得到 `401`，正確的密碼得到 `403`，連結仍然回 `302`；第 2 步列出兩個 key，其中一個在快取裡，那條連結在 `DEL` 之前還是 `302`，之後變成 `410`。解除停權後，舊的 refresh token 仍然是 `401`，重新登入回 `200`，連結維持 `410`。另外在臨時的 PostgreSQL 上演練過：佔位字沒換、或帳號沒有被停權時，什麼都不會改；重跑第 1 步會保留第一次的時間；別的使用者的 token 和連結都沒動到；第 1 步之後才加入的 token，在解除停權時被作廢。
 
 ## Log
 
@@ -883,4 +909,4 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **只有一個 instance：** 每次部署、重開機都會短暫中斷；限流額度存在記憶體裡（B-02）。
 - **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。正式站的註冊是關的，但匿名建立是開的（P5-07）：任何人都能建立連結，最多存活 24 小時，受每個位址的上限（一天 29 條）和全站額度（任何 24 小時 120 條）限制。被檢舉的連結靠人工下架（[下架一條連結](#下架一條連結)）。
 - **log 只存在容器裡：** 容器重建時，它的 log 就跟著消失，也沒有把 log 送到別處——app 的 log 從上一次部署才開始。
-- **沒有管理工具：** 下架別人的連結、封鎖帳號都只能手動操作——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。還沒有停權狀態（B-25）。
+- **沒有管理工具：** 下架別人的連結、把帳號停權，都要手動下 SQL——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。
