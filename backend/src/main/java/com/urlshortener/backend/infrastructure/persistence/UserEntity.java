@@ -26,4 +26,7 @@ public class UserEntity {
 
     @Column(name = "created_at", nullable = false)
     private ZonedDateTime createdAt;
+
+    @Column(name = "suspended_at")
+    private ZonedDateTime suspendedAt;
 }

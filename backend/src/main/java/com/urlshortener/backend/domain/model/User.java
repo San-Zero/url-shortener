@@ -16,4 +16,9 @@ public class User {
     private String email;
     private String passwordHash;
     private ZonedDateTime createdAt;
+    private ZonedDateTime suspendedAt;
+
+    public boolean isSuspended() {
+        return suspendedAt != null;
+    }
 }
