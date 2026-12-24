@@ -11,6 +11,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2  # check-migrations.sh 要跟 HEAD^1 比；預設的 1 沒有 parent
+      - name: Check database migration
+        run: scripts/check-migrations.sh
       - name: Install JDK environment
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
