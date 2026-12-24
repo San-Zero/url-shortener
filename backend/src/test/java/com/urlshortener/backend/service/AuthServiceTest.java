@@ -236,6 +236,41 @@ public class AuthServiceTest {
     }
 
     @Test
+    void refresh_shouldIssueNothing_whenUserIsSuspended() throws Exception {
+        String raw = "raw-token";
+        String hash = sha256Hex(raw);
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        UUID familyId = UUID.randomUUID();
+        ZonedDateTime originalExpiry = ZonedDateTime.parse("2026-10-08T00:00:00Z");
+        RefreshToken old = RefreshToken.builder()
+                .id(10L)
+                .tokenHash(hash)
+                .userId(1L)
+                .familyId(familyId)
+                .expiresAt(originalExpiry)
+                .createdAt(now.minusDays(3))
+                .usedAt(now)
+                .build();
+        User suspendedUser = User.builder()
+                .id(1L)
+                .email("test@test.com")
+                .createdAt(now.minusDays(4))
+                .suspendedAt(now)
+                .build();
+
+        when(mockRefreshTokenRepository.markUsed(hash, now)).thenReturn(1);
+        when(mockRefreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(old));
+        when(mockUserService.findById(1L)).thenReturn(Optional.of(suspendedUser));
+
+        assertThatThrownBy(() -> authService.refresh(raw))
+                .isInstanceOf(InvalidRefreshTokenException.class)
+                .hasMessageContaining("Refresh token is invalid, expired, or revoked.");
+
+        verify(mockRefreshTokenRepository, never()).save(any());
+        verifyNoInteractions(mockAccessTokenIssuer);
+    }
+
+    @Test
     void refresh_shouldRevokeTheWholeFamily_whenUsedTokenIsPresentedAgain() throws Exception {
         String raw = "replayed-token";
         String hash = sha256Hex(raw);

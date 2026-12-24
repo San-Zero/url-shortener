@@ -26,8 +26,11 @@
 - [ ] **上線後重估「本機碰不到」的輸入**（§F1–F3@11-09）：對每個公開端點問「攻擊者能控制哪個維度」——位址數量（IPv6 一個 /64 ＝ 2⁶⁴ 個 per-IP 身分）、
       header 長度（nginx 約 8 KB 才擋）、每請求寫入的 bytes；有上限的 queue／map 只限筆數不限大小。輸入上限要對齊**回應**路徑的下游（nginx `proxy_buffer_size`、Tomcat header 上限、`Location` 的百分比編碼）
 - [ ] **文件裡的指令真的跑過**（§F5@11-09、B-18）：README／runbook 的範例逐條執行（保留字、HTTP method、狀態碼）；同一類錯誤第二次出現就改成可執行的腳本
-- [ ] **規則檔對照 repo**：`CLAUDE.md` 與 `.claude/skills/**` 寫到的路徑、指令、版本、服務清單，逐項對照現況（`git ls-files`、兩個 compose 檔、
+- [ ] **規則檔對照 repo**：`CLAUDE.md`、`.claude/rules/**` 與 `.claude/skills/**` 寫到的路徑、指令、版本、服務清單，逐項對照現況（`git ls-files`、兩個 compose 檔、
       `ci.yml`、`build.gradle.kts`）。過時的直接改掉（這些檔不在 `backend/src`）；兩個規則檔說法不同、而且牽涉禁止事項時，列進報告讓學習者決定
+- [ ] **規則的觸發路徑還有效**：檔案改名或搬走後，`.claude/rules/*.md` 的 `paths` 對不到檔案，規則就不再載入，也不報錯。下面的指令要沒有輸出；
+      再看這個 phase 新增的檔案（`git diff --name-only --diff-filter=A <上次 review 的 commit> HEAD`）有沒有該進某份規則卻對不到的
+      `for f in .claude/rules/*.md; do sed -n 's/^  - "\(.*\)"$/\1/p' "$f" | while read -r p; do [ -n "$(git ls-files ":(glob)$p")" ] || echo "$f: $p"; done; done`
 - [ ] **依賴支援期與更新機制**（§F4@11-09）：框架版本是否仍在 OSS 支援期（endoflife.date）、離最新 patch 多遠；Dependabot 是否涵蓋 build 工具、每個 Dockerfile 的 base image、GitHub Actions
 - [ ] **身分查不到時的方向**（§F1@11-15）：每個「principal → 使用者」的查詢（`findByEmail`…），查不到時是拒絕還是繼續（`orElse(null)`）；同一個查詢的所有呼叫點方向要一致。
       順便查測試有沒有靠「不存在的使用者」建資料——那代表某條路徑 fail open
@@ -41,7 +44,7 @@
       同一個視窗若 runbook 已經補償（`deploy.md` 的 *Disable an account* 第 3 步），代表團隊知道、程式碼沒補
 - [ ] **偵測型機制有沒有訊號**（§F3@12-01）：每個「偵測到壞事 → 自動處置」的程式（reuse 偵測、限流、`registration-closed`），處置之外有沒有一行 log 或 counter 讓人知道它發生過；
       問「使用者說他被登出了，營運者查得到原因嗎」。同時查 log 不含 token、雜湊等祕密
-- [ ] **換機制後 grep 舊名字**（§F5@12-01）：每個被取代的機制（環境變數、檔案、指令），`rg` 它的舊名字，確認 `CLAUDE.md`、`decisions.md`、`analysis.md`、README、runbook 只剩「歷史說明」；
+- [ ] **換機制後 grep 舊名字**（§F5@12-01）：每個被取代的機制（環境變數、檔案、指令），`rg` 它的舊名字，確認 `CLAUDE.md`、`.claude/rules/`、`decisions.md`、`analysis.md`、README、runbook 只剩「歷史說明」；
       文件自己的規則也要和自己的步驟對照（§F4@12-01：「絕不放到 VM」vs 步驟把它放在 `/dev/shm`）
 - [ ] **runbook 的觸發條件有沒有訊號來源**（§F1@12-20）：runbook 或任務描述裡每個「發生 X 就做 Y」（升級、關閉功能、下架、輪替），回答「X 在哪裡產生、怎麼送到人的 email、能活多久」。
       只存在 log 裡的不算（重建容器就沒了、沒有人讀）；外部的人要回報的，網站上要找得到管道

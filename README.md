@@ -22,29 +22,36 @@ A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise back
 
 ## Architecture
 
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 480}}}%%
+flowchart TB
+    client(["Client"]) --> nginx["nginx<br/>reverse proxy · sets X-Forwarded-For"]
+    nginx --> filters
+
+    subgraph boot["Spring Boot app"]
+        filters["Filters<br/>RequestId → RateLimit → JwtAuthentication"]
+        rest["interfaces<br/>REST controllers · GlobalExceptionHandler (RFC 9457)"]
+        services["application<br/>AuthService · UrlService · UserService<br/>AnalyticsService · ClickService (@Async)"]
+        domain["domain<br/>models: Url · User · ClickEvent · RefreshToken<br/>ports: repositories · UrlCache<br/>AccessTokenIssuer · AnonymousLinkQuota"]
+        adapters["infrastructure<br/>JPA adapters · RedisCacheService<br/>JwtTokenProvider · InMemoryAnonymousLinkQuota"]
+        filters --> rest --> services -->|"calls ports"| domain
+        adapters -.->|"implements ports"| domain
+    end
+
+    adapters --> pg[("PostgreSQL 16<br/>schema by Flyway")]
+    adapters --> redis[("Redis 7")]
+
+    classDef edge fill:#fde68a,stroke:#b45309,color:#1f2937
+    classDef service fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+    classDef core fill:#fecaca,stroke:#b91c1c,color:#1f2937
+    classDef data fill:#bbf7d0,stroke:#15803d,color:#1f2937
+    class nginx edge
+    class filters,rest,services,adapters service
+    class domain core
+    class pg,redis data
 ```
-client
-  │
-  ▼
-nginx            reverse proxy, the app's only entry point; passes the client IP as X-Forwarded-For
-  │
-  ▼
-filters          RequestIdFilter → RateLimitFilter → JwtAuthenticationFilter
-  │
-  ▼
-interfaces       REST controllers, GlobalExceptionHandler (RFC 9457)
-  │
-  ▼
-application      UrlService, UserService, AnalyticsService, ClickService (@Async)
-  │                transaction boundaries; reaches adapters only through ports
-  ▼
-domain           models: Url, User, ClickEvent, RedirectTarget
-                 ports:  UrlRepository, UserRepository, ClickEventRepository, UrlCache
-  ▲
-  │ implements the ports
-infrastructure   JPA adapters ───────► PostgreSQL 16 (schema by Flyway)
-                 RedisCacheService ──► Redis 7
-```
+
+Solid arrows follow a request; the dotted one shows that `infrastructure` depends on the domain, not the other way round. Transaction boundaries live in `application`, which reaches adapters only through ports.
 
 The dependency direction is a test, not a convention: `ArchitectureTest` (ArchUnit) fails the build if the domain depends on Spring or on any outer layer, or if `application` depends on `infrastructure`.
 
@@ -64,19 +71,34 @@ The dependency direction is a test, not a convention: `ArchitectureTest` (ArchUn
 
 ## Deployment
 
-The live service runs on one AWS EC2 instance behind Cloudflare:
+The live service runs on one AWS EC2 instance (`t4g.small`, ARM, Docker Compose) behind Cloudflare. Solid arrows are requests; dotted ones are deploys and backups:
 
 ```mermaid
-flowchart LR
-    user(["Browser / curl"]) -- "HTTPS" --> cf["Cloudflare<br/>TLS · DDoS protection"]
-    cf -- "HTTPS · Origin CA · Full (strict)" --> nginx
-    subgraph vm["AWS EC2 t4g.small (ARM) · Docker Compose"]
-        nginx["nginx<br/>real client IP from Cloudflare"] --> app["Spring Boot"]
+%%{init: {"flowchart": {"wrappingWidth": 480}}}%%
+flowchart TB
+    user(["Browser / curl"]) -->|HTTPS| cf["Cloudflare<br/>TLS · DDoS protection"]
+    cf -->|"HTTPS · Full (strict)"| nginx
+
+    subgraph vm["AWS EC2"]
+        nginx["nginx<br/>real client IP · routes by host"]
+        nginx -->|url-app.sanzero.me| fe["Frontend<br/>React, static files"]
+        nginx -->|url.sanzero.me| app["Spring Boot API"]
         app --> pg[("PostgreSQL")]
         app --> redis[("Redis")]
     end
-    ci["GitHub Actions<br/>ARM runner"] -- "sha-tagged image" --> ghcr[("GHCR")]
-    ghcr -.-> app
+
+    pg -.->|"backups + WAL"| r2[("Cloudflare R2")]
+    ci["GitHub Actions"] -.->|"push images"| ghcr[("GHCR")]
+    ghcr -.->|"manual deploy"| vm
+
+    classDef edge fill:#fde68a,stroke:#b45309,color:#1f2937
+    classDef service fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+    classDef data fill:#bbf7d0,stroke:#15803d,color:#1f2937
+    classDef delivery fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
+    class cf,nginx edge
+    class fe,app service
+    class pg,redis,r2 data
+    class ci,ghcr delivery
 ```
 
 - Cloudflare terminates TLS for browsers; the instance's firewall accepts port 443 only from Cloudflare's IP ranges, so nobody can bypass it.

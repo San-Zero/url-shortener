@@ -18,6 +18,7 @@ import java.time.ZonedDateTime;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -99,7 +100,11 @@ public class AuthService {
 
         // 幾乎不會發生：refresh_tokens.user_id 設了 ON DELETE CASCADE，刪除帳號時券會一起被刪，上面的 markUsed 早就回 0。
         // 仍然回和其他換新失敗一樣的 401：對外只有一種錯誤類型，呼叫者分辨不出「這張券曾經是真的」。
-        User user = userService.findById(old.getUserId()).orElseThrow(InvalidRefreshTokenException::new);
+        // 被停權也走這裡：前端只把這種 401 當成登出。
+        User user = userService
+                .findById(old.getUserId())
+                .filter(Predicate.not(User::isSuspended))
+                .orElseThrow(InvalidRefreshTokenException::new);
 
         return issueTokenPair(user, old.getFamilyId(), old.getExpiresAt(), now);
     }

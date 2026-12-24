@@ -90,6 +90,13 @@ public class AuthController {
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
                             schema = @Schema(implementation = ProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "403",
+            description = "密碼正確，但帳號已被停權",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @Parameter(
             name = CSRF_HEADER,
             in = ParameterIn.HEADER,
@@ -152,7 +159,7 @@ public class AuthController {
                                     "refresh token 放在 `__Host-refresh_token` cookie（HttpOnly、Secure、SameSite=Strict、Path=/），JavaScript 讀不到；只有 refresh 和 logout 會讀它。Max-Age 是這次登入剩下的時間，換新不會延長。"))
     @ApiResponse(
             responseCode = "401",
-            description = "沒帶 refresh token cookie，token 無效、過期、已作廢，或缺少 `X-CSRF-Protection` header",
+            description = "沒帶 refresh token cookie，token 無效、過期、已作廢，帳號已被停權，或缺少 `X-CSRF-Protection` header",
             content =
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,

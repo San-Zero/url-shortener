@@ -28,7 +28,7 @@ description: |
 
 ## Startup Procedure（照順序）
 
-1. 讀 `CLAUDE.md` → `.claude/skills/backend-tutor/PROJECT-NOTES.md` → `.claude/skills/backend-tutor/references/traps.md` 的「仍然有效」一節（已知地雷，避免重複報；「已修」與第三節不用整節讀，查到相關區域時用 `find-notes.sh`）
+1. 讀 `CLAUDE.md` 與**全部** `.claude/rules/*.md`（規則只在打開對應檔案時才自動載入，審查要一次讀完）→ `.claude/skills/backend-tutor/PROJECT-NOTES.md` → `.claude/skills/backend-tutor/references/traps.md` 的「仍然有效」一節（已知地雷，避免重複報；「已修」與第三節不用整節讀，查到相關區域時用 `find-notes.sh`）
    → 最新一份 `docs/code-review-*.md`（格式範本＋前次 findings 是否已修）
    → `docs/url-shortener-analysis.md`（確認哪個 phase 剛結束、哪些 checkbox 已勾）
 2. `git log --oneline <上次 review 日期>..HEAD` 圈出本次審查範圍（新增／修改了什麼）

@@ -9,7 +9,11 @@ import { describeFailure, fieldFailure, type FormFailure } from "../shared/formF
 import { useCountdown } from "../shared/useCountdown";
 import { checkEmail, checkPassword } from "./validation";
 
-const KNOWN_TYPES = { "/problems/invalid-credentials": "Wrong email or password." };
+const KNOWN_TYPES = {
+  "/problems/invalid-credentials": "Wrong email or password.",
+  "/problems/account-suspended":
+    "This account has been suspended. If you think this is a mistake, write to abuse@sanzero.me.",
+};
 const FIELDS = ["email", "password"];
 
 export function LoginPage() {
