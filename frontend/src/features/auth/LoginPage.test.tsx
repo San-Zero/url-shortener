@@ -109,6 +109,23 @@ describe("after a failed login", () => {
     expect(alerts()).toEqual(["Wrong email or password."]);
   });
 
+  test("tells a suspended user why, and where to write if it is a mistake", async () => {
+    api.login.mockResolvedValue(
+      failure({
+        status: 403,
+        type: "/problems/account-suspended",
+        detail: "This account has been suspended.",
+      }),
+    );
+    renderPage();
+
+    await logIn(userEvent.setup(), "a@b.com", "secret");
+
+    expect(alerts()).toEqual([
+      "This account has been suspended. If you think this is a mistake, write to abuse@sanzero.me.",
+    ]);
+  });
+
   test("shows a validation detail next to its field", async () => {
     api.login.mockResolvedValue(
       failure({
