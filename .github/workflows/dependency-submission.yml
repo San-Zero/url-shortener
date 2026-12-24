@@ -1,0 +1,31 @@
+name: Dependency submission
+
+# GitHub 讀不懂 build.gradle.kts，內建的自動偵測也沒有抓到 backend/ 子目錄；
+# 這裡實際跑一次 Gradle，把 Java 依賴交給 dependency graph，Dependabot alerts 才看得到。
+on:
+  push:
+    branches: [ main ]
+    paths:                    # 這個 workflow 不是必過檢查，可以用 paths；ci.yml 不行
+      - 'backend/**/*.gradle.kts'
+      - 'backend/gradle/**'
+      - '.github/workflows/dependency-submission.yml'
+  workflow_dispatch:
+
+jobs:
+  gradle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write         # dependency submission API 需要
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install JDK environment
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Submit Gradle dependencies
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          build-root-directory: backend
