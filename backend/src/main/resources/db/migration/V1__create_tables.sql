@@ -38,4 +38,4 @@ CREATE TABLE click_events
     country    VARCHAR(100)
 );
 
-CREATE INDEX idx_click_events_url_id ON click_events (url_id);
+CREATE INDEX idx_click_events_url_id ON click_events (url_id);-- B-33 red test
