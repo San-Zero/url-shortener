@@ -2,7 +2,9 @@ package com.urlshortener.backend.application.service;
 
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
+import com.urlshortener.backend.domain.exception.AccountSuspendedException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
+import com.urlshortener.backend.domain.exception.AuthenticatedUserSuspendedException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
@@ -92,19 +94,33 @@ public class UserService {
             throw new InvalidCredentialsException("Invalid email or password");
         }
 
-        return optionalUser.get();
+        // 必須在密碼比對之後：提早檢查的話，隨便打密碼就能查出 email 有註冊、被停權
+        User user = optionalUser.get();
+
+        if (user.isSuspended()) {
+            throw new AccountSuspendedException("This account has been suspended.");
+        }
+
+        return user;
     }
 
     /**
      * 用 token 裡的 email 找出目前登入的使用者。需要身分的操作都經過這裡，「查不到怎麼辦」只有這一個答案。
      *
      * @throws AuthenticatedUserNotFoundException token 還有效、帳號卻已經不在（例如被刪除）；會被轉成和 token 過期一樣的 401
+     * @throws AuthenticatedUserSuspendedException token 還有效、帳號卻已經停權；會被轉成和 token 過期一樣的 401
      */
     public User getAuthenticatedUser(String email) {
         // 不做 normalize：email 來自 token，token 是用資料庫裡的 email（註冊時已轉小寫）簽發的
-        return userRepository
+        User user = userRepository
                 .findByEmail(email)
                 .orElseThrow(() -> new AuthenticatedUserNotFoundException("Authenticated user no longer exists."));
+
+        if (user.isSuspended()) {
+            throw new AuthenticatedUserSuspendedException("Authenticated user is suspended.");
+        }
+
+        return user;
     }
 
     // 回傳 Optional，讓呼叫者決定找不到資料後要怎麼處理

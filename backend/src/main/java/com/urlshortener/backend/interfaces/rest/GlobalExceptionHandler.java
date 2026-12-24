@@ -1,7 +1,9 @@
 package com.urlshortener.backend.interfaces.rest;
 
+import com.urlshortener.backend.domain.exception.AccountSuspendedException;
 import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
+import com.urlshortener.backend.domain.exception.AuthenticatedUserSuspendedException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
@@ -127,16 +129,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.UNAUTHORIZED, "invalid-credentials", "Invalid Credentials", ex.getMessage());
     }
 
+    @ExceptionHandler(AccountSuspendedException.class)
+    public ProblemDetail handleAccountSuspended(AccountSuspendedException ex) {
+        return problem(HttpStatus.FORBIDDEN, "account-suspended", "Account Suspended", ex.getMessage());
+    }
+
     @ExceptionHandler(InvalidRefreshTokenException.class)
     public ProblemDetail handleInvalidRefreshToken(InvalidRefreshTokenException ex) {
         return problem(HttpStatus.UNAUTHORIZED, "invalid-refresh-token", "Invalid Refresh Token", ex.getMessage());
     }
 
-    // 帳號不在的 token = 被撤銷的憑證：回和 token 過期一模一樣的 401（about:blank、同一句 detail、WWW-Authenticate）。
+    // 帳號不在或被停權的 token = 被撤銷的憑證：回和 token 過期一模一樣的 401（about:blank、同一句 detail、WWW-Authenticate）。
     // 格式只由 problemWriter 決定（filter 的 401 也用它），不要比照旁邊的 handler 改成回 ProblemDetail 或加 type。
-    @ExceptionHandler(AuthenticatedUserNotFoundException.class)
-    public void handleAuthenticatedUserNotFound(HttpServletRequest request, HttpServletResponse response)
-            throws IOException {
+    @ExceptionHandler({AuthenticatedUserNotFoundException.class, AuthenticatedUserSuspendedException.class})
+    public void handleUnusableAccount(HttpServletRequest request, HttpServletResponse response) throws IOException {
         problemWriter.unauthorized(request, response);
     }
 

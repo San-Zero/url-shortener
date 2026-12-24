@@ -11,7 +11,9 @@ import static org.mockito.Mockito.when;
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UserService;
+import com.urlshortener.backend.domain.exception.AccountSuspendedException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
+import com.urlshortener.backend.domain.exception.AuthenticatedUserSuspendedException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
@@ -169,6 +171,42 @@ public class UserServiceTest {
     }
 
     @Test
+    void login_suspended_correctPassword_throws() {
+        User suspendedUser = User.builder()
+                .id(1L)
+                .email("test@test.com")
+                .passwordHash("hashed_pw")
+                .createdAt(ZonedDateTime.now().minusDays(1))
+                .suspendedAt(ZonedDateTime.now())
+                .build();
+
+        LoginRequest req = new LoginRequest("test@test.com", "password");
+
+        when(userRepository.findByEmail("test@test.com")).thenReturn(Optional.of(suspendedUser));
+        when(passwordEncoder.matches("password", "hashed_pw")).thenReturn(true);
+
+        assertThrows(AccountSuspendedException.class, () -> userService.login(req));
+    }
+
+    @Test
+    void login_suspended_wrongPassword_throwsInvalidCredentials() {
+        User suspendedUser = User.builder()
+                .id(1L)
+                .email("test@test.com")
+                .passwordHash("hashed_pw")
+                .createdAt(ZonedDateTime.now().minusDays(1))
+                .suspendedAt(ZonedDateTime.now())
+                .build();
+
+        LoginRequest req = new LoginRequest("test@test.com", "wrong_password");
+
+        when(userRepository.findByEmail("test@test.com")).thenReturn(Optional.of(suspendedUser));
+        when(passwordEncoder.matches("wrong_password", "hashed_pw")).thenReturn(false);
+
+        assertThrows(InvalidCredentialsException.class, () -> userService.login(req));
+    }
+
+    @Test
     void getAuthenticatedUser_success() {
         User stored = User.builder().id(1L).email("test@test.com").build();
         when(userRepository.findByEmail("test@test.com")).thenReturn(Optional.of(stored));
@@ -185,5 +223,19 @@ public class UserServiceTest {
 
         assertThrows(
                 AuthenticatedUserNotFoundException.class, () -> userService.getAuthenticatedUser("nobody@test.com"));
+    }
+
+    @Test
+    void getAuthenticatedUser_suspended_throws() {
+        User suspendedUser = User.builder()
+                .id(1L)
+                .email("suspended-user@test.com")
+                .suspendedAt(ZonedDateTime.now())
+                .build();
+        when(userRepository.findByEmail("suspended-user@test.com")).thenReturn(Optional.of(suspendedUser));
+
+        assertThrows(
+                AuthenticatedUserSuspendedException.class,
+                () -> userService.getAuthenticatedUser("suspended-user@test.com"));
     }
 }
