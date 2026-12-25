@@ -53,6 +53,7 @@ public class UrlController {
     @ApiResponse(
             responseCode = "429",
             description = "建立太頻繁：同一個來源超過限流（about:blank，帶 Retry-After 秒數）；"
+                    + "帳號 24 小時內的建立數量到達上限（/problems/daily-link-limit-reached，帶 Retry-After 秒數）；"
                     + "全站的匿名額度用完（/problems/anonymous-quota-exhausted，沒有 Retry-After，登入後建立不受影響）",
             content =
                     @Content(

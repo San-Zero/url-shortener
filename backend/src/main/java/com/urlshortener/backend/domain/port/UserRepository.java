@@ -11,4 +11,6 @@ public interface UserRepository {
     Optional<User> findById(Long id);
 
     boolean existsByEmail(String email);
+
+    void lockById(Long id);
 }

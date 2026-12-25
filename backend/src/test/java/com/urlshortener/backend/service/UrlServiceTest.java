@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.urlshortener.backend.application.config.AccountLimitProperties;
 import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
@@ -18,6 +19,7 @@ import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.application.service.UserService;
 import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
+import com.urlshortener.backend.domain.exception.DailyLinkLimitReachedException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.LoginRequiredException;
@@ -75,6 +77,8 @@ public class UrlServiceTest {
 
     UrlService service;
 
+    ZonedDateTime now;
+
     private static final Duration TTL = Duration.ofHours(2);
 
     static Stream<Arguments> anonymousExpiresAtCases() {
@@ -89,13 +93,15 @@ public class UrlServiceTest {
     void setUp() {
         // 每個測試前都重新建立 → 測試之間不共享狀態
         clock = Clock.fixed(Instant.parse("2026-12-07T00:00:00Z"), ZoneOffset.UTC);
+        now = ZonedDateTime.now(clock);
         service = new UrlService(
                 mockUrlRepo,
                 mockUserService,
                 mockUrlCache,
                 clock,
                 new AnonymousLinkProperties(TTL),
-                mockAnonymousLinkQuota);
+                mockAnonymousLinkQuota,
+                new AccountLimitProperties(3));
     }
 
     /**
@@ -163,6 +169,30 @@ public class UrlServiceTest {
         assertThat(response.getShortCode()).isEqualTo("SHORT_CODE_FROM_DB");
         assertThat(response.getOriginalUrl()).isEqualTo("https://from-db.example.com");
         assertThat(response.getCustomAlias()).isEqualTo("CUSTOM_ALIAS_FROM_DB");
+    }
+
+    @Test
+    void generateShortUrl_shouldCreate_whenNthNewestIsExactly24HoursOld() {
+        // ── Arrange ──────────────────────────────
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
+        User user = User.builder().id(99L).email("test@test.com").build();
+
+        // stub：讓 id 生成可預測 → encode(1) = "b"
+        when(mockUrlRepo.nextId()).thenReturn(1L);
+        // stub：讓 email → userId 的查詢有結果
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
+        // stub：save() 必須回傳非 null，否則 service 取 result.getShortCode() 會 NPE
+        //       這是「道具」，不是斷言對象
+        when(mockUrlRepo.save(any(Url.class)))
+                .thenReturn(Url.builder().id(1L).shortCode("b").build());
+        when(mockUrlRepo.findCreatedAtOfNthNewest(99L, 3)).thenReturn(Optional.of(now.minusHours(24)));
+
+        // ── Act ──────────────────────────────────
+        service.generateShortUrl(request, "test@test.com");
+
+        // ── Assert ───────────────────────────────
+        ArgumentCaptor<Url> captor = ArgumentCaptor.forClass(Url.class);
+        verify(mockUrlRepo).save(captor.capture());
     }
 
     /**
@@ -343,6 +373,23 @@ public class UrlServiceTest {
                         service.generateShortUrl(new CreateUrlRequest("https://example.com", "my-alias", null), null))
                 .isInstanceOf(LoginRequiredException.class);
         verifyNoInteractions(mockUrlRepo); // 連 alias 是否已存在都沒查：匿名的檢查排在查詢之前
+    }
+
+    @Test
+    void generateShortUrl_shouldThrowWithRetryAfter_whenDailyLimitIsReached() {
+        CreateUrlRequest request = new CreateUrlRequest("https://example.com", null, null);
+        User user = User.builder().id(99L).email("test@test.com").build();
+
+        when(mockUserService.getAuthenticatedUser("test@test.com")).thenReturn(user);
+        when(mockUrlRepo.findCreatedAtOfNthNewest(99L, 3)).thenReturn(Optional.of(now.minusHours(23)));
+
+        assertThatThrownBy(() -> service.generateShortUrl(request, "test@test.com"))
+                .isInstanceOf(DailyLinkLimitReachedException.class)
+                .satisfies(ex -> {
+                    assertThat(ex).hasFieldOrPropertyWithValue("retryAfter", Duration.ofHours(1));
+                });
+        verify(mockUrlRepo, never()).nextId();
+        verify(mockUrlRepo, never()).save(any());
     }
 
     @Test

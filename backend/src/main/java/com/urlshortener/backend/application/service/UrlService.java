@@ -1,11 +1,13 @@
 package com.urlshortener.backend.application.service;
 
+import com.urlshortener.backend.application.config.AccountLimitProperties;
 import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.dto.CreateUrlRequest;
 import com.urlshortener.backend.application.dto.CreateUrlResponse;
 import com.urlshortener.backend.application.dto.UrlListResponse;
 import com.urlshortener.backend.application.dto.UrlSummary;
 import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
+import com.urlshortener.backend.domain.exception.DailyLinkLimitReachedException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
 import com.urlshortener.backend.domain.exception.LoginRequiredException;
@@ -22,6 +24,7 @@ import com.urlshortener.backend.domain.port.UrlCache;
 import com.urlshortener.backend.domain.port.UrlRepository;
 import com.urlshortener.backend.domain.util.Base62Encoder;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.Set;
@@ -35,6 +38,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class UrlService {
 
+    private static final Duration LINK_LIMIT_WINDOW = Duration.ofHours(24);
+
     private final UrlRepository urlRepository;
     private final UserService userService;
     private final UrlCache urlCache;
@@ -42,6 +47,7 @@ public class UrlService {
     private final AnonymousLinkProperties anonymousLinkProperties;
     private final AnonymousLinkQuota anonymousLinkQuota;
     private final AtomicLong anonymousQuotaRefusedCount = new AtomicLong();
+    private final AccountLimitProperties accountLimitProperties;
 
     private static final Set<String> RESERVED = Set.of(
             "error",
@@ -67,13 +73,15 @@ public class UrlService {
             UrlCache urlCache,
             Clock clock,
             AnonymousLinkProperties anonymousLinkProperties,
-            AnonymousLinkQuota anonymousLinkQuota) {
+            AnonymousLinkQuota anonymousLinkQuota,
+            AccountLimitProperties accountLimitProperties) {
         this.urlRepository = urlRepository;
         this.userService = userService;
         this.urlCache = urlCache;
         this.clock = clock;
         this.anonymousLinkProperties = anonymousLinkProperties;
         this.anonymousLinkQuota = anonymousLinkQuota;
+        this.accountLimitProperties = accountLimitProperties;
     }
 
     @Transactional
@@ -108,6 +116,11 @@ public class UrlService {
             }
             throw new AnonymousQuotaExhaustedException(
                     "Anonymous link creation has reached its limit for now. Please try again later.");
+        }
+
+        if (!isAnonymous) {
+            userService.lockById(userId);
+            requireDailyLinkQuota(userId);
         }
 
         long id = urlRepository.nextId();
@@ -231,6 +244,23 @@ public class UrlService {
             return latestAllowed;
         } else {
             return requested;
+        }
+    }
+
+    private void requireDailyLinkQuota(Long userId) {
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        Optional<ZonedDateTime> nthNewest =
+                urlRepository.findCreatedAtOfNthNewest(userId, accountLimitProperties.linksPerDay());
+
+        if (nthNewest.isEmpty()) {
+            return;
+        }
+
+        ZonedDateTime quotaResetAt = nthNewest.get().plus(LINK_LIMIT_WINDOW);
+
+        if (quotaResetAt.isAfter(now)) {
+            throw new DailyLinkLimitReachedException(
+                    "You have reached the daily limit for creating links.", Duration.between(now, quotaResetAt));
         }
     }
 }

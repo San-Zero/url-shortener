@@ -1,5 +1,6 @@
 package com.urlshortener.backend.infrastructure.security;
 
+import com.urlshortener.backend.application.config.AccountLimitProperties;
 import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.config.RefreshTokenProperties;
 import java.time.Duration;
@@ -32,6 +33,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
     JwtProperties.class,
     RefreshTokenProperties.class,
     AnonymousLinkProperties.class,
+    AccountLimitProperties.class,
     CorsProperties.class
 })
 public class SecurityConfig {

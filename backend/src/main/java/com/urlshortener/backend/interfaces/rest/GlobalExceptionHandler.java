@@ -4,6 +4,7 @@ import com.urlshortener.backend.domain.exception.AccountSuspendedException;
 import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserSuspendedException;
+import com.urlshortener.backend.domain.exception.DailyLinkLimitReachedException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
@@ -185,6 +186,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 ex.getMessage());
     }
 
+    @ExceptionHandler(DailyLinkLimitReachedException.class)
+    public ResponseEntity<ProblemDetail> handleDailyLinkLimitReached(DailyLinkLimitReachedException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(
+                        HttpHeaders.RETRY_AFTER,
+                        String.valueOf(toRetryAfterSeconds(ex.getRetryAfter().toNanos())))
+                .body(problem(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "daily-link-limit-reached",
+                        "Daily Link Limit Reached",
+                        ex.getMessage()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {
         log.error("Unexpected error", ex);
@@ -210,5 +224,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setType(URI.create("/problems/" + slug));
         problem.setTitle(title);
         return problem;
+    }
+
+    private static long toRetryAfterSeconds(long nanos) {
+        return Math.max(1, Math.ceilDiv(nanos, 1_000_000_000));
     }
 }

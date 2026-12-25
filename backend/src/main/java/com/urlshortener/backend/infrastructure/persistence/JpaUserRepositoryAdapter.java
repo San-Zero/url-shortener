@@ -43,6 +43,11 @@ public class JpaUserRepositoryAdapter implements UserRepository {
         return userRepository.existsByEmail(email);
     }
 
+    @Override
+    public void lockById(Long id) {
+        userRepository.lockById(id);
+    }
+
     private User toDomain(UserEntity userEntity) {
         return User.builder()
                 .id(userEntity.getId())

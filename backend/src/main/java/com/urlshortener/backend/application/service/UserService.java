@@ -128,6 +128,10 @@ public class UserService {
         return userRepository.findById(id);
     }
 
+    public void lockById(Long id) {
+        userRepository.lockById(id);
+    }
+
     private static String normalizeEmail(String email) {
         return email.toLowerCase(Locale.ROOT);
     }
