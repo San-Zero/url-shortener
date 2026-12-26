@@ -1,13 +1,15 @@
 package com.urlshortener.backend.service;
 
-import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.urlshortener.backend.application.config.AccountLimitProperties;
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.application.service.UserService;
@@ -17,8 +19,12 @@ import com.urlshortener.backend.domain.exception.AuthenticatedUserSuspendedExcep
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
+import com.urlshortener.backend.domain.exception.RegistrationQuotaExhaustedException;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,9 +46,15 @@ public class UserServiceTest {
 
     UserService userService;
 
+    Clock clock;
+
+    ZonedDateTime now;
+
     @BeforeEach
     void setUp() {
-        userService = new UserService(userRepository, passwordEncoder, true);
+        clock = Clock.fixed(Instant.parse("2026-12-26T00:00:00Z"), ZoneOffset.UTC);
+        now = ZonedDateTime.now(clock);
+        userService = new UserService(userRepository, passwordEncoder, true, clock, new AccountLimitProperties(10, 3));
     }
 
     @Test
@@ -106,12 +118,33 @@ public class UserServiceTest {
 
     @Test
     void register_closed_throws_andNeverTouchesRepository() {
-        UserService closed = new UserService(userRepository, passwordEncoder, false);
+        UserService closed =
+                new UserService(userRepository, passwordEncoder, false, clock, new AccountLimitProperties(10, 3));
 
         assertThrows(
                 RegistrationClosedException.class,
                 () -> closed.register(new RegisterRequest("test@test.com", "password123")));
         verifyNoInteractions(userRepository); // 釘住 #1：連 existsByEmail 都沒有呼叫
+    }
+
+    @Test
+    void register_quotaExhausted_throws_andNeverChecksEmail() {
+        when(userRepository.countByCreatedAfter(now.minusHours(24))).thenReturn(3L);
+
+        assertThrows(
+                RegistrationQuotaExhaustedException.class,
+                () -> userService.register(new RegisterRequest("test@test.com", "password123")));
+        verify(userRepository, never()).existsByEmail(any());
+    }
+
+    @Test
+    void register_lastSlotQuota_success() {
+        when(userRepository.countByCreatedAfter(now.minusHours(24))).thenReturn(2L);
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        User user = userService.register(new RegisterRequest("test@test.com", "password123"));
+
+        assertThat(user.getCreatedAt().toInstant()).isEqualTo(now.toInstant());
     }
 
     @Test
@@ -157,7 +190,8 @@ public class UserServiceTest {
     @Test
     void login_unknownEmail_throws_andStillRunsBcrypt() {
         when(passwordEncoder.encode(anyString())).thenReturn("dummy_hash");
-        UserService service = new UserService(userRepository, passwordEncoder, true);
+        UserService service =
+                new UserService(userRepository, passwordEncoder, true, clock, new AccountLimitProperties(10, 3));
         when(userRepository.findByEmail("nobody@test.com")).thenReturn(Optional.empty());
         // 刻意 stub 成 true（mock 預設是 false）：模擬有人拿 dummy 的明文來登入。
         // 刪掉 UserService 的 optionalUser.isEmpty() 防護 → 這裡變成 NoSuchElementException → assertThrows 紅。

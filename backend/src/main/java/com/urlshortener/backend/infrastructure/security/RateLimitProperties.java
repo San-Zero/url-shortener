@@ -37,9 +37,9 @@ public record RateLimitProperties(
             implements Limit {}
 
     public record Register(
-            @Positive @DefaultValue("30") long capacity,
+            @Positive @DefaultValue("5") long capacity,
             @Positive @DefaultValue("1") long refillToken,
-            @DurationMin(millis = 1) @DefaultValue("10m") Duration refillPeriod)
+            @DurationMin(millis = 1) @DefaultValue("4h") Duration refillPeriod)
             implements Limit {}
 
     public record Refresh(

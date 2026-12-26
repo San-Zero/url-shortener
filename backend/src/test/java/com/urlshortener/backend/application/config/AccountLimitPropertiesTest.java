@@ -47,4 +47,37 @@ public class AccountLimitPropertiesTest {
                     .isEqualTo(10);
         });
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void newAccountsPerDay_shouldFailStartup_whenNotPositive(int newAccountsPerDay) {
+        runner.withPropertyValues("app.account-limits.new-accounts-per-day=" + newAccountsPerDay)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context)
+                            .getFailure()
+                            .rootCause()
+                            .hasMessageContaining("app.account-limits.new-accounts-per-day");
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1"})
+    void newAccountsPerDay_shouldBind_whenPositive(int newAccountsPerDay) {
+        runner.withPropertyValues("app.account-limits.new-accounts-per-day=" + newAccountsPerDay)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(AccountLimitProperties.class).newAccountsPerDay())
+                            .isEqualTo(newAccountsPerDay);
+                });
+    }
+
+    @Test
+    void newAccountsPerDay_shouldDefaultTo50_whenNotSet() {
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(AccountLimitProperties.class).newAccountsPerDay())
+                    .isEqualTo(50);
+        });
+    }
 }

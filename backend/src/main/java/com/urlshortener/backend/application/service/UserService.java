@@ -1,5 +1,6 @@
 package com.urlshortener.backend.application.service;
 
+import com.urlshortener.backend.application.config.AccountLimitProperties;
 import com.urlshortener.backend.application.dto.LoginRequest;
 import com.urlshortener.backend.application.dto.RegisterRequest;
 import com.urlshortener.backend.domain.exception.AccountSuspendedException;
@@ -8,8 +9,11 @@ import com.urlshortener.backend.domain.exception.AuthenticatedUserSuspendedExcep
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
+import com.urlshortener.backend.domain.exception.RegistrationQuotaExhaustedException;
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Locale;
 import java.util.Optional;
@@ -22,15 +26,21 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class UserService {
 
+    private static final Duration REGISTRATION_LIMIT_WINDOW = Duration.ofHours(24);
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final String dummyPasswordHash;
     private final boolean registrationEnabled;
+    private final Clock clock;
+    private final AccountLimitProperties accountLimitProperties;
 
     public UserService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
-            @Value("${app.registration.enabled:false}") boolean registrationEnabled) {
+            @Value("${app.registration.enabled:false}") boolean registrationEnabled,
+            Clock clock,
+            AccountLimitProperties accountLimitProperties) {
 
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
@@ -41,6 +51,8 @@ public class UserService {
         // 只在建構時算一次：若每次登入才 encode，查無此人會變成兩次 BCrypt，時間差反而倒過來。
         this.dummyPasswordHash = passwordEncoder.encode("dummy");
         this.registrationEnabled = registrationEnabled;
+        this.clock = clock;
+        this.accountLimitProperties = accountLimitProperties;
     }
 
     @Transactional
@@ -51,6 +63,10 @@ public class UserService {
             throw new RegistrationClosedException("Registration is closed on this server.");
         }
 
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        // 必須在 existsByEmail 之前：額度滿時已註冊的 email 會回 409、其他回 429 → 可列舉 email
+        requireRegistrationQuota(now);
+
         String email = normalizeEmail(request.email());
         if (userRepository.existsByEmail(email)) {
             throw new DuplicateEmailException("Email already in use: " + email);
@@ -59,7 +75,7 @@ public class UserService {
         User user = User.builder()
                 .email(email)
                 .passwordHash(passwordEncoder.encode(request.password()))
-                .createdAt(ZonedDateTime.now())
+                .createdAt(now)
                 .build();
 
         // existsByEmail 擋不住並發（雙方都看不到對方未 commit 的 INSERT）；真正的防線是 users.email 的 UNIQUE（P3.5-04）。
@@ -134,5 +150,14 @@ public class UserService {
 
     private static String normalizeEmail(String email) {
         return email.toLowerCase(Locale.ROOT);
+    }
+
+    private void requireRegistrationQuota(ZonedDateTime now) {
+        long count = userRepository.countByCreatedAfter(now.minus(REGISTRATION_LIMIT_WINDOW));
+
+        if (count >= accountLimitProperties.newAccountsPerDay()) {
+            throw new RegistrationQuotaExhaustedException(
+                    "New account registration has reached its limit for now. Please try again later.");
+        }
     }
 }

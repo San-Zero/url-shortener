@@ -48,7 +48,7 @@ public class RateLimitFilterTest {
     private final RateLimitFilter filter = new RateLimitFilter(
             new RateLimitProperties(
                     new RateLimitProperties.Login(LOGIN_CAPACITY, 1, Duration.ofMinutes(1)),
-                    new RateLimitProperties.Register(30, 1, Duration.ofMinutes(10)),
+                    new RateLimitProperties.Register(5, 1, Duration.ofHours(4)),
                     new RateLimitProperties.Refresh(REFRESH_CAPACITY, 5, Duration.ofMinutes(1)),
                     new RateLimitProperties.Logout(LOGOUT_CAPACITY, 1, Duration.ofMinutes(1)),
                     new RateLimitProperties.AnonymousCreate(ANONYMOUS_CREATE_CAPACITY, 1, Duration.ofHours(1)),

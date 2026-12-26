@@ -12,6 +12,7 @@ import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.exception.LoginRequiredException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
+import com.urlshortener.backend.domain.exception.RegistrationQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
@@ -197,6 +198,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                         "daily-link-limit-reached",
                         "Daily Link Limit Reached",
                         ex.getMessage()));
+    }
+
+    @ExceptionHandler(RegistrationQuotaExhaustedException.class)
+    public ProblemDetail handleRegistrationQuotaExhausted(RegistrationQuotaExhaustedException ex) {
+        return problem(
+                HttpStatus.TOO_MANY_REQUESTS,
+                "registration-quota-exhausted",
+                "Registration Quota Exhausted",
+                ex.getMessage());
     }
 
     @ExceptionHandler(Exception.class)

@@ -1,6 +1,7 @@
 package com.urlshortener.backend.domain.port;
 
 import com.urlshortener.backend.domain.model.User;
+import java.time.ZonedDateTime;
 import java.util.Optional;
 
 public interface UserRepository {
@@ -13,4 +14,6 @@ public interface UserRepository {
     boolean existsByEmail(String email);
 
     void lockById(Long id);
+
+    long countByCreatedAfter(ZonedDateTime since);
 }

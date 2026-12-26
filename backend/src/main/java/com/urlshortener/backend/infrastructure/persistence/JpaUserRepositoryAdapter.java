@@ -2,6 +2,7 @@ package com.urlshortener.backend.infrastructure.persistence;
 
 import com.urlshortener.backend.domain.model.User;
 import com.urlshortener.backend.domain.port.UserRepository;
+import java.time.ZonedDateTime;
 import java.util.Optional;
 import org.springframework.stereotype.Repository;
 
@@ -46,6 +47,11 @@ public class JpaUserRepositoryAdapter implements UserRepository {
     @Override
     public void lockById(Long id) {
         userRepository.lockById(id);
+    }
+
+    @Override
+    public long countByCreatedAfter(ZonedDateTime since) {
+        return userRepository.countByCreatedAtAfter(since);
     }
 
     private User toDomain(UserEntity userEntity) {

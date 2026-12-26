@@ -27,6 +27,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
             "rate-limit.anonymous-create.capacity=50",
             "rate-limit.anonymous-quota.capacity=50",
             "app.account-limits.links-per-day=50",
+            "app.account-limits.new-accounts-per-day=1000",
             // 正式預設是關（B-17），但 6 個子類別透過 API 註冊帳號 → 共用 context 必須打開。
             // 代價：這個 context 看不到預設值 → 預設值由讀 yaml 的單元測試釘住，別在這裡測。
             "app.registration.enabled=true",

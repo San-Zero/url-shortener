@@ -67,9 +67,9 @@ rate-limit:
     refill-period: 1m
 
   register:
-    capacity: 30
+    capacity: 5
     refill-token: 1
-    refill-period: 10m
+    refill-period: 4h
 
   refresh:
     capacity: 20
@@ -122,6 +122,8 @@ app:
   account-limits:
     # 每個帳號在任何 24 小時內最多建立幾條連結
     links-per-day: 10
+    # 全站在任何 24 小時內最多建立幾個新帳號
+    new-accounts-per-day: 50
   cors:
     # 預設空清單（fail closed）：沒有任何來源能跨來源呼叫 API；設定忘了加時前端全部失效，而不是正式站多開放一個來源。
     # 正式站寫死在 docker-compose.prod.yaml；本機用 .env 的 APP_CORS_ALLOWED_ORIGINS（逗號分隔）

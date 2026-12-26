@@ -101,7 +101,7 @@ public class UrlServiceTest {
                 clock,
                 new AnonymousLinkProperties(TTL),
                 mockAnonymousLinkQuota,
-                new AccountLimitProperties(3));
+                new AccountLimitProperties(3, 50));
     }
 
     /**
