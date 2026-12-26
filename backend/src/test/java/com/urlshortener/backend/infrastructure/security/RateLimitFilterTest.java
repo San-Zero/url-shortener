@@ -25,6 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class RateLimitFilterTest {
 
     private static final int LOGIN_CAPACITY = 5;
+    private static final int REGISTER_CAPACITY = 5;
     private static final int REFRESH_CAPACITY = 20;
     private static final int LOGOUT_CAPACITY = 10;
     private static final int ANONYMOUS_CREATE_CAPACITY = 3;
@@ -48,7 +49,7 @@ public class RateLimitFilterTest {
     private final RateLimitFilter filter = new RateLimitFilter(
             new RateLimitProperties(
                     new RateLimitProperties.Login(LOGIN_CAPACITY, 1, Duration.ofMinutes(1)),
-                    new RateLimitProperties.Register(5, 1, Duration.ofHours(4)),
+                    new RateLimitProperties.Register(REGISTER_CAPACITY, 1, Duration.ofHours(4)),
                     new RateLimitProperties.Refresh(REFRESH_CAPACITY, 5, Duration.ofMinutes(1)),
                     new RateLimitProperties.Logout(LOGOUT_CAPACITY, 1, Duration.ofMinutes(1)),
                     new RateLimitProperties.AnonymousCreate(ANONYMOUS_CREATE_CAPACITY, 1, Duration.ofHours(1)),
@@ -95,6 +96,20 @@ public class RateLimitFilterTest {
         assertThat(loginResponse.getHeader("Retry-After")).isNotNull();
         assertThat(Long.parseLong(loginResponse.getHeader("Retry-After"))).isPositive();
         assertThat(loginResponse.getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+    }
+
+    @Test
+    void register_shouldReturn429_whenCapacityExhausted() throws ServletException, IOException {
+        for (int i = 0; i < REGISTER_CAPACITY; i++) {
+            MockFilterChain chain = send("/api/auth/register", TEST_IP, new MockHttpServletResponse());
+            assertThat(chain.getRequest()).isNotNull();
+        }
+
+        MockHttpServletResponse registerResponse = new MockHttpServletResponse();
+        MockFilterChain registerChain = send("/api/auth/register", TEST_IP, registerResponse);
+        assertThat(registerResponse.getStatus()).isEqualTo(429);
+        assertThat(registerChain.getRequest()).isNull();
+        assertThat(Long.parseLong(registerResponse.getHeader("Retry-After"))).isBetween(14390L, 14400L);
     }
 
     @Test
