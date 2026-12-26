@@ -121,7 +121,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         return policies.stream().noneMatch(p -> p.matcher().matches(request));
     }
 
-    private static BucketConfiguration toConfiguration(RateLimitProperties.Limit limit) {
+    static BucketConfiguration toConfiguration(RateLimitProperties.Limit limit) {
         return BucketConfiguration.builder()
                 .addLimit(l -> l.capacity(limit.capacity()).refillGreedy(limit.refillToken(), limit.refillPeriod()))
                 .build();

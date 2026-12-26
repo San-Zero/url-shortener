@@ -56,7 +56,9 @@ public class RateLimitFilterTest {
                     new RateLimitProperties.GenerateShortCode(GENERATE_SHORT_CODE_CAPACITY, 1, Duration.ofSeconds(6)),
                     new RateLimitProperties.Redirect(REDIRECT_CAPACITY, 1, Duration.ofSeconds(1)),
                     new RateLimitProperties.ClickRecording(CLICK_RECORDING_CAPACITY, 20, Duration.ofSeconds(1)),
-                    new RateLimitProperties.AnonymousQuota(20, 100, Duration.ofHours(24))),
+                    new RateLimitProperties.AnonymousQuota(20, 100, Duration.ofHours(24)),
+                    new RateLimitProperties.Stats(30, 1, Duration.ofSeconds(6)),
+                    new RateLimitProperties.ManageLinks(60, 1, Duration.ofSeconds(1))),
             new ProblemDetailResponseWriter(JsonMapper.builder()
                     .addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class)
                     .build()));
