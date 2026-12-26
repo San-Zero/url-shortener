@@ -99,6 +99,11 @@ describe("when the account is not created", () => {
       "An account with this email already exists. Log in instead.",
     ],
     [403, "/problems/registration-closed", "Registration is temporarily closed."],
+    [
+      429,
+      "/problems/registration-quota-exhausted",
+      "The site can't take any more new accounts for now. Please try again later.",
+    ],
   ])("shows the page’s own sentence for %i %s", async (status, type, message) => {
     api.register.mockResolvedValue(problem(status, type));
     renderPage();

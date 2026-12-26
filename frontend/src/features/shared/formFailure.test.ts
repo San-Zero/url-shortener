@@ -108,6 +108,9 @@ describe("formatWait", () => {
     [120, "2 min"],
     [1653, "28 min"],
     [3600, "60 min"],
+    [3601, "1 h 1 min"],
+    [14400, "4 h"],
+    [86399, "24 h"],
   ])("shows %i seconds as %s", (seconds, expected) => {
     expect(formatWait(seconds)).toBe(expected);
   });

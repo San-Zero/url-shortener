@@ -91,6 +91,16 @@ export function unexpectedErrorMessage(requestId: string | null): string {
 
 // A 429's wait. Over a minute it is shown in minutes, rounded up so the wait is never understated:
 // the anonymous-create limit refills one link an hour, and "1653 s" means little to anyone.
+// Over an hour, in hours and minutes: the daily link limit can ask for almost 24 hours.
 export function formatWait(seconds: number): string {
-  return seconds > 60 ? `${Math.ceil(seconds / 60)} min` : `${seconds} s`;
+  if (seconds <= 60) {
+    return `${seconds} s`;
+  }
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes <= 60) {
+    return `${minutes} min`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }

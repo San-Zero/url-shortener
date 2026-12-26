@@ -13,6 +13,8 @@ import { checkNewEmail, checkNewPassword } from "./validation";
 const KNOWN_TYPES = {
   "/problems/duplicate-email": "An account with this email already exists. Log in instead.",
   "/problems/registration-closed": "Registration is temporarily closed.",
+  "/problems/registration-quota-exhausted":
+    "The site can't take any more new accounts for now. Please try again later.",
 };
 const FIELDS = ["email", "password"];
 
