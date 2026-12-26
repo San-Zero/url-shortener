@@ -19,6 +19,7 @@ A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise back
 - **Expiration**: a link can carry an `expiresAt` (at most one year ahead; a signed-in user can omit it for a link that never expires); after that its redirect returns `410 Gone`.
 - **Deactivation**: owners can deactivate a link; its redirect then returns `410 Gone`, while its click history and its code are kept.
 - **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`); anonymous creation has its own, stricter limit.
+- **Account limits**: one account creates at most 10 links in any 24 hours, one IP (an IPv6 /64) registers 5 accounts and then one every 4 hours, and the whole site accepts about 50 new accounts in any 24 hours ([why a site-wide limit](#limits-on-new-accounts)).
 
 ## Architecture
 
@@ -153,7 +154,7 @@ scripts/smoke.sh                        # http://127.0.0.1 by default; another b
 
 Steps 2, 3, 9 and 10 also send the `X-CSRF-Protection` header ([why](#refresh-tokens)).
 
-Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it), and so does the anonymous link, which expires within 24 hours. Step 11 allows five runs an hour from one address and answers `429` to the sixth; `docker compose restart app` resets the limit, which lives in memory. Don't point it at the live site: registration is closed there, so step 1 returns `403`. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
+Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it), and so does the anonymous link, which expires within 24 hours. One address can run it five times; after that step 1 answers `429`, and allows one more run every 4 hours. `docker compose restart app` resets that limit, which lives in memory. The site-wide limit of 50 new accounts in 24 hours is counted in the database, so a restart does not reset it. Don't point it at the live site: registration is closed there, so step 1 returns `403`. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
 
 ## Local development
 
@@ -238,11 +239,11 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 
 | Method | Path | Auth | Success | Purpose |
 |---|---|---|---|---|
-| `POST` | `/api/auth/register` | — | `201` | Create an account (rate-limited); `403` while registration is closed, as it temporarily is on the live site |
+| `POST` | `/api/auth/register` | — | `201` | Create an account (rate-limited, and limited for the whole site); `403` while registration is closed, as it temporarily is on the live site |
 | `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token; the refresh token is set as an `HttpOnly` cookie (rate-limited) |
 | `POST` | `/api/auth/refresh` | — | `200` | Trade the refresh-token cookie for a new access token and a new cookie; the old token stops working, and presenting it again ends that login (rate-limited) |
 | `POST` | `/api/auth/logout` | — | `204` | End the login the cookie belongs to and clear the cookie; also `204` without a cookie or for an unknown or already revoked token (rate-limited) |
-| `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited) |
+| `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited; at most 10 links per account in any 24 hours) |
 | `GET` | `/api/urls` | Bearer | `200` | List your own links, deactivated and expired ones included: `?page=0&size=20&sort=created&direction=desc` (all optional, defaults shown; `size` 1–100). Returns `{items, page, size, total, totalPages}`; a page past the last one is `200` with empty `items` |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated. A browser (`Accept: text/html`) sees a page instead of the JSON for `404`, `410` and `429` |
 | `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
@@ -265,9 +266,9 @@ Every error is an RFC 9457 problem detail (`application/problem+json`). Errors w
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`, `/problems/duplicate-email` |
 | `410` | `/problems/url-expired`, `/problems/url-deactivated` |
-| `429` | `/problems/anonymous-quota-exhausted` (the site-wide anonymous quota is used up; signed-in users are not affected) |
+| `429` | `/problems/anonymous-quota-exhausted` (the site-wide anonymous quota is used up; signed-in users are not affected), `/problems/daily-link-limit-reached` (this account created 10 links in the last 24 hours), `/problems/registration-quota-exhausted` (the whole site has no room for new accounts right now) |
 
-Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), a missing `X-CSRF-Protection` header (`401`, or `403` when the request carries a valid access token), per-IP rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/anonymous-quota-exhausted` has no `Retry-After` — try again later, or sign in.
+Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), a missing `X-CSRF-Protection` header (`401`, or `403` when the request carries a valid access token), per-IP rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/daily-link-limit-reached` carries `Retry-After`, because the next free slot belongs to that account alone. `/problems/anonymous-quota-exhausted` and `/problems/registration-quota-exhausted` have none: anyone may take the next slot, so no waiting time would be honest.
 
 The one exception is a cross-origin request from an origin, method or header that is not allowed: Spring's `CorsFilter` answers it with a plain-text `403 Invalid CORS request` before anything else runs. Only a client that forges its own `Origin` header can read that body — a browser hides any cross-origin response without `Access-Control-Allow-Origin` from the page — so it is left as it is.
 
@@ -344,6 +345,21 @@ Logging in returns a 15-minute access token in the body and a refresh token in a
 - **One error for every failure**: a missing cookie and unknown, expired, revoked and reused tokens all get `401 /problems/invalid-refresh-token`, so a response never confirms that a token was once real.
 - **Logout** revokes the login the cookie belongs to, clears the cookie (`Max-Age=0`) and returns `204` even without a cookie or for an unknown or already revoked token ([RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)). Access tokens are not stored, so one keeps working for up to 15 minutes after logout.
 - **Cleanup**: a daily job deletes rows that expired more than 7 days ago. A used but unexpired row is what reuse detection reads, so expiry is the only condition.
+
+### Limits on new accounts
+
+A limit per account is worth little while new accounts are free, so three limits work together:
+
+| Limit | Stops | What it leaves open |
+|---|---|---|
+| 10 links per account in 24 hours | One account creating many links | Using another account |
+| 5 registrations per IP, then one every 4 hours | One address opening many accounts | Using another address |
+| About 50 new accounts in 24 hours, site-wide | Many addresses opening accounts together | — |
+
+- **The site-wide limit is a temporary fuse.** Sites usually rely on email verification and a CAPTCHA instead, and this one has neither yet. One person runs it and cannot react to an alert at any hour, so the limit caps the damage until then. The price: once someone has used up the 50, nobody else can register either.
+- **Counted in PostgreSQL, not in memory.** A deployment does not reset the per-account and site-wide counts, and a failed request does not use them up. The per-IP limit does live in memory.
+- **Exact per account, approximate site-wide.** Creating a link locks the account's row before counting, so parallel requests cannot pass the limit. Registration takes no lock: requests that arrive together can push the total slightly past 50 (to about 59, with a pool of 10 connections), which matters less than making every registration wait for the one before it.
+- **A full site reveals nothing.** The site-wide limit is checked before the email, so the answer is the same whether or not that email is registered.
 
 ### Learning notes
 

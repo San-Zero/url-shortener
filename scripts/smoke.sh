@@ -30,6 +30,8 @@ EMAIL="smoke-$RUN@example.com"
 PASSWORD=correct-horse-battery
 
 # 1. Register, then log in
+# 每個 IP 只能註冊 5 次，之後每 4 小時補 1 次：連跑第 6 次會在這裡拿到 429。
+# docker compose restart app 會清空（限流只存在記憶體）；全站 24 小時 50 個帳號從資料庫數，重啟不會重置
 expect 201 "register" -X POST "$BASE/api/auth/register" \
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
@@ -66,8 +68,7 @@ expect 401 "refresh after logout" -X POST "$BASE/api/auth/refresh" \
   -b "$COOKIE=$REFRESH" -H "$CSRF"
 
 # 7. Create a link anonymously (no Authorization header), then follow it
-# 開關（APP_ANONYMOUS_LINKS_ENABLED）關著是 401。匿名額度每個 IP 每小時只補 1 個：一小時內跑第 6 次是 429，
-# docker compose restart app 會清空（額度只存在記憶體）
+# 開關（APP_ANONYMOUS_LINKS_ENABLED）關著是 401
 expect 201 "anonymous create" -X POST "$BASE/api/urls" \
   -H 'Content-Type: application/json' \
   -d '{"originalUrl":"https://example.com/anonymous"}'

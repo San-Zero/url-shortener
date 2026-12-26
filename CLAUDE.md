@@ -38,7 +38,7 @@ Kept here because the mistake is silent, or is made without opening a matching f
 
 - Never put `proxy_set_header` inside a `location` in `docker/nginx/default.conf`: it switches off the two `server`-level ones, clients can then spoof `X-Forwarded-For`, and no test sees it.
 - Never add a `paths` filter to `ci.yml`: it filters the whole workflow, and a required check that does not run blocks the PR.
-- Never run `scripts/smoke.sh` or `loadtest/` against production. Locally, a sixth `smoke.sh` run within an hour gets 429: `docker compose restart app`.
+- Never run `scripts/smoke.sh` or `loadtest/` against production. Locally, a sixth `smoke.sh` run gets 429 at step 1 (the register limit: 5, then one every 4 hours): `docker compose restart app`. The site-wide 50 new accounts per 24 hours is counted in the database, so a restart does not reset it.
 - A new login path must check `User.isSuspended()` and, if it creates accounts, go through the registration flag in `UserService`. A new endpoint that reads or sets the refresh cookie must be added to `SecurityConfig`'s CSRF list.
 - `user_id IS NULL` means an anonymous link: give those a column of their own before adding account deletion.
 - An `addKeyValue` key must never repeat an MDC key (such as `userId`): the whole log line is lost. A second `TaskDecorator` bean silently disables MDC in `@Async`.
