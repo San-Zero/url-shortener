@@ -1,4 +1,4 @@
-import type { ApiError } from "../../api/client";
+import type { ApiError, HttpError } from "../../api/client";
 
 export const NETWORK_MESSAGE = "Can't reach the server. Please try again in a moment.";
 
@@ -80,6 +80,19 @@ export function describeFailure(
     };
   }
   return { message: unexpectedErrorMessage(error.requestId), fields: {}, retryAfterSeconds: null };
+}
+
+// For the pages and toasts that have no countdown (stats, link list, deactivate). Their 429 is this
+// account's own limit (B-48), not a problem on our side, and its wait is only a few seconds.
+export function httpErrorMessage(error: HttpError): string {
+  if (error.status === 429) {
+    const wait =
+      error.retryAfterSeconds === null
+        ? "in a moment"
+        : `in ${formatWait(error.retryAfterSeconds)}`;
+    return `Too many requests from your account. Please try again ${wait}.`;
+  }
+  return unexpectedErrorMessage(error.requestId);
 }
 
 // The request id finds this request in nginx's and the app's logs when the user reports it.

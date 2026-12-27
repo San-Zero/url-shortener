@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { HttpError } from "../../api/client";
-import { describeFailure, fieldFailure, formatWait, NETWORK_MESSAGE } from "./formFailure";
+import {
+  describeFailure,
+  fieldFailure,
+  formatWait,
+  httpErrorMessage,
+  NETWORK_MESSAGE,
+} from "./formFailure";
 
 function httpError(overrides: Partial<HttpError>): HttpError {
   return {
@@ -84,6 +90,14 @@ describe("describeFailure", () => {
 
   test("says the server cannot be reached for a network failure", () => {
     expect(describeFailure({ kind: "network" }, KNOWN, FIELDS).message).toBe(NETWORK_MESSAGE);
+  });
+});
+
+describe("httpErrorMessage", () => {
+  test("asks to wait a moment for a 429 without Retry-After", () => {
+    expect(httpErrorMessage(httpError({ status: 429 }))).toBe(
+      "Too many requests from your account. Please try again in a moment.",
+    );
   });
 });
 
