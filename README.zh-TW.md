@@ -18,7 +18,7 @@
 - **點擊統計**：擁有者可以看到總點擊數，以及近 7 天每天的點擊數（以 UTC 切天）。
 - **到期**：連結可以設定 `expiresAt`（最多 1 年後；登入的使用者不填就永不過期）；過期後轉址回 `410 Gone`。
 - **停用**：擁有者可以停用連結；之後轉址回 `410 Gone`，但點擊紀錄和 code 都會保留。
-- **限流**：依 IP 限制建立連結、登入、註冊、換新 token 和登出的頻率（超過回 `429` 並附 `Retry-After`）；匿名建立有自己的、更嚴格的限制。
+- **限流**：依 IP 限制建立連結、登入、註冊、換新 token 和登出的頻率（超過回 `429` 並附 `Retry-After`）；匿名建立有自己的、更嚴格的限制。查統計、列出連結、停用連結則依帳號限制。
 - **帳號的上限**：每個帳號在任何 24 小時內最多建立 10 條連結；同一個 IP（IPv6 以 /64 計）可以註冊 5 個帳號，之後每 4 小時 1 個；全站任何 24 小時內大約只收 50 個新帳號（[為什麼要有全站上限](#新帳號的上限)）。
 
 ## 架構
@@ -65,6 +65,7 @@ flowchart TB
 | Redis cache-aside；停用時在 DB commit **之後**才清快取 | 轉址以讀為主；DB 仍是資料正本 | 一個很窄的競態可能讓已停用的連結在快取裡多留最多 12 小時；再 `DELETE` 一次即可修復 |
 | 軟刪除（`is_active = false`） | 點擊紀錄保得住，退役的 code 也不會交給別人 | 每條讀取路徑都必須檢查 `is_active`；資料列永遠不刪 |
 | 點擊用 `@Async` 盡力記錄 | 轉址不必等 INSERT | 佇列滿了會丟棄點擊，重啟時佇列中的點擊會遺失 |
+| 查統計有兩種限制：每個帳號的次數，以及全站同時最多 2 個 | 這是最慢的查詢，而且和轉址共用連線池。前者讓一個帳號不會擠掉其他人，後者替轉址留下可用的連線 | 忙碌時使用者可能收到 `503`，要再試一次 |
 | 前面放 Nginx；app 只相信私有網段直接連進來時帶的 `X-Forwarded-For` | 只有一個入口；在 proxy 後面仍能依 client 限流，其他人偽造的 header 會被忽略 | 經過 Cloudflare 時，Nginx 要手動維護 Cloudflare 的 IP 範圍清單（[細節](#proxy-後面的-client-ip)） |
 | Refresh token 是亂數，PostgreSQL 只存 SHA-256 hash，每次使用都輪替 | 不必多一個資料庫就能作廢登入；用過的 token 又出現代表被偷，該次登入整個作廢（[細節](#refresh-token)） | 過期的列要靠排程清；同時換新兩次的 client 會被登出 |
 | 錯誤採 RFC 9457 `application/problem+json`，並有穩定的 `type` | client 依 `type` 分辨錯誤，不必解析訊息文字 | 改 `type` 的名字就是 breaking change |
@@ -244,10 +245,10 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token cookie 換新的 access token 和新的 cookie；舊 token 從此失效，再拿出來用會結束該次登入（有限流） |
 | `POST` | `/api/auth/logout` | — | `204` | 結束 cookie 所屬的那次登入並清掉 cookie；沒帶 cookie、不存在或已作廢的 token 也回 `204`（有限流） |
 | `POST` | `/api/urls` | Bearer，可省略 | `201` | 建立短網址；可選 `customAlias`（限登入）與 `expiresAt`（最多 1 年後；匿名連結最多 24 小時就過期，`expiresAt` 更晚會被縮短到 24 小時）。不帶 token 只在匿名建立開啟時可用（有限流；每個帳號在任何 24 小時內最多 10 條） |
-| `GET` | `/api/urls` | Bearer | `200` | 列出自己的短網址，停用與過期的也列：`?page=0&size=20&sort=created&direction=desc`（都可省略，寫的是預設值；`size` 1–100）。回 `{items, page, size, total, totalPages}`；超過最後一頁回 `200` 和空的 `items` |
+| `GET` | `/api/urls` | Bearer | `200` | 列出自己的短網址，停用與過期的也列：`?page=0&size=20&sort=created&direction=desc`（都可省略，寫的是預設值；`size` 1–100）。回 `{items, page, size, total, totalPages}`；超過最後一頁回 `200` 和空的 `items`（依帳號限流，和 `DELETE` 共用額度） |
 | `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410`。瀏覽器（`Accept: text/html`）遇到 `404`、`410`、`429` 時看到的是網頁，不是 JSON |
-| `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
-| `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204` |
+| `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC）（依帳號限流；已經有 2 個統計查詢在跑時回 `503`） |
+| `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204`（依帳號限流，和列表共用額度） |
 | `GET` | `/livez`、`/readyz` | — | `200` | Liveness 與 readiness 探測 |
 
 login、refresh、logout 還要帶 `X-CSRF-Protection` header（值不限；沒帶回 `401`），見 [Refresh token](#refresh-token)。
@@ -267,8 +268,9 @@ login、refresh、logout 還要帶 `X-CSRF-Protection` header（值不限；沒�
 | `409` | `/problems/duplicate-alias`、`/problems/duplicate-email` |
 | `410` | `/problems/url-expired`、`/problems/url-deactivated` |
 | `429` | `/problems/anonymous-quota-exhausted`（全站的匿名額度用完了；登入的使用者不受影響）、`/problems/daily-link-limit-reached`（這個帳號在過去 24 小時內已建立 10 條連結）、`/problems/registration-quota-exhausted`（全站目前沒有新帳號的名額） |
+| `503` | `/problems/stats-busy`（已經有 2 個統計查詢在跑，不管是誰送的） |
 
-其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、缺少 `X-CSRF-Protection` header（`401`；請求帶著有效的 access token 時是 `403`）、依 IP 的限流（`429`）、以及 `500`——都用 `type: about:blank`。這種 `401` 保留 `WWW-Authenticate` header，這種 `429` 保留 `Retry-After` header。`/problems/login-required` 也帶 `WWW-Authenticate: Bearer`；`/problems/daily-link-limit-reached` 帶 `Retry-After`，因為下一個空出的名額只有這個帳號能用。`/problems/anonymous-quota-exhausted` 和 `/problems/registration-quota-exhausted` 沒有：下一個名額誰都可能拿走，給任何等待時間都不誠實。
+其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、缺少 `X-CSRF-Protection` header（`401`；請求帶著有效的 access token 時是 `403`）、依 IP 和依帳號的限流（`429`）、以及 `500`——都用 `type: about:blank`。這種 `401` 保留 `WWW-Authenticate` header，這種 `429` 保留 `Retry-After` header。`/problems/login-required` 也帶 `WWW-Authenticate: Bearer`；`/problems/daily-link-limit-reached` 帶 `Retry-After`，因為下一個空出的名額只有這個帳號能用。`/problems/anonymous-quota-exhausted`、`/problems/registration-quota-exhausted` 和 `/problems/stats-busy` 沒有：下一個名額誰都可能拿走，給任何等待時間都不誠實。
 
 唯一的例外是來源、方法或 header 不被允許的跨來源請求：Spring 的 `CorsFilter` 在其他任何處理之前，就用純文字回 `403 Invalid CORS request`。只有自己偽造 `Origin` header 的 client 讀得到這個 body——瀏覽器會把沒有 `Access-Control-Allow-Origin` 的跨來源回應藏起來，頁面看不到——所以維持原樣。
 

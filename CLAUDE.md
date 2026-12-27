@@ -26,7 +26,7 @@ Claude Code loads a rule file by itself when a file matching its `paths` is read
 - `links.md` — redirect, cache, soft delete, anonymous links, link list, uniqueness races
 - `api-errors.md` — input limits, error contract (RFC 9457)
 - `clicks.md` — click recording, stats, the stats endpoint
-- `rate-limit.md` — the seven policies, bucket keys, test capacities
+- `rate-limit.md` — the per-address and per-account policies, the stats concurrency limit, bucket keys, test capacities
 - `logging.md` — JSON logs, request id, MDC
 - `nginx.md` — `upstream app`, client IP, browser error pages, recreating nginx
 - `deploy.md` — compose wiring, deployment, image pins, Dependabot, backups and monitoring

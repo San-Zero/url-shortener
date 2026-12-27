@@ -18,7 +18,7 @@ A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise back
 - **Click analytics**: owners see all-time clicks and daily clicks for the last 7 days (UTC).
 - **Expiration**: a link can carry an `expiresAt` (at most one year ahead; a signed-in user can omit it for a link that never expires); after that its redirect returns `410 Gone`.
 - **Deactivation**: owners can deactivate a link; its redirect then returns `410 Gone`, while its click history and its code are kept.
-- **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`); anonymous creation has its own, stricter limit.
+- **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`); anonymous creation has its own, stricter limit. Reading stats, listing links and deactivating them are limited per account.
 - **Account limits**: one account creates at most 10 links in any 24 hours, one IP (an IPv6 /64) registers 5 accounts and then one every 4 hours, and the whole site accepts about 50 new accounts in any 24 hours ([why a site-wide limit](#limits-on-new-accounts)).
 
 ## Architecture
@@ -65,6 +65,7 @@ The dependency direction is a test, not a convention: `ArchitectureTest` (ArchUn
 | Cache-aside in Redis; deactivation evicts **after** the DB commit | Redirects are read-heavy; the DB stays the source of truth | One narrow race can leave a deactivated link cached for up to 12 h; a repeat `DELETE` repairs it |
 | Soft delete (`is_active = false`) | Click history survives, and a retired code is never handed to someone else | Every read path must check `is_active`; rows are never removed |
 | Clicks recorded `@Async`, best-effort | The redirect never waits for an INSERT | Clicks can be dropped when the queue is full or lost on restart |
+| Stats queries are limited twice: per account, and to two at a time for the whole site | They are the slowest queries and share the connection pool with redirects. The first limit keeps one account from crowding out the others; the second keeps connections free for redirects | At a busy moment a user can get `503` and has to try again |
 | Nginx in front; the app trusts `X-Forwarded-For` only from private-network peers | One entry point; per-client rate limits still work behind the proxy, and a forged header from anyone else is ignored | Behind Cloudflare, nginx keeps Cloudflare's IP ranges in a hand-maintained list ([details](#client-ip-behind-the-proxy)) |
 | Refresh tokens are random, stored as SHA-256 hashes in PostgreSQL, rotated on every use | Logins can be revoked without another datastore; a used token coming back reveals a theft and ends that login ([details](#refresh-tokens)) | Expired rows need a cleanup job; a client that refreshes twice at once is logged out |
 | Errors are RFC 9457 `application/problem+json` with a stable `type` | Clients branch on `type`, not on message text | Renaming a `type` is a breaking change |
@@ -244,10 +245,10 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 | `POST` | `/api/auth/refresh` | — | `200` | Trade the refresh-token cookie for a new access token and a new cookie; the old token stops working, and presenting it again ends that login (rate-limited) |
 | `POST` | `/api/auth/logout` | — | `204` | End the login the cookie belongs to and clear the cookie; also `204` without a cookie or for an unknown or already revoked token (rate-limited) |
 | `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited; at most 10 links per account in any 24 hours) |
-| `GET` | `/api/urls` | Bearer | `200` | List your own links, deactivated and expired ones included: `?page=0&size=20&sort=created&direction=desc` (all optional, defaults shown; `size` 1–100). Returns `{items, page, size, total, totalPages}`; a page past the last one is `200` with empty `items` |
+| `GET` | `/api/urls` | Bearer | `200` | List your own links, deactivated and expired ones included: `?page=0&size=20&sort=created&direction=desc` (all optional, defaults shown; `size` 1–100). Returns `{items, page, size, total, totalPages}`; a page past the last one is `200` with empty `items` (rate-limited per account, together with `DELETE`) |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated. A browser (`Accept: text/html`) sees a page instead of the JSON for `404`, `410` and `429` |
-| `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
-| `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again |
+| `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) (rate-limited per account; `503` while two stats queries are already running) |
+| `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again (rate-limited per account, together with the list) |
 | `GET` | `/livez`, `/readyz` | — | `200` | Liveness and readiness probes |
 
 Login, refresh and logout also require an `X-CSRF-Protection` header (any value; `401` without it) — see [Refresh tokens](#refresh-tokens).
@@ -267,8 +268,9 @@ Every error is an RFC 9457 problem detail (`application/problem+json`). Errors w
 | `409` | `/problems/duplicate-alias`, `/problems/duplicate-email` |
 | `410` | `/problems/url-expired`, `/problems/url-deactivated` |
 | `429` | `/problems/anonymous-quota-exhausted` (the site-wide anonymous quota is used up; signed-in users are not affected), `/problems/daily-link-limit-reached` (this account created 10 links in the last 24 hours), `/problems/registration-quota-exhausted` (the whole site has no room for new accounts right now) |
+| `503` | `/problems/stats-busy` (two stats queries are already running, whoever sent them) |
 
-Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), a missing `X-CSRF-Protection` header (`401`, or `403` when the request carries a valid access token), per-IP rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/daily-link-limit-reached` carries `Retry-After`, because the next free slot belongs to that account alone. `/problems/anonymous-quota-exhausted` and `/problems/registration-quota-exhausted` have none: anyone may take the next slot, so no waiting time would be honest.
+Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), a missing `X-CSRF-Protection` header (`401`, or `403` when the request carries a valid access token), per-IP and per-account rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/daily-link-limit-reached` carries `Retry-After`, because the next free slot belongs to that account alone. `/problems/anonymous-quota-exhausted`, `/problems/registration-quota-exhausted` and `/problems/stats-busy` have none: anyone may take the next slot, so no waiting time would be honest.
 
 The one exception is a cross-origin request from an origin, method or header that is not allowed: Spring's `CorsFilter` answers it with a plain-text `403 Invalid CORS request` before anything else runs. Only a client that forges its own `Origin` header can read that body — a browser hides any cross-origin response without `Access-Control-Allow-Origin` from the page — so it is left as it is.
 
