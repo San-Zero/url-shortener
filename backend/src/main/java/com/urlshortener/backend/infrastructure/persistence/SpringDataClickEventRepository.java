@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface SpringDataClickEventRepository extends JpaRepository<ClickEventEntity, Long> {
 
+    // 不用衍生查詢：它產生 count(id)，索引 (url_id, clicked_at) 沒有 id，點擊多時會讀整張表
+    @Query(value = "SELECT count(*) FROM click_events WHERE url_id = :urlId", nativeQuery = true)
     long countByUrlId(Long urlId);
 
     // ⚠️ 'UTC' 必須與 AnalyticsService.TIMEZONE 一致：service 用那個常數算視窗起點、填回應的 timezone 標籤，
