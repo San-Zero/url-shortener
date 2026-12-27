@@ -40,6 +40,20 @@ public class AnalyticsController {
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
                             schema = @Schema(implementation = ProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "429",
+            description = "這個帳號查統計太頻繁（about:blank，帶 Retry-After 秒數）",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "503",
+            description = "全站同時查統計的請求太多，和這個帳號的額度無關（/problems/stats-busy，沒有 Retry-After）",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @Operation(summary = "取得短網址統計資料", description = "點擊紀錄採 best-effort 非同步寫入；每日統計 bucket 以 UTC 切分，範圍為包含今天在內的最近 7 天。")
     @GetMapping("/{code}/stats")
     public UrlStatsResponse getUrlStats(@PathVariable String code, Principal principal) {

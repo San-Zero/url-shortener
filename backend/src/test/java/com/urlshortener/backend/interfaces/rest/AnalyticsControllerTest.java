@@ -2,6 +2,7 @@ package com.urlshortener.backend.interfaces.rest;
 
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -19,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.resilience.InvocationRejectedException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -113,5 +115,19 @@ public class AnalyticsControllerTest {
         mockMvc.perform(get("/api/urls/nope/stats").principal(() -> "owner@example.com"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.type").value("/problems/url-not-found"));
+    }
+
+    @Test
+    void getUrlStats_shouldReturn503_whenTooManyAreRunning() throws Exception {
+        when(analyticsService.getUrlStats("b", "owner@example.com"))
+                .thenThrow(new InvocationRejectedException("internal text", analyticsService));
+
+        // ── Act & Assert ─────────────────────────
+        mockMvc.perform(get("/api/urls/b/stats").principal(() -> "owner@example.com"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.type").value("/problems/stats-busy"))
+                .andExpect(jsonPath("$.detail")
+                        .value("Too many statistics requests are running. Please try again shortly."))
+                .andExpect(header().doesNotExist("Retry-After"));
     }
 }

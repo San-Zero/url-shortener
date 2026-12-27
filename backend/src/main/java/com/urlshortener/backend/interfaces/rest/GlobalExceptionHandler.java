@@ -32,6 +32,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.resilience.InvocationRejectedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -207,6 +208,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "registration-quota-exhausted",
                 "Registration Quota Exhausted",
                 ex.getMessage());
+    }
+
+    // 所有 @ConcurrencyLimit 的拒絕都到這裡：第二個方法也用它時，要先分辨是哪一個，否則都會回 stats-busy
+    @ExceptionHandler(InvocationRejectedException.class)
+    public ProblemDetail handleStatsBusy(InvocationRejectedException ex) {
+        return problem(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "stats-busy",
+                "Stats Busy",
+                "Too many statistics requests are running. Please try again shortly.");
     }
 
     @ExceptionHandler(Exception.class)

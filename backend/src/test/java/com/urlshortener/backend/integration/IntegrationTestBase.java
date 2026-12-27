@@ -17,6 +17,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 //   限流邏輯由 RateLimitFilterTest 負責（它自己 new properties，不讀這裡）；這裡只需要「整個套件用不完」。
 @TestPropertySource(
         properties = {
+            // 每個 context 各有一個連線池，共用同一個 PostgreSQL（上限 100）：不要一開始就把 10 條開滿
+            "spring.datasource.hikari.minimum-idle=1",
             "jwt.secret=test-only-secret-not-for-production-0123456789",
             "rate-limit.login.capacity=50",
             "rate-limit.register.capacity=50",
