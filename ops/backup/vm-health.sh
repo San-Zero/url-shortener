@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 每 30 分鐘由 url-shortener-health.timer 執行，結果回報 Healthchecks.io 的兩個 check：
-#   vm-health：WAL 封存、磁碟；abuse-signals：匿名連結的數量、Google Safe Browsing 的標記。
+#   vm-health：WAL 封存、磁碟；abuse-signals：匿名連結、新帳號、帳號連結的數量，Google Safe Browsing 的標記。
 # 分成兩個 check：Healthchecks.io 只在變成 Down 的那一刻寄信，共用一個的話，濫用告警（會紅將近 24 小時）會蓋掉封存告警。
 # 正常 → ping；有問題 → /fail，問題寫在 body（會出現在告警 email）；VM 掛了 → 沒有 ping → 兩個都逾時告警。
 set -euo pipefail
@@ -14,6 +14,10 @@ cd "$(dirname "$0")/../.."
 disk_limit=${DISK_ALERT_PERCENT:-80}
 # 30：超過單一位址一天的上限（rate-limit.anonymous-create，29），一定有兩個以上的來源
 anon_limit=${ANON_ALERT_COUNT:-30}
+# 12：超過單一位址一天能註冊的上限（rate-limit.register，11），一定有兩個以上的來源
+account_limit=${ACCOUNT_ALERT_COUNT:-12}
+# 40：每個帳號一天最多 10 條（account-limits.links-per-day），至少有 4 個帳號在建
+account_link_limit=${ACCOUNT_LINK_ALERT_COUNT:-40}
 problems=()   # → vm-health
 abuse=()      # → abuse-signals
 
@@ -43,7 +47,23 @@ elif [ "$anon" -ge "$anon_limit" ]; then
   abuse+=("${anon} anonymous links created in the last 24 hours (limit ${anon_limit})")
 fi
 
-# ⑤ Safe Browsing：Search Console 不保證被標記時寄信，所以每次自己問 Google（Lookup API v4，限非商業用途）。
+# ⑤ 新帳號：過去 24 小時註冊成功的數量。單一位址開的帳號到不了門檻，那種靠 ⑥
+if ! accounts=$(echo "select count(*) from users where created_at > now() - interval '24 hours';" \
+      | docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'); then
+  abuse+=("cannot count new accounts")
+elif [ "$accounts" -ge "$account_limit" ]; then
+  abuse+=("${accounts} accounts registered in the last 24 hours (limit ${account_limit})")
+fi
+
+# ⑥ 帳號建立的連結：所有帳號加起來，停用、過期的也算（理由同 ④）
+if ! account_links=$(echo "select count(*) from urls where user_id is not null and created_at > now() - interval '24 hours';" \
+      | docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'); then
+  abuse+=("cannot count links created by accounts")
+elif [ "$account_links" -ge "$account_link_limit" ]; then
+  abuse+=("${account_links} links created by accounts in the last 24 hours (limit ${account_link_limit})")
+fi
+
+# ⑦ Safe Browsing：Search Console 不保證被標記時寄信，所以每次自己問 Google（Lookup API v4，限非商業用途）。
 #    只查根網址：抓得到整個網域被標記；單一路徑被標記要查那條路徑才比對得到，那種靠 abuse@ 的檢舉。
 #    查不到也是問題：略過的話，key 被撤銷或 API 被停用時這項檢查會永遠沒聲音。
 #    SAFE_BROWSING_CHECK_URLS 給測試用（例：https://testsafebrowsing.appspot.com/s/phishing.html 一定被標記）
