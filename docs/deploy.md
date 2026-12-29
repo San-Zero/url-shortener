@@ -102,17 +102,18 @@ flowchart TB
 │       │   └── .well-known/security.txt
 │       └── certs/           # VM only, drwx------: origin.pem, origin.key
 └── ops/
-    └── backup/
-        ├── daily-backup.sh                       # pgBackRest full backup, then copy to the vault
-        ├── save-trace-logs.sh                    # by hand, before recreating the app or nginx: keeps the lines that trace abuse
-        ├── vm-health.sh                          # WAL archiving + disk; new links + accounts; Safe Browsing
-        ├── url-shortener-backup.service / .timer
-        └── url-shortener-health.service / .timer
+    ├── backup/
+    │   ├── daily-backup.sh                       # pgBackRest full backup, then copy to the vault
+    │   ├── vm-health.sh                          # WAL archiving + disk; new links + accounts; Safe Browsing
+    │   ├── url-shortener-backup.service / .timer
+    │   └── url-shortener-health.service / .timer
+    └── journald/
+        └── url-shortener.conf                    # how much of the journal is kept, and for how long: app and nginx log there
 ```
 
 **Every file here comes from `main`, and `main` is what production runs.** A deploy is a pull request that changes `docker-compose.versions.yaml` ([Deploy a new version](#deploy-a-new-version)), and a restore copies these files from `main` ([Restore production](#restore-production)). Never copy them from `dev` or a feature branch.
 
-Outside that directory: copies of the four unit files in `/etc/systemd/system/`, `/etc/url-shortener/healthchecks.env` (root, `-rw-------`: the Healthchecks.io ping URLs `HC_DAILY_BACKUP_URL`, `HC_VM_HEALTH_URL`, `HC_ABUSE_SIGNALS_URL` and `HC_FLAGGED_LINKS_URL`), and `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`: `SAFE_BROWSING_API_KEY`, read only by `url-shortener-health.service`).
+Outside that directory: copies of the four unit files in `/etc/systemd/system/`, a copy of the journald file in `/etc/systemd/journald.conf.d/`, `/etc/url-shortener/healthchecks.env` (root, `-rw-------`: the Healthchecks.io ping URLs `HC_DAILY_BACKUP_URL`, `HC_VM_HEALTH_URL`, `HC_ABUSE_SIGNALS_URL` and `HC_FLAGGED_LINKS_URL`), and `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`: `SAFE_BROWSING_API_KEY`, read only by `url-shortener-health.service`).
 
 `.env` on the VM:
 
@@ -170,7 +171,6 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@<elastic-ip>
 cd ~/url-shortener
 docker compose config --images | grep ghcr       # the app, frontend and postgres lines of docker-compose.versions.yaml
 docker compose pull app frontend
-ops/backup/save-trace-logs.sh                    # must end with "saved": the lines below delete the logs of the app and nginx
 docker compose up -d --wait                       # recreates what changed: the app ~20-30 s of downtime, the frontend a second or two
 docker compose up -d --force-recreate nginx       # always, and always after the line above: a second or so of refused connections
 docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(app|frontend) '   # the image lines from step 2; the app (healthy)
@@ -180,7 +180,7 @@ docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(
 
 The last line shows the image that is running, not the one the files name. Step 5 cannot tell the two apart whenever the new version answers its checks the same way as the old one: in December 2026 the files were copied from `main` before the deploy pull request was merged, the app was recreated on the old image, and every check in step 5 still passed.
 
-If the merge also changed files under `docker/nginx/` or `ops/backup/`, or another compose file, copy them too: [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files). Run that section's `nginx -t` before the `up` lines above. Copy them together with this file and in the same session: a `default.conf` that proxies to a service the VM's compose files do not run yet stops nginx at startup, and both sites with it.
+If the merge also changed files under `docker/nginx/` or `ops/`, or another compose file, copy them too: [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files). Run that section's `nginx -t` before the `up` lines above. Copy them together with this file and in the same session: a `default.conf` that proxies to a service the VM's compose files do not run yet stops nginx at startup, and both sites with it.
 
 5. Verify from outside — a real redirect, not just health (a wrong Redis host still reports healthy):
 
@@ -210,7 +210,7 @@ There is a short outage on every deploy: one app instance, recreated in place. T
 Production first, then `main`:
 
 1. On the laptop, `git log -p -- docker-compose.versions.yaml` shows every deploy; take the `app:` or `frontend:` line from the change before the one you are rolling back. The frontend calls the API of the app it was built with: never roll the app back past `sha-2cef2e2` (the first deployed release with the refresh-token cookie and CORS for `url-app`) while the frontend runs — login on `url-app` would stop working. When in doubt, roll both back to a pair that was deployed together.
-2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line, the `save-trace-logs.sh` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead. Never roll the app back past the release that added `users.suspended_at` (V7) while any account is suspended: an older app ignores the column, and the account works again.
+2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead. Never roll the app back past the release that added `users.suspended_at` (V7) while any account is suspended: an older app ignores the column, and the account works again.
 3. The same day, make `main` agree: commit the same line on `dev` (`chore(deploy): roll back app to sha-OLDSHA`) and merge it as in step 3 of the deploy. Until then `main` is wrong about production, and a restore would bring back the release you just removed.
 
 ## Change nginx, compose or ops files
@@ -223,6 +223,7 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml doc
 scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@<elastic-ip>:~/url-shortener/docker/nginx/
 scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@<elastic-ip>:~/url-shortener/docker/nginx/
 scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<elastic-ip>:~/url-shortener/ops/backup/
+scp -i ~/.ssh/url-shortener-aws ops/journald/url-shortener.conf ubuntu@<elastic-ip>:~/url-shortener/ops/journald/
 ```
 
 Copy `static` as a directory, never `static/*`: the shell's `*` skips names that start with a dot, such as `.well-known/`. Compose mounts that directory into nginx; if it is missing on the VM, Docker creates it empty and owned by root at the next `up`. nginx then starts, `security.txt` answers `404`, a browser gets `404` instead of `410` for an expired link (the page itself is missing), and the next `scp` stops with `Permission denied`: run `sudo rm -r ~/url-shortener/docker/nginx/static` on the VM, then copy again.
@@ -231,7 +232,6 @@ Copy `static` as a directory, never `static/*`: the shell's `*` skips names that
 # VM
 cd ~/url-shortener
 docker compose run --rm --no-deps nginx nginx -t   # checks the new files in a throwaway container before touching the live one
-ops/backup/save-trace-logs.sh                    # must end with "saved"
 docker compose up -d --force-recreate nginx
 ```
 
@@ -248,6 +248,16 @@ sudo systemctl daemon-reload
 ```
 
 A script or unit file that reads a new variable or environment file needs it before either is copied: add the variable to its file under `/etc/url-shortener/`, or create the new file there (`sudo install -m 600 /dev/null …`, then `sudo nano …`). The timer runs whatever is on disk at the next `:00` or `:30`, and a script missing a variable stops before it pings: its checks go red once their grace period ends. Copy the script and the unit file in one go, then run the service once (`sudo systemctl start url-shortener-health.service`): it checks the change now, and its ping covers a timer run that fell between the two copies.
+
+A changed `ops/journald/url-shortener.conf` takes effect once it is installed and journald restarted. The containers keep running, and keep logging:
+
+```bash
+# VM
+sudo install -D -m 644 ~/url-shortener/ops/journald/url-shortener.conf /etc/systemd/journald.conf.d/url-shortener.conf
+sudo systemctl restart systemd-journald
+systemd-analyze cat-config systemd/journald.conf | grep -E '^[A-Z]'     # every key of the file; Ubuntu's own ForwardToSyslog=yes comes first, and the last one wins
+journalctl -u systemd-journald -n 20 --no-pager -o cat | grep 'max 2.0G'   # one line or more
+```
 
 Long commands pasted from a chat or a web page sometimes arrive split in two. The second half then runs as a separate command, and the `exit=` printed after it belongs to that half. Put one option per line with a trailing `\`.
 
@@ -384,7 +394,7 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
   | sudo tee /etc/apt/sources.list.d/docker.list
 sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin jq
 sudo usermod -aG docker ubuntu    # log out and back in
-mkdir -p ~/url-shortener/docker/nginx ~/url-shortener/ops/backup ~/url-shortener/scripts
+mkdir -p ~/url-shortener/docker/nginx ~/url-shortener/ops/backup ~/url-shortener/ops/journald ~/url-shortener/scripts
 ```
 
 From the laptop, repo root, on `main` (`<vm>` is the new instance's public IP):
@@ -394,8 +404,11 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml doc
 scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@<vm>:~/url-shortener/docker/nginx/
 scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@<vm>:~/url-shortener/docker/nginx/
 scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<vm>:~/url-shortener/ops/backup/
+scp -i ~/.ssh/url-shortener-aws ops/journald/url-shortener.conf ubuntu@<vm>:~/url-shortener/ops/journald/
 scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scripts/    # rehearsal only
 ```
+
+Then install the journald file, before any container starts: the commands are in [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files). Without it the journal keeps its defaults: no time limit on the client addresses in it, and lines dropped when many arrive at once ([Logs](#logs)).
 
 **2. New credentials.**
 
@@ -602,7 +615,6 @@ docker compose --profile backup config --images | grep -v '@sha256:'   # must pr
 # nginx
 docker compose pull nginx
 docker compose run --rm --no-deps nginx nginx -t   # the new image with the current config, before touching the live one
-ops/backup/save-trace-logs.sh                    # must end with "saved"
 docker compose up -d --wait nginx                  # a second or two of refused connections
 docker compose exec nginx nginx -v                 # the new version
 
@@ -720,7 +732,7 @@ Turn anonymous creation off when anonymous links are abused faster than they can
 | Google Safe Browsing flags `url.sanzero.me` or `url-app.sanzero.me` | `flagged-links` email: `flagged by Safe Browsing: https://…`, with the root URL. Browsers now warn on every link of that host: turn off first so no new ones appear, take the harmful links down, then request a review in Search Console → Security issues |
 | Safe Browsing flags the destinations of several anonymous links | `flagged-links` email: `flagged by Safe Browsing: CODE (…)`. One flagged link is no reason to turn creation off: [take it down](#take-down-a-link) |
 
-The app's `Anonymous link quota exhausted` warning is not a signal: it is logged only on the 1st and every 1000th refusal, nobody reads it, and it is gone once the container is recreated. `abuse-signals` counts the same links from the database instead.
+The app's `Anonymous link quota exhausted` warning is not a signal: it is logged only on the 1st and every 1000th refusal, and nobody reads it. `abuse-signals` counts the same links from the database instead.
 
 The first report or flag of any kind is also the upgrade trigger for screening destinations at creation (B-11) and an admin takedown API: start that work once the incident is over.
 
@@ -731,7 +743,6 @@ Production first, then `main`, as in a rollback:
 ```bash
 # VM
 cd ~/url-shortener
-ops/backup/save-trace-logs.sh                              # must end with "saved": recreating the app below deletes its log
 sed -i 's/APP_ANONYMOUS_LINKS_ENABLED: "true"/APP_ANONYMOUS_LINKS_ENABLED: "false"/' docker-compose.prod.yaml
 docker compose config | grep APP_ANONYMOUS_LINKS_ENABLED   # "false"
 docker compose up -d --wait                                 # recreates the app only (~20-30 s of downtime)
@@ -745,7 +756,7 @@ A `201` means it is still on, and the check itself created a link that expires w
 
 Links created before the switch keep redirecting until they expire (at most 24 hours); take down the reported ones with [Take down a link](#take-down-a-link).
 
-Rehearsed on a throwaway local stack (2026-12-10), with a stand-in for the production line: the `sed` and `config` lines on a copy of `docker-compose.prod.yaml`; `up` recreated only the app; the anonymous `POST` went from `201` to `401`, and a link created before the switch still returned `302`. The app's own log was empty after the recreate; the saved file still held the creation lines.
+Rehearsed on a throwaway local stack (2026-12-10), with a stand-in for the production line: the `sed` and `config` lines on a copy of `docker-compose.prod.yaml`; `up` recreated only the app; the anonymous `POST` went from `201` to `401`, and a link created before the switch still returned `302`. The app's own log was empty after the recreate; since B-50 its lines stay in the VM's journal.
 
 ## Take down a link
 
@@ -792,15 +803,15 @@ LIMIT 50;
 The app logs one `Anonymous link created` line per anonymous link, with its `shortCode` and `requestId`; nginx logs the same request with the client IP first and `rid=<requestId>`:
 
 ```bash
-# VM, ~/url-shortener
-ops/backup/save-trace-logs.sh      # run it first, and go on only after "saved": the commands below read only the saved files
-cat ~/trace-logs/app-*.jsonl | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' | sort -u
-cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u     # the first field is the client IP
+# VM
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep 'Anonymous link created' \
+  | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}'
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager | grep 'rid=REQUEST_ID'     # the first field is the client IP
 ```
 
-The trail goes back about 30 days, and only as far as the logs were saved before each recreate ([Logs](#logs)). A link that cannot be traced can still be taken down.
+The trail goes back about 30 days, or less if the journal filled up first ([Logs](#logs)). A link that cannot be traced can still be taken down.
 
-Rehearsed on a throwaway local stack (2026-12-10): the query listed the three anonymous links; `jq` found the `requestId` both in the live log and in a saved file, and each led to its nginx line (the commands now read the saved files only, B-45); the takedown above turned an anonymous link from `302` to `410`.
+Rehearsed on a throwaway local stack (2026-12-10): the query listed the three anonymous links; `jq` found the `requestId` and it led to its nginx line (the commands now read the journal, B-50); the takedown above turned an anonymous link from `302` to `410`.
 
 ## Disable an account
 
@@ -870,31 +881,29 @@ WHERE l.short_code = 'CODE' OR l.custom_alias = 'CODE';
 From that account to its address, and from the address to the others:
 
 ```bash
-# VM, ~/url-shortener
-ops/backup/save-trace-logs.sh      # run it first, and go on only after "saved": the commands below read only the saved files
-
-# 1. the request that registered the account. No output → stop: not saved above, id not replaced, or the log of this account is gone
-cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
-  | jq -c --arg id 'ACCOUNT_ID' 'select((.newUserId | tostring) == $id) | {time: ."@timestamp", requestId}' | sort -u
+# VM
+# 1. the request that registered the account. No output → stop: id not replaced, or the log of this account is gone
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep 'Account registered' \
+  | jq -c --arg id 'ACCOUNT_ID' 'select((.newUserId | tostring) == $id) | {time: ."@timestamp", requestId}'
 
 # 2. the first field is the client address
-cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager | grep 'rid=REQUEST_ID'
 
 # 3. every successful registration from that address
-cat ~/trace-logs/nginx-*.log \
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager \
   | awk -v a='ADDRESS' '$1 == a && /"POST \/api\/auth\/register [^"]*" 201 /' \
   | grep -oE 'rid=[0-9a-f-]{36}' | cut -d= -f2 | sort -u > /tmp/register-rids.txt
 wc -l < /tmp/register-rids.txt     # how many; at least 1, the account itself. 0 → stop: check ADDRESS
 
 # 4. the accounts they created
-cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep 'Account registered' \
   | grep -F -f /tmp/register-rids.txt | jq -r '.newUserId' | sort -nu | paste -sd,     # for example 42,45 → the IDS below
 ```
 
 - **Compare the whole address**, as above. With `grep '^203.0.113.7'`, an account from `203.0.113.70` would be on the list too.
 - **IPv6:** one connection usually has a whole /64, and its address changes. Replace `$1 == a` with `index($1, a) == 1` and give the first four groups with the colon after them: `2001:db8:1:2:`.
-- The number of ids in 4 should equal the count in 3. Fewer means the app's saved lines start later than nginx's: find the missing accounts by time instead. `cat ~/trace-logs/nginx-*.log | grep -F -f /tmp/register-rids.txt | sort -u` lists every registration; put the time of a missing one in `TIME` (UTC, for example `2026-12-24 17:11:59+00`): `SELECT id, email, created_at FROM users WHERE created_at BETWEEN timestamptz 'TIME' - interval '5 seconds' AND timestamptz 'TIME' + interval '5 seconds';` Several rows mean that more than one person registered in those seconds: look at the links before deciding which.
-- The trail goes back about 30 days, and only as far as the logs were saved before each recreate ([Logs](#logs)).
+- The number of ids in 4 should equal the count in 3. Fewer means some of the app's lines are gone while nginx's are still there: find the missing accounts by time instead. `journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager | grep -F -f /tmp/register-rids.txt` lists every registration; put the time of a missing one in `TIME` (UTC, for example `2026-12-24 17:11:59+00`): `SELECT id, email, created_at FROM users WHERE created_at BETWEEN timestamptz 'TIME' - interval '5 seconds' AND timestamptz 'TIME' + interval '5 seconds';` Several rows mean that more than one person registered in those seconds: look at the links before deciding which.
+- The trail goes back about 30 days, or less if the journal filled up first ([Logs](#logs)).
 
 **The same address is not the same person:** a school, an office or a mobile network shares one. Look at every account and its links before suspending anything:
 
@@ -992,29 +1001,42 @@ docker compose logs nginx --tail 20     # access log: client IP, status, rid=<re
 docker compose logs app --tail 50       # JSON lines; search by requestId
 ```
 
-`rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered. Every container keeps at most three 10 MB log files, and loses them when it is recreated: every deploy recreates the app and nginx.
+`rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered.
 
-**Save the lines that trace abuse before recreating the app or nginx:**
+**`docker compose logs` shows only the container that runs now.** The app and nginx log to the VM's journal (Docker's `journald` driver, B-50), so their lines outlive the container. Read across deploys with:
 
 ```bash
-# VM, ~/url-shortener
-ops/backup/save-trace-logs.sh     # two counts, then "saved"; anything else → fix it before the recreate
+# VM
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager       # every app container so far, oldest line first
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager --since '2026-12-30 08:00' --until '2026-12-30 09:00'   # the VM's clock is UTC
 ```
 
-It copies the lines for new accounts and new links, from both logs, to `~/trace-logs/` (`drwx------`). They hold full client addresses, which are personal data, so each run deletes files older than 30 days (`TRACE_LOG_KEEP_DAYS`). Only a run deletes them: after a month without a deploy, run it by hand. Running it twice is harmless; the tracing commands drop duplicate lines. A crash that loses the VM loses these files too. Keeping logs across a recreate without this step is B-50.
+The other containers keep at most three 10 MB files each, and lose them when they are recreated.
+
+`ops/journald/url-shortener.conf` limits the whole journal of the VM, the system's own lines included:
+
+| Setting | Effect |
+|---|---|
+| `MaxRetentionSec=30day`, `MaxFileSec=1day` | Lines are deleted after 29 to 30 days. nginx's lines hold the full address of every visitor, which is personal data. Whole files are deleted, by their oldest line: with the default `MaxFileSec` of a month, recent lines would go with the old ones |
+| `SystemMaxUse=2G` | When it is full, the oldest file goes first, whoever wrote it. About 60,000 lines a day fit for the full 30 days (about 1.2 KB a line, measured) |
+| `RateLimitIntervalSec=0` | No rate limit. All containers share one, as `docker.service`: during a flood on nginx, journald would silently drop the app's lines too |
+| `Storage=persistent` | The journal is on disk and survives a reboot |
+| `ForwardToSyslog=no` | Ubuntu's default, `yes`, copies every line to `/var/log/syslog`, client addresses included, where neither limit above applies. The system's own lines are now only in the journal too: use `journalctl`, not `/var/log/syslog` or `auth.log` |
+
+Nothing has to be saved before a deploy.
 
 **Refresh token reuse (a login revoked because a used token came back).** nginx logs every failed refresh as the same `401`; the app writes one WARN line only when a used token is presented again and its whole family is revoked — a stolen token or a client that retried. Expired and unknown tokens, a request without the refresh cookie and one without the `X-CSRF-Protection` header log nothing, so a `401` whose `rid` has no app line was one of those four.
 
 ```bash
-# every revoked login still in the log files
-docker compose logs app --no-log-prefix | grep 'reuse detected' | jq -c '{time: ."@timestamp", requestId, familyId, familyUserId, userId}'
+# every revoked login still in the journal
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep 'reuse detected' | jq -c '{time: ."@timestamp", requestId, familyId, familyUserId, userId}'
 
 # from one nginx 401 to the app: copy its rid=…, then
-docker compose logs nginx --no-log-prefix | grep 'POST /api/auth/refresh .* 401 '
-docker compose logs app --no-log-prefix | grep '<rid>'
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager | grep 'POST /api/auth/refresh .* 401 '
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep '<rid>'
 ```
 
-`familyId` identifies the login (`SELECT * FROM refresh_tokens WHERE family_id = '…'`) and `familyUserId` the account it belongs to. `userId` appears only when the request also carried a valid access token, and it is the *caller*: a value different from `familyUserId` means someone replayed another account's token while logged in as themselves. The line never contains the token or its hash. The answer only goes back as far as the rotated files: an older report cannot be checked.
+`familyId` identifies the login (`SELECT * FROM refresh_tokens WHERE family_id = '…'`) and `familyUserId` the account it belongs to. `userId` appears only when the request also carried a valid access token, and it is the *caller*: a value different from `familyUserId` means someone replayed another account's token while logged in as themselves. The line never contains the token or its hash. The answer only goes back as far as the journal: an older report cannot be checked.
 
 ## Known gaps
 
@@ -1024,5 +1046,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **Manual deploys:** a pull request for `docker-compose.versions.yaml`, then `scp` and `up` by hand (B-15).
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
 - **No screening at creation:** a harmful link works until the next `flagged-links` run finds it, up to 30 minutes, or longer if Google does not list it yet (B-11). Registration is closed in production, but anonymous creation is on (P5-07): anyone can create a link, which lives at most 24 hours, within the per-address limit (29 a day) and the site-wide quota (120 in any 24 hours). A reported link is taken down by hand ([Take down a link](#take-down-a-link)).
-- **Logs stay in the containers:** recreating a container discards its logs, and nothing ships them elsewhere. Only the lines that trace abuse are kept, by hand and for 30 days ([Logs](#logs), B-50).
+- **Logs live on the VM only:** losing the VM loses them (B-51). The app's and nginx's lines are kept for up to 30 days ([Logs](#logs)); the other containers' go with the container.
+- **A flood can push the log out:** the journal is limited by size, and nginx also logs the requests it or the app refuses. At about 500 requests a second, 2 GB fills in about an hour (calculated, not measured): the lines that trace an earlier registration or link are then gone. Accepted in B-50.
 - **No admin tools:** taking down someone else's link or suspending an account is SQL by hand — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account).

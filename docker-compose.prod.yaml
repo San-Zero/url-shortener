@@ -4,9 +4,14 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+# app 和 nginx 的 log 要用來追查濫用，交給主機保管，重建容器後還在（B-50）
+# 大小和期限在 ops/journald/url-shortener.conf；這裡不能寫 max-size，journald 不認得，容器會啟動失敗
+x-logging-journald: &logging-journald
+  driver: journald
+
 services:
   app:
-    logging: *logging
+    logging: *logging-journald
     build: !reset null
     image: !reset null   # 版本只寫在 docker-compose.versions.yaml；少了它 compose 會拒絕啟動，不會退回本機的 :dev
     environment:
@@ -54,7 +59,7 @@ services:
     logging: *logging
     ports: !reset []
   nginx:
-    logging: *logging
+    logging: *logging-journald
     ports:
       - "443:443"
     volumes:

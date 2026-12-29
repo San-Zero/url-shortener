@@ -102,17 +102,18 @@ flowchart TB
 │       │   └── .well-known/security.txt
 │       └── certs/           # 只存在 VM 上，drwx------：origin.pem、origin.key
 └── ops/
-    └── backup/
-        ├── daily-backup.sh                       # pgBackRest 完整備份，接著複製到 vault
-        ├── save-trace-logs.sh                    # 重建 app 或 nginx 之前手動執行：留下追查濫用要用的行
-        ├── vm-health.sh                          # 檢查 WAL 封存、磁碟；新連結、新帳號；Safe Browsing
-        ├── url-shortener-backup.service / .timer
-        └── url-shortener-health.service / .timer
+    ├── backup/
+    │   ├── daily-backup.sh                       # pgBackRest 完整備份，接著複製到 vault
+    │   ├── vm-health.sh                          # 檢查 WAL 封存、磁碟；新連結、新帳號；Safe Browsing
+    │   ├── url-shortener-backup.service / .timer
+    │   └── url-shortener-health.service / .timer
+    └── journald/
+        └── url-shortener.conf                    # journal 留多少、留多久：app 和 nginx 的 log 在那裡
 ```
 
 **這裡的每個檔案都來自 `main`，而 `main` 就是正式環境在跑的東西。** 部署是一個修改 `docker-compose.versions.yaml` 的 pull request（見[部署新版](#部署新版)），還原時也從 `main` 複製這些檔案（見[還原正式環境](#還原正式環境)）。絕不從 `dev` 或 feature branch 複製。
 
-這個目錄以外還有：`/etc/systemd/system/` 裡那四個 unit 檔的副本，`/etc/url-shortener/healthchecks.env`（root，`-rw-------`：Healthchecks.io 的 ping URL，`HC_DAILY_BACKUP_URL`、`HC_VM_HEALTH_URL`、`HC_ABUSE_SIGNALS_URL` 和 `HC_FLAGGED_LINKS_URL`），以及 `/etc/url-shortener/safe-browsing.env`（root，`-rw-------`：`SAFE_BROWSING_API_KEY`，只有 `url-shortener-health.service` 讀它）。
+這個目錄以外還有：`/etc/systemd/system/` 裡那四個 unit 檔的副本，`/etc/systemd/journald.conf.d/` 裡那個 journald 設定檔的副本，`/etc/url-shortener/healthchecks.env`（root，`-rw-------`：Healthchecks.io 的 ping URL，`HC_DAILY_BACKUP_URL`、`HC_VM_HEALTH_URL`、`HC_ABUSE_SIGNALS_URL` 和 `HC_FLAGGED_LINKS_URL`），以及 `/etc/url-shortener/safe-browsing.env`（root，`-rw-------`：`SAFE_BROWSING_API_KEY`，只有 `url-shortener-health.service` 讀它）。
 
 VM 上的 `.env`：
 
@@ -170,7 +171,6 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@<elastic-ip>
 cd ~/url-shortener
 docker compose config --images | grep ghcr       # docker-compose.versions.yaml 裡 app、frontend 和 postgres 那三行
 docker compose pull app frontend
-ops/backup/save-trace-logs.sh                    # 最後一行必須是 saved：下面兩行會刪掉 app 和 nginx 的 log
 docker compose up -d --wait                       # 重建有變的：app 約 20–30 秒中斷，frontend 一兩秒
 docker compose up -d --force-recreate nginx       # 每次都跑，而且一定在上一行之後：約一秒連不上
 docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(app|frontend) '   # 第 2 步那幾行 image；app 要 (healthy)
@@ -180,7 +180,7 @@ docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(
 
 最後一行看的是正在跑的 image，不是檔案裡寫的那個。新版本對第 5 步各項檢查的回應和舊版一樣時，第 5 步分不出兩者：2026 年 12 月有一次在部署 PR 合併之前就從 `main` 複製了檔案，app 用舊 image 重建，第 5 步的檢查照樣全部通過。
 
-如果這次合併也改了 `docker/nginx/`、`ops/backup/` 底下的檔案或其他 compose 檔，也要一起複製：見〈改了 nginx、compose 或 ops 檔〉，那一節的 `nginx -t` 要在上面兩行 `up` 之前跑。要和這個檔案在同一次一起複製：`default.conf` 要是轉發到 VM 的 compose 還沒在跑的服務，nginx 啟動時就會停下來，兩個網站一起掛。
+如果這次合併也改了 `docker/nginx/`、`ops/` 底下的檔案或其他 compose 檔，也要一起複製：見〈改了 nginx、compose 或 ops 檔〉，那一節的 `nginx -t` 要在上面兩行 `up` 之前跑。要和這個檔案在同一次一起複製：`default.conf` 要是轉發到 VM 的 compose 還沒在跑的服務，nginx 啟動時就會停下來，兩個網站一起掛。
 
 5. 從外面驗收。要真的打一次 redirect，不能只看 health（Redis 主機設錯時，app 照樣顯示 healthy）：
 
@@ -210,7 +210,7 @@ curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'conten
 先救正式環境，再讓 `main` 跟上：
 
 1. 在筆電上跑 `git log -p -- docker-compose.versions.yaml`，每次部署都在裡面；拿要退掉的那一版之前那次改動的 `app:` 或 `frontend:` 那一行。前端呼叫的是和它一起 build 的那版 app 的 API：前端在跑的時候，app 絕不要退到 `sha-2cef2e2` 之前（它是第一個上線、帶 refresh token cookie 和 `url-app` CORS 的版本）——否則 `url-app` 上無法登入。不確定時，兩行一起退到曾經一起部署過的那一組。
-2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull`、`save-trace-logs.sh` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。只要還有帳號被停權，app 絕不要退到加入 `users.suspended_at`（V7）之前的版本：舊版不認得這個欄位，被停權的帳號會恢復可用。
+2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。只要還有帳號被停權，app 絕不要退到加入 `users.suspended_at`（V7）之前的版本：舊版不認得這個欄位，被停權的帳號會恢復可用。
 3. 當天就讓 `main` 跟上：在 `dev` commit 同一行（`chore(deploy): roll back app to sha-OLDSHA`），照部署第 3 步合併。在那之前，`main` 記錄的版本是錯的，這時候還原，會把剛退掉的那一版又裝回來。
 
 ## 改了 nginx、compose 或 ops 檔
@@ -223,6 +223,7 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml doc
 scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@<elastic-ip>:~/url-shortener/docker/nginx/
 scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@<elastic-ip>:~/url-shortener/docker/nginx/
 scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<elastic-ip>:~/url-shortener/ops/backup/
+scp -i ~/.ssh/url-shortener-aws ops/journald/url-shortener.conf ubuntu@<elastic-ip>:~/url-shortener/ops/journald/
 ```
 
 `static` 要整個目錄複製，不要寫 `static/*`：shell 的 `*` 會跳過點開頭的名字，例如 `.well-known/`。compose 會把這個目錄掛進 nginx；VM 上沒有這個目錄的話，下一次 `up` 時 Docker 會自己建一個空的、屬於 root 的目錄。結果 nginx 照常啟動，`security.txt` 回 `404`，瀏覽器打開過期的連結也會拿到 `404` 而不是 `410`（錯誤頁的檔案不在），下一次 `scp` 會停在 `Permission denied`：在 VM 上跑 `sudo rm -r ~/url-shortener/docker/nginx/static`，再複製一次。
@@ -231,7 +232,6 @@ scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<elastic-ip>:~/url-shortener
 # VM
 cd ~/url-shortener
 docker compose run --rm --no-deps nginx nginx -t   # 開一個臨時容器檢查新檔案，不動到正在跑的那個
-ops/backup/save-trace-logs.sh                    # 最後一行必須是 saved
 docker compose up -d --force-recreate nginx
 ```
 
@@ -248,6 +248,16 @@ sudo systemctl daemon-reload
 ```
 
 腳本或 unit 檔要讀新的變數或新的環境檔時，要先準備好，兩個都還沒複製之前就要準備：把變數加進 `/etc/url-shortener/` 底下對應的檔案，或在那裡建新檔（`sudo install -m 600 /dev/null …`，再 `sudo nano …`）。timer 在下一個 `:00` 或 `:30` 會執行磁碟上現有的檔案；少了變數，腳本會在 ping 之前就停下，寬限期一過，它負責的 check 就會變紅。腳本和 unit 檔一次複製完，接著手動跑一次 service（`sudo systemctl start url-shortener-health.service`）：馬上驗證這次的改動；萬一 timer 剛好在兩次複製之間執行而失敗，這次的 ping 也能補上。
+
+`ops/journald/url-shortener.conf` 改了之後，要安裝並重啟 journald 才會生效。容器不會停，也會繼續寫 log：
+
+```bash
+# VM
+sudo install -D -m 644 ~/url-shortener/ops/journald/url-shortener.conf /etc/systemd/journald.conf.d/url-shortener.conf
+sudo systemctl restart systemd-journald
+systemd-analyze cat-config systemd/journald.conf | grep -E '^[A-Z]'     # 檔案裡的每個 key；前面會先出現 Ubuntu 自己的 ForwardToSyslog=yes，以最後一個為準
+journalctl -u systemd-journald -n 20 --no-pager -o cat | grep 'max 2.0G'   # 一行以上
+```
 
 從對話或網頁複製的長指令，有時貼上時會被斷成兩行。後半段會變成另一條指令執行，後面印出的 `exit=` 也是那半段的結果。每個參數各放一行，行尾加 `\`。
 
@@ -384,7 +394,7 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
   | sudo tee /etc/apt/sources.list.d/docker.list
 sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin jq
 sudo usermod -aG docker ubuntu    # 登出再登入才會生效
-mkdir -p ~/url-shortener/docker/nginx ~/url-shortener/ops/backup ~/url-shortener/scripts
+mkdir -p ~/url-shortener/docker/nginx ~/url-shortener/ops/backup ~/url-shortener/ops/journald ~/url-shortener/scripts
 ```
 
 在筆電的 repo 根目錄、切到 `main` 之後（`<vm>` 是新機器的 public IP）：
@@ -394,8 +404,11 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.yaml docker-compose.prod.yaml doc
 scp -i ~/.ssh/url-shortener-aws docker/nginx/*.conf ubuntu@<vm>:~/url-shortener/docker/nginx/
 scp -r -i ~/.ssh/url-shortener-aws docker/nginx/static ubuntu@<vm>:~/url-shortener/docker/nginx/
 scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<vm>:~/url-shortener/ops/backup/
+scp -i ~/.ssh/url-shortener-aws ops/journald/url-shortener.conf ubuntu@<vm>:~/url-shortener/ops/journald/
 scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scripts/    # 只有演練需要
 ```
+
+接著先安裝 journald 設定檔，再啟動任何容器：指令在[改了 nginx、compose 或 ops 檔](#改了-nginxcompose-或-ops-檔)。沒裝的話，journal 會用預設值：裡面的 client 位址沒有保留期限，短時間大量寫入時會丟行（[Log](#log)）。
 
 **2. 新的憑證。**
 
@@ -602,7 +615,6 @@ docker compose --profile backup config --images | grep -v '@sha256:'   # 必須�
 # nginx
 docker compose pull nginx
 docker compose run --rm --no-deps nginx nginx -t   # 用新 image 檢查現在的設定，還沒動到正在跑的那個
-ops/backup/save-trace-logs.sh                    # 最後一行必須是 saved
 docker compose up -d --wait nginx                  # 一兩秒連線被拒
 docker compose exec nginx nginx -v                 # 新版本
 
@@ -720,7 +732,7 @@ aws ec2 get-managed-prefix-list-entries --prefix-list-id <prefix-list-id> --quer
 | Google Safe Browsing 標記了 `url.sanzero.me` 或 `url-app.sanzero.me` | `flagged-links` 的 email：`flagged by Safe Browsing: https://…`，後面是根網址。瀏覽器現在會對那個網域的每條連結顯示警告：先關掉，免得再出現新的，再下架有害的連結，然後到 Search Console → 安全性問題申請複查 |
 | Safe Browsing 標記了好幾條匿名連結的目的地 | `flagged-links` 的 email：`flagged by Safe Browsing: CODE (…)`。只有一條被標記時不用關閉匿名建立：[把它下架](#下架一條連結)就好 |
 
-app 的 `Anonymous link quota exhausted` 警告不是訊號：它只在第 1 次和每第 1000 次拒絕時寫一行，沒有人會去讀，容器重建後就不見了。`abuse-signals` 改成直接從資料庫數同樣的連結。
+app 的 `Anonymous link quota exhausted` 警告不是訊號：它只在第 1 次和每第 1000 次拒絕時寫一行，沒有人會去讀。`abuse-signals` 改成直接從資料庫數同樣的連結。
 
 第一筆檢舉或標記，不論哪一種，也是「建立時檢查目的地（B-11）」和「管理員下架 API」的升級觸發條件：事件處理完就開始做。
 
@@ -731,7 +743,6 @@ app 的 `Anonymous link quota exhausted` 警告不是訊號：它只在第 1 次
 ```bash
 # VM
 cd ~/url-shortener
-ops/backup/save-trace-logs.sh                              # 最後一行必須是 saved：下面重建 app 時，它的 log 會一起刪掉
 sed -i 's/APP_ANONYMOUS_LINKS_ENABLED: "true"/APP_ANONYMOUS_LINKS_ENABLED: "false"/' docker-compose.prod.yaml
 docker compose config | grep APP_ANONYMOUS_LINKS_ENABLED   # "false"
 docker compose up -d --wait                                 # 只會重建 app（約 20–30 秒中斷）
@@ -745,7 +756,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls
 
 關閉之前建立的連結，會繼續轉址直到過期（最多 24 小時）；被檢舉的那些，用[下架一條連結](#下架一條連結)處理。
 
-已在本機的拋棄式 stack 演練過（2026-12-10），用一個替身檔代替正式站那一行：`sed` 和 `config` 兩行跑在 `docker-compose.prod.yaml` 的副本上；`up` 只重建了 app；匿名 `POST` 從 `201` 變成 `401`，關閉前建立的連結仍然回 `302`。重建之後 app 自己的 log 是空的；先存下來的檔案裡，建立紀錄都還在。
+已在本機的拋棄式 stack 演練過（2026-12-10），用一個替身檔代替正式站那一行：`sed` 和 `config` 兩行跑在 `docker-compose.prod.yaml` 的副本上；`up` 只重建了 app；匿名 `POST` 從 `201` 變成 `401`，關閉前建立的連結仍然回 `302`。重建之後 app 自己的 log 是空的；B-50 之後，它的 log 會留在 VM 的 journal 裡。
 
 ## 下架一條連結
 
@@ -792,15 +803,15 @@ LIMIT 50;
 每建立一條匿名連結，app 就記一行 `Anonymous link created`，帶它的 `shortCode` 和 `requestId`；nginx 也記了同一個請求，開頭是 client IP，後面有 `rid=<requestId>`：
 
 ```bash
-# VM，~/url-shortener
-ops/backup/save-trace-logs.sh      # 一定要先跑，看到 saved 才繼續：下面只查存下來的檔案
-cat ~/trace-logs/app-*.jsonl | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' | sort -u
-cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u     # 第一個欄位就是 client IP
+# VM
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep 'Anonymous link created' \
+  | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}'
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager | grep 'rid=REQUEST_ID'     # 第一個欄位就是 client IP
 ```
 
-大約能追溯 30 天，而且每次重建前都要有存 log（見 [Log](#log)）。追不到建立者的連結，照樣可以下架。
+大約能追溯 30 天；journal 先寫滿的話會更短（見 [Log](#log)）。追不到建立者的連結，照樣可以下架。
 
-已在本機的拋棄式 stack 演練過（2026-12-10）：查詢列出了三條匿名連結；`jq` 在即時的 log 和存下來的檔案裡都找到了 `requestId`，各自對到 nginx 的那一行（現在的指令改成只查存下來的檔案，B-45）；上面的下架步驟讓一條匿名連結從 `302` 變成 `410`。
+已在本機的拋棄式 stack 演練過（2026-12-10）：查詢列出了三條匿名連結；`jq` 找到了 `requestId`，也對到 nginx 的那一行（現在的指令改成查 journal，B-50）；上面的下架步驟讓一條匿名連結從 `302` 變成 `410`。
 
 ## 停用帳號
 
@@ -870,31 +881,29 @@ WHERE l.short_code = 'CODE' OR l.custom_alias = 'CODE';
 從這個帳號找到位址，再從位址找到其他帳號：
 
 ```bash
-# VM，~/url-shortener
-ops/backup/save-trace-logs.sh      # 一定要先跑，看到 saved 才繼續：下面只查存下來的檔案
-
-# 1. 註冊這個帳號的那個請求。沒有輸出 → 停下來：上面沒存檔、id 沒換掉，或這個帳號的 log 已經不在了
-cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
-  | jq -c --arg id 'ACCOUNT_ID' 'select((.newUserId | tostring) == $id) | {time: ."@timestamp", requestId}' | sort -u
+# VM
+# 1. 註冊這個帳號的那個請求。沒有輸出 → 停下來：id 沒換掉，或這個帳號的 log 已經不在了
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep 'Account registered' \
+  | jq -c --arg id 'ACCOUNT_ID' 'select((.newUserId | tostring) == $id) | {time: ."@timestamp", requestId}'
 
 # 2. 第一欄是 client 的位址
-cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager | grep 'rid=REQUEST_ID'
 
 # 3. 同一個位址每一次成功的註冊
-cat ~/trace-logs/nginx-*.log \
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager \
   | awk -v a='ADDRESS' '$1 == a && /"POST \/api\/auth\/register [^"]*" 201 /' \
   | grep -oE 'rid=[0-9a-f-]{36}' | cut -d= -f2 | sort -u > /tmp/register-rids.txt
 wc -l < /tmp/register-rids.txt     # 幾次；至少是 1，也就是這個帳號自己。0 → 停下來檢查 ADDRESS
 
 # 4. 這些請求建立了哪些帳號
-cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep 'Account registered' \
   | grep -F -f /tmp/register-rids.txt | jq -r '.newUserId' | sort -nu | paste -sd,     # 例如 42,45 → 就是下面的 IDS
 ```
 
 - **要比對整個位址**，像上面那樣。用 `grep '^203.0.113.7'` 的話，從 `203.0.113.70` 註冊的帳號也會被列進來。
 - **IPv6：** 一條網路通常有一整個 /64，位址會變。把 `$1 == a` 換成 `index($1, a) == 1`，位址只給前四組，連同後面的冒號：`2001:db8:1:2:`。
-- 第 4 步的 id 數應該等於第 3 步的次數。比較少，代表 app 存下來的 log 開始得比 nginx 晚：少掉的帳號改用時間找。`cat ~/trace-logs/nginx-*.log | grep -F -f /tmp/register-rids.txt | sort -u` 列出每次註冊，把少掉的那次的時間填進 `TIME`（UTC，例如 `2026-12-24 17:11:59+00`）：`SELECT id, email, created_at FROM users WHERE created_at BETWEEN timestamptz 'TIME' - interval '5 seconds' AND timestamptz 'TIME' + interval '5 seconds';` 出現好幾列，代表那幾秒內不只一個人註冊：先看連結，再決定是哪一個。
-- 大約能追溯 30 天，而且每次重建前都要有存 log（[Log](#log)）。
+- 第 4 步的 id 數應該等於第 3 步的次數。比較少，代表 app 有些行已經不在，nginx 的還在：少掉的帳號改用時間找。`journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager | grep -F -f /tmp/register-rids.txt` 列出每次註冊，把少掉的那次的時間填進 `TIME`（UTC，例如 `2026-12-24 17:11:59+00`）：`SELECT id, email, created_at FROM users WHERE created_at BETWEEN timestamptz 'TIME' - interval '5 seconds' AND timestamptz 'TIME' + interval '5 seconds';` 出現好幾列，代表那幾秒內不只一個人註冊：先看連結，再決定是哪一個。
+- 大約能追溯 30 天；journal 先寫滿的話會更短（[Log](#log)）。
 
 **同一個位址不等於同一個人：** 學校、公司、行動網路都會共用位址。停權之前，先看過每個帳號和它的連結：
 
@@ -992,29 +1001,42 @@ docker compose logs nginx --tail 20     # access log：client IP、狀態碼、r
 docker compose logs app --tail 50       # 每行一個 JSON；用 requestId 搜尋
 ```
 
-nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請求可以從 Cloudflare（Ray ID）一路追到 nginx，再追到 app。`rid=-` 表示 app 根本沒有回應。每個容器最多保留 3 個 10 MB 的 log 檔，而且容器一重建就全部消失：每次部署都會重建 app 和 nginx。
+nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請求可以從 Cloudflare（Ray ID）一路追到 nginx，再追到 app。`rid=-` 表示 app 根本沒有回應。
 
-**重建 app 或 nginx 之前，先把追查濫用要用的行存下來：**
+**`docker compose logs` 只看得到現在正在跑的容器。** app 和 nginx 的 log 寫進 VM 的 journal（Docker 的 `journald` driver，B-50），容器重建後還在。要跨部署查，用：
 
 ```bash
-# VM，~/url-shortener
-ops/backup/save-trace-logs.sh     # 印出兩個行數，最後是 saved；不是的話，先處理好再重建
+# VM
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager       # 到目前為止每一個 app 容器，從最舊的行開始
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager --since '2026-12-30 08:00' --until '2026-12-30 09:00'   # VM 的時鐘是 UTC
 ```
 
-它從兩邊的 log 挑出建立帳號、建立連結的行，存到 `~/trace-logs/`（`drwx------`）。裡面有完整的 client 位址，屬於個資，所以每次執行都會刪掉超過 30 天的檔案（`TRACE_LOG_KEEP_DAYS`）。只有執行時才會刪：超過一個月沒部署的話，要手動跑一次。重複執行沒有副作用，追查的指令會去掉重複的行。VM 整台不見時，這些檔案也會不見。讓 log 不隨容器消失、不用再做這一步，是 B-50。
+其他容器各自最多保留 3 個 10 MB 的檔案，容器重建時就消失。
+
+`ops/journald/url-shortener.conf` 限制的是整台 VM 的 journal，系統自己的 log 也算在內：
+
+| 設定 | 效果 |
+|---|---|
+| `MaxRetentionSec=30day`、`MaxFileSec=1day` | 每一行留 29 到 30 天就刪掉。nginx 的 log 有每個訪客的完整位址，屬於個資。刪除以整個檔案為單位，看的是檔案裡最舊的一行：`MaxFileSec` 用預設的一個月的話，最近的行會跟著舊的一起消失 |
+| `SystemMaxUse=2G` | 滿了就從最舊的檔案開始刪，不管是誰寫的。平均每天 6 萬行以內能留滿 30 天（每行約 1.2 KB，實測） |
+| `RateLimitIntervalSec=0` | 不限制寫入速率。所有容器都算在 `docker.service` 名下、共用一份額度：nginx 被大量請求打的時候，journald 會連 app 的行也一起丟掉，而且不報錯 |
+| `Storage=persistent` | journal 寫在硬碟上，重開機後還在 |
+| `ForwardToSyslog=no` | Ubuntu 預設是 `yes`，會把每一行（包含 client 位址）再抄進 `/var/log/syslog`，上面的大小和期限都管不到。系統自己的 log 現在也只在 journal 裡：用 `journalctl` 查，不要看 `/var/log/syslog` 或 `auth.log` |
+
+部署之前不用再存任何 log。
 
 **refresh token 重複使用（一張用過的 token 又出現，那次登入被整個作廢）。** nginx 把每一次失敗的換新都記成同樣的 `401`；app 只在「用過的 token 又被拿出來、整個 family 被作廢」時寫一行 WARN——可能是 token 被偷，也可能是 client 重送。過期或不存在的 token、沒帶 refresh cookie 的請求、沒帶 `X-CSRF-Protection` header 的請求都不寫 log，所以 `rid` 在 app 找不到對應行的 `401`，就是這四種之一。
 
 ```bash
-# log 檔裡還留著的、每一次被作廢的登入
-docker compose logs app --no-log-prefix | grep 'reuse detected' | jq -c '{time: ."@timestamp", requestId, familyId, familyUserId, userId}'
+# journal 裡還留著的、每一次被作廢的登入
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep 'reuse detected' | jq -c '{time: ."@timestamp", requestId, familyId, familyUserId, userId}'
 
 # 從 nginx 的一行 401 追到 app：複製它的 rid=…，再
-docker compose logs nginx --no-log-prefix | grep 'POST /api/auth/refresh .* 401 '
-docker compose logs app --no-log-prefix | grep '<rid>'
+journalctl CONTAINER_NAME=url_shortener_nginx -o cat --no-pager | grep 'POST /api/auth/refresh .* 401 '
+journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep '<rid>'
 ```
 
-`familyId` 指出是哪一次登入（`SELECT * FROM refresh_tokens WHERE family_id = '…'`），`familyUserId` 是那次登入所屬的帳號。`userId` 只在請求同時帶了有效的 access token 時才出現，而且它是**呼叫的人**：和 `familyUserId` 不同，代表有人用自己的帳號登入著，同時重放了另一個帳號的 token。這一行從不包含 token 或它的 hash。能查的範圍只到輪替後還留著的 log 檔：更早的回報沒辦法查。
+`familyId` 指出是哪一次登入（`SELECT * FROM refresh_tokens WHERE family_id = '…'`），`familyUserId` 是那次登入所屬的帳號。`userId` 只在請求同時帶了有效的 access token 時才出現，而且它是**呼叫的人**：和 `familyUserId` 不同，代表有人用自己的帳號登入著，同時重放了另一個帳號的 token。這一行從不包含 token 或它的 hash。能查的範圍只到 journal 裡還留著的：更早的回報沒辦法查。
 
 ## 目前的缺口
 
@@ -1024,5 +1046,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **手動部署：** 開一個改 `docker-compose.versions.yaml` 的 pull request，再手動 `scp` 和 `up`（B-15）。
 - **只有一個 instance：** 每次部署、重開機都會短暫中斷；限流額度存在記憶體裡（B-02）。
 - **建立時不檢查目的地：** 有害的連結在下一次 `flagged-links` 執行找到它之前都能用，最多 30 分鐘；Google 還沒列出的話會更久（B-11）。正式站的註冊是關的，但匿名建立是開的（P5-07）：任何人都能建立連結，最多存活 24 小時，受每個位址的上限（一天 29 條）和全站額度（任何 24 小時 120 條）限制。被檢舉的連結靠人工下架（[下架一條連結](#下架一條連結)）。
-- **log 只存在容器裡：** 容器重建時，它的 log 就跟著消失，也沒有把 log 送到別處。只有追查濫用要用的行會手動存下來，保留 30 天（[Log](#log)、B-50）。
+- **log 只存在 VM 上：** VM 整台不見時，log 也會不見（B-51）。app 和 nginx 的行最多留 30 天（[Log](#log)）；其他容器的 log 會跟著容器消失。
+- **大量請求可以把 log 擠掉：** journal 有大小上限，而 nginx 連被它或 app 拒絕的請求也會記一行。每秒約 500 個請求時，2 GB 大約一小時就會寫滿（計算值，不是實測）：更早的註冊、建立連結的紀錄就追不到了。B-50 決定接受這一點。
 - **沒有管理工具：** 下架別人的連結、把帳號停權，都要手動下 SQL——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。
