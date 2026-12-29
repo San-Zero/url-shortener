@@ -105,7 +105,7 @@ flowchart TB
 
 - 瀏覽器的 TLS 由 Cloudflare 處理；機器的防火牆只讓 Cloudflare 的 IP 範圍連 443，所以沒有人能繞過它。
 - nginx 只有在連線真的來自 Cloudflare 時，才採用 Cloudflare header 裡的 client IP，再把這一個可信的值交給 app（[細節](#proxy-後面的-client-ip)）。
-- 告警以 email 送到維運者手上：UptimeRobot 從外面檢查兩個網域；機器向 Healthchecks.io 回報備份、WAL 歸檔和磁碟空間，另外用一個獨立的 check 回報一波匿名連結和任一網域被 Google Safe Browsing 標記（[監控](docs/deploy.zh-TW.md#監控和告警)）。
+- 告警以 email 送到維運者手上：UptimeRobot 從外面檢查兩個網域；機器向 Healthchecks.io 回報備份、WAL 歸檔和磁碟空間，另外用兩個獨立的 check 回報短時間內大量出現的連結和帳號，以及任一網域或最近連結的目的地被 Google Safe Browsing 標記（[監控](docs/deploy.zh-TW.md#監控和告警)）。
 - merge 進 `main` 會 build arm64 的 image，以 commit 為 tag 推到 GHCR；部署是一個 pull request，在 `docker-compose.versions.yaml` 裡釘住那個 tag 和它的 digest。
 
 部署、退版與維運步驟：[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md)。
@@ -369,7 +369,7 @@ user ──► Cloudflare ──► nginx ────────────�
 
 ## 範圍與已知限制
 
-- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`）；線上版關閉註冊、開啟匿名建立。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。檢舉寄到 `abuse@sanzero.me`（[見下方](#檢舉濫用與回報漏洞)）；一波匿名連結或任一網域被 Safe Browsing 標記時會告警。可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
+- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`）；線上版關閉註冊、開啟匿名建立。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。檢舉寄到 `abuse@sanzero.me`（[見下方](#檢舉濫用與回報漏洞)）；短時間內出現大量連結或帳號時會告警；任一網域，或 7 天內建立的連結的目的地，被 Google Safe Browsing 標記時也會告警（每 30 分鐘查一次）。可能的下一步是在建立連結之前就先檢查目的地。
 - **共用網域**：短網址放在個人網域的子網域上。如果有人拿匿名連結釣魚、網域被黑名單標記，同一個網域上的其他服務也可能一起被標記。只給短網址用的專用網域可以把影響關在裡面；但搬過去之後，舊的連結還得在舊網域上繼續能用，所以等網域第一次被標記時再搬。
 - **只支援單一 instance**：限流的 bucket 和全站的匿名額度都存在記憶體裡，所以限制是以 instance 為單位——多一台 instance，限制就變成兩倍。
 - **維運**：只有一台 VM、手動部署；有備份（持續的 WAL 歸檔加上每日完整備份）和告警，但沒有 metrics 和儀表板（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。

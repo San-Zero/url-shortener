@@ -51,8 +51,8 @@ flowchart TB
     pg -->|"WAL at least hourly<br/>full backup daily"| repo[("R2 url-shortener-backup<br/>pgBackRest repo, encrypted")]
     repo -->|"rclone copy<br/>after each backup"| vault[("R2 url-shortener-vault<br/>copies · bucket lock 14 days")]
 
-    timers -->|"look up both roots"| sb["Google Safe Browsing<br/>Lookup API"]
-    timers -->|pings| hc["Healthchecks.io<br/>daily-backup · vm-health · abuse-signals"]
+    timers -->|"look up both roots<br/>and recent links"| sb["Google Safe Browsing<br/>Lookup API"]
+    timers -->|pings| hc["Healthchecks.io<br/>daily-backup · vm-health<br/>abuse-signals · flagged-links"]
     ur["UptimeRobot<br/>every 5 min"] -->|"HEAD /readyz<br/>HEAD url-app /"| cf["Cloudflare edge"]
     cf --> vm
 
@@ -104,14 +104,15 @@ flowchart TB
 └── ops/
     └── backup/
         ├── daily-backup.sh                       # pgBackRest full backup, then copy to the vault
-        ├── vm-health.sh                          # WAL archiving + disk; anonymous links + Safe Browsing
+        ├── save-trace-logs.sh                    # by hand, before recreating the app or nginx: keeps the lines that trace abuse
+        ├── vm-health.sh                          # WAL archiving + disk; new links + accounts; Safe Browsing
         ├── url-shortener-backup.service / .timer
         └── url-shortener-health.service / .timer
 ```
 
 **Every file here comes from `main`, and `main` is what production runs.** A deploy is a pull request that changes `docker-compose.versions.yaml` ([Deploy a new version](#deploy-a-new-version)), and a restore copies these files from `main` ([Restore production](#restore-production)). Never copy them from `dev` or a feature branch.
 
-Outside that directory: copies of the four unit files in `/etc/systemd/system/`, `/etc/url-shortener/healthchecks.env` (root, `-rw-------`: the Healthchecks.io ping URLs `HC_DAILY_BACKUP_URL`, `HC_VM_HEALTH_URL` and `HC_ABUSE_SIGNALS_URL`), and `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`: `SAFE_BROWSING_API_KEY`, read only by `url-shortener-health.service`).
+Outside that directory: copies of the four unit files in `/etc/systemd/system/`, `/etc/url-shortener/healthchecks.env` (root, `-rw-------`: the Healthchecks.io ping URLs `HC_DAILY_BACKUP_URL`, `HC_VM_HEALTH_URL`, `HC_ABUSE_SIGNALS_URL` and `HC_FLAGGED_LINKS_URL`), and `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`: `SAFE_BROWSING_API_KEY`, read only by `url-shortener-health.service`).
 
 `.env` on the VM:
 
@@ -169,6 +170,7 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@<elastic-ip>
 cd ~/url-shortener
 docker compose config --images | grep ghcr       # the app, frontend and postgres lines of docker-compose.versions.yaml
 docker compose pull app frontend
+ops/backup/save-trace-logs.sh                    # must end with "saved": the lines below delete the logs of the app and nginx
 docker compose up -d --wait                       # recreates what changed: the app ~20-30 s of downtime, the frontend a second or two
 docker compose up -d --force-recreate nginx       # always, and always after the line above: a second or so of refused connections
 docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(app|frontend) '   # the image lines from step 2; the app (healthy)
@@ -208,7 +210,7 @@ There is a short outage on every deploy: one app instance, recreated in place. T
 Production first, then `main`:
 
 1. On the laptop, `git log -p -- docker-compose.versions.yaml` shows every deploy; take the `app:` or `frontend:` line from the change before the one you are rolling back. The frontend calls the API of the app it was built with: never roll the app back past `sha-2cef2e2` (the first deployed release with the refresh-token cookie and CORS for `url-app`) while the frontend runs — login on `url-app` would stop working. When in doubt, roll both back to a pair that was deployed together.
-2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead. Never roll the app back past the release that added `users.suspended_at` (V7) while any account is suspended: an older app ignores the column, and the account works again.
+2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line, the `save-trace-logs.sh` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead. Never roll the app back past the release that added `users.suspended_at` (V7) while any account is suspended: an older app ignores the column, and the account works again.
 3. The same day, make `main` agree: commit the same line on `dev` (`chore(deploy): roll back app to sha-OLDSHA`) and merge it as in step 3 of the deploy. Until then `main` is wrong about production, and a restore would bring back the release you just removed.
 
 ## Change nginx, compose or ops files
@@ -229,6 +231,7 @@ Copy `static` as a directory, never `static/*`: the shell's `*` skips names that
 # VM
 cd ~/url-shortener
 docker compose run --rm --no-deps nginx nginx -t   # checks the new files in a throwaway container before touching the live one
+ops/backup/save-trace-logs.sh                    # must end with "saved"
 docker compose up -d --force-recreate nginx
 ```
 
@@ -399,7 +402,7 @@ scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scr
 | | Real restore | Rehearsal |
 |---|---|---|
 | R2 tokens | A new backup token and a new vault token, scoped as in the `.env` table. Delete the old two: they were on the lost VM | Two temporary buckets without lock or lifecycle rule (for example `url-shortener-rehearsal-backup` and `-vault`) and one token (R2 → Manage API tokens), Object Read & Write on those two buckets only |
-| Healthchecks.io | The existing checks: copy all three ping URLs from the dashboard | Three temporary checks |
+| Healthchecks.io | The existing checks: copy all four ping URLs from the dashboard | Four temporary checks |
 | Origin certificate | A new Origin CA certificate (SSL/TLS → Origin Server) for exactly `url.sanzero.me` and `url-app.sanzero.me` — remove the form's default `*.sanzero.me` and `sanzero.me`; revoke the old one | Self-signed; nothing connects through Cloudflare |
 | GHCR pull token | The one in the password manager. Once the site is back, replace it: the old VM held it too ([Expiry dates](#expiry-dates) has the steps) | The one in the password manager: it can only read images |
 | Safe Browsing API key | The one in the password manager. Once the site is back, replace it: the old VM held it too. In Google Cloud (APIs & Services → Credentials), create a key restricted to the Safe Browsing API, update the password manager and `safe-browsing.env`, then delete the old key | The one in the password manager: it can only look URLs up |
@@ -540,7 +543,7 @@ nginx shows no `(healthy)`: it has no health check, and it starts last, once the
 # VM
 sudo install -d -m 700 /etc/url-shortener
 sudo install -m 600 /dev/null /etc/url-shortener/healthchecks.env
-sudo nano /etc/url-shortener/healthchecks.env      # HC_DAILY_BACKUP_URL=…  HC_VM_HEALTH_URL=…  HC_ABUSE_SIGNALS_URL=…
+sudo nano /etc/url-shortener/healthchecks.env      # HC_DAILY_BACKUP_URL=…  HC_VM_HEALTH_URL=…  HC_ABUSE_SIGNALS_URL=…  HC_FLAGGED_LINKS_URL=…
 sudo install -m 600 /dev/null /etc/url-shortener/safe-browsing.env
 sudo nano /etc/url-shortener/safe-browsing.env     # SAFE_BROWSING_API_KEY=…
 cd ~/url-shortener/ops/backup
@@ -549,13 +552,13 @@ sudo cp url-shortener-*.service url-shortener-*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now url-shortener-backup.timer url-shortener-health.timer
 sudo systemctl start url-shortener-backup.service    # full backup + vault copy: daily-backup turns green
-sudo systemctl start url-shortener-health.service    # vm-health and abuse-signals turn green now instead of at the next :00 or :30
+sudo systemctl start url-shortener-health.service    # vm-health, abuse-signals and flagged-links turn green now instead of at the next :00 or :30
 cd ~/url-shortener
 docker compose exec -u postgres postgres pgbackrest info
 rm /dev/shm/restore.env
 ```
 
-`info` now reads this VM's repository: one full backup from today, and WAL on the new timeline (`00000002…`). The RTO ends when all three checks are green.
+`info` now reads this VM's repository: one full backup from today, and WAL on the new timeline (`00000002…`). The RTO ends when all four checks are green.
 
 **After a rehearsal**, everything it created goes, because it holds a copy of real users' emails and password hashes:
 
@@ -570,7 +573,7 @@ docker compose run --rm vault-copy delete vault:url-shortener-rehearsal-vault
 ```
 
 - Terminate the instance and check that its volume is deleted too, then delete its security group.
-- Delete both temporary buckets (a refusal means one is not empty), then the temporary R2 token and the three temporary checks.
+- Delete both temporary buckets (a refusal means one is not empty), then the temporary R2 token and the four temporary checks.
 - Record the date, the RTO and every step that differed from this section. Then fix this section, in both languages.
 
 ## Update nginx, Redis or rclone
@@ -599,6 +602,7 @@ docker compose --profile backup config --images | grep -v '@sha256:'   # must pr
 # nginx
 docker compose pull nginx
 docker compose run --rm --no-deps nginx nginx -t   # the new image with the current config, before touching the live one
+ops/backup/save-trace-logs.sh                    # must end with "saved"
 docker compose up -d --wait nginx                  # a second or two of refused connections
 docker compose exec nginx nginx -v                 # the new version
 
@@ -645,12 +649,14 @@ If the base image moves to a new Debian release, glibc changes and with it the c
 | `url-shortener frontend` | UptimeRobot: `HEAD https://url-app.sanzero.me/` from outside every 5 minutes | The frontend does not answer — its container is stopped (nginx then waits for the old address until it times out), the `url-app` server block is broken, the DNS record is gone, or a reissued origin certificate lacks `url-app.sanzero.me` (526). `/readyz` sees none of these. A VM outage triggers both monitors |
 | `daily-backup` | Healthchecks.io: cron `0 20 * * *` UTC, grace 2 hours | The backup script reports `/fail`, starts and never finishes, or never reports (timer stopped, VM down) |
 | `vm-health` | Healthchecks.io: every 30 minutes, grace 15 minutes | WAL archiving is failing (`last_failed_time` newer than `last_archived_time` in `pg_stat_archiver`), `/` is at least 80 % full, or no report |
-| `abuse-signals` | Healthchecks.io: every 30 minutes, grace 15 minutes; reported by the same `vm-health.sh` run | At least 30 anonymous links were created in the last 24 hours (`ANON_ALERT_COUNT`), Google Safe Browsing lists `https://url.sanzero.me/` or `https://url-app.sanzero.me/`, either lookup fails, or no report. The email lists each problem on its own line |
+| `abuse-signals` | Healthchecks.io: every 30 minutes, grace 15 minutes; reported by the same `vm-health.sh` run | In the last 24 hours: at least 30 anonymous links were created (`ANON_ALERT_COUNT`), at least 12 accounts registered (`ACCOUNT_ALERT_COUNT`), or accounts created at least 40 links (`ACCOUNT_LINK_ALERT_COUNT`). Also when a count fails, or no report. The email lists each problem on its own line |
+| `flagged-links` | Healthchecks.io: every 30 minutes, grace 15 minutes; reported by the same `vm-health.sh` run | Google Safe Browsing lists `https://url.sanzero.me/`, `https://url-app.sanzero.me/`, or the destination of a live link created in the last 7 days (`LINK_CHECK_DAYS`), by an account or anonymously. Also when a lookup fails, or no report. The email names the short code, never the destination |
 
 - **Archiving is checked directly, not through the disk:** with queue-max at 4 GiB and about 15 GB free, a broken archive never fills the disk — WAL is silently dropped instead.
-- **Why 30 anonymous links:** one address can create at most 29 in a day (`rate-limit.anonymous-create`, 5 + 1 an hour), so 30 means at least two sources. Every row with `user_id IS NULL` created in the window counts, deactivated and expired ones too: it measures how fast links are being created, so taking links down does not turn the check green while the burst goes on. One address staying under 29 a day never trips it; that reaches you only as reports.
-- **Two checks, not one:** Healthchecks.io emails only when a check turns Down. A burst keeps `abuse-signals` red for up to 24 hours (the window moves on); sharing one check with `vm-health`, a WAL archiving failure in that time would send no email.
-- **Safe Browsing sees only a flag on a whole host:** looking up a root matches only host-wide entries, not a single flagged short link — those reach you as reports ([Take down a link](#take-down-a-link)). A failed lookup is a problem too (`cannot query Safe Browsing`): skipping it would let a revoked key or a disabled API silence the check for good. The key is restricted to the Safe Browsing API in Google Cloud and lives in `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`, `SAFE_BROWSING_API_KEY=…`), which only `url-shortener-health.service` reads. The Lookup API is for non-commercial use; a commercial site would move to Web Risk. Search Console (Domain property `sanzero.me`) shows the same flags with details and is where to request a review, but Google does not promise an email for them: open it when this check reports a flag.
+- **Why 30 anonymous links:** one address can create at most 29 in a day (`rate-limit.anonymous-create`, 5 + 1 an hour), so 30 means at least two sources. Every row with `user_id IS NULL` created in the window counts, deactivated and expired ones too: it measures how fast links are being created, so taking links down does not turn the check green while the burst goes on. One address staying under 29 a day never trips it; that reaches you through `flagged-links` or as reports.
+- **Why 12 accounts and 40 account links:** one address can register at most 11 accounts in a day (`rate-limit.register`, 5 + 1 every 4 hours; a deploy resets it), so 12 means at least two sources. One account can create 10 links in a day (`app.account-limits.links-per-day`), so 40 means at least four accounts. The two cover each other: 11 accounts from one address stay under the first limit, but their 110 links pass the second. Three accounts or fewer trip neither. Once registration is open and normal use reaches these numbers, raise them; when one of those limits changes, work them out again.
+- **Three checks from one script:** Healthchecks.io emails only when a check turns Down. A burst keeps `abuse-signals` red for up to 24 hours (the window moves on); sharing one check, a WAL archiving failure or a flagged link in that time would send no email. The same goes inside `flagged-links`: until a flagged link is taken down the check stays red, and a second one sends no email. Take it down soon, then read the next report on Healthchecks.io.
+- **What Safe Browsing is asked:** the two roots, which match only an entry for the whole host, and the destinations of recent links, up to 500 per request. A flag often appears days after a link is created, so each link is asked about again on every run for 7 days. A link flagged later than that, or a short link of ours that is itself flagged, reaches you only as a report ([Take down a link](#take-down-a-link)). The full destination URLs are sent to Google. The project's daily quota is shown only in Google Cloud (APIs & Services → Safe Browsing API → Quotas): check it before relying on this; a run every 30 minutes makes at least 48 requests a day. A failed lookup is a problem too (`cannot query Safe Browsing`): skipping it would let a revoked key or a disabled API silence the check for good. The key is restricted to the Safe Browsing API in Google Cloud and lives in `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`, `SAFE_BROWSING_API_KEY=…`), which only `url-shortener-health.service` reads. The Lookup API is for non-commercial use; a commercial site would move to Web Risk. Search Console (Domain property `sanzero.me`) shows the same flags with details and is where to request a review, but Google does not promise an email for them: open it when this check reports a flag.
 - The free UptimeRobot plan sends `HEAD`. `/readyz` and the frontend's `/` answer it with `200`; a short code answers `401` (B-18).
 - **The ping URLs are secrets:** anyone holding one can report "success". They live in `/etc/url-shortener/healthchecks.env` and reach the scripts through `EnvironmentFile=`. Variable names may contain only letters, digits and `_`: systemd skips an invalid line and logs it whole, URL included. If a URL leaks, delete the check and create it again.
 - A failure of Healthchecks.io itself never stops a backup (`/start` ping `|| true`).
@@ -667,13 +673,13 @@ sudo systemd-run --wait --uid=ubuntu \
   -p EnvironmentFile=/etc/url-shortener/healthchecks.env \
   -p EnvironmentFile=/etc/url-shortener/safe-browsing.env \
   -E SAFE_BROWSING_CHECK_URLS=https://testsafebrowsing.appspot.com/s/phishing.html \
-  /home/ubuntu/url-shortener/ops/backup/vm-health.sh      # abuse-signals turns red, the email names Google's test page
-sudo systemctl start url-shortener-health.service         # both back to green: the real count and lookup work
+  /home/ubuntu/url-shortener/ops/backup/vm-health.sh      # flagged-links turns red, the email names Google's test page
+sudo systemctl start url-shortener-health.service         # all back to green: the real counts and lookups work
 ```
 
-`SAFE_BROWSING_CHECK_URLS` replaces the two roots with Google's test page, which is always flagged: the real key, the API and the email path are all exercised. Without the second `EnvironmentFile=` the script stops on its first lines and pings neither check: nothing changes on Healthchecks.io, which looks like a test that sent no alert. `systemd-run` then prints `status=1/FAILURE`; the reason, `SAFE_BROWSING_API_KEY is not set`, is only in the journal.
+`SAFE_BROWSING_CHECK_URLS` replaces the two roots with Google's test page, which is always flagged: the real key, the API and the email path are all exercised. Without the second `EnvironmentFile=` the script stops on its first lines and pings none of its checks: nothing changes on Healthchecks.io, which looks like a test that sent no alert. `systemd-run` then prints `status=1/FAILURE`; the reason, `SAFE_BROWSING_API_KEY is not set`, is only in the journal.
 
-Not covered: Redis (not part of `/readyz`), the origin certificate's expiry (outside checks see Cloudflare's certificate, not ours), and a single flagged short link (Safe Browsing is asked about the two roots only; looking up every live anonymous link is part of B-11).
+Not covered: Redis (not part of `/readyz`), the origin certificate's expiry (outside checks see Cloudflare's certificate, not ours), a destination flagged more than 7 days after its link was created, and harm that Safe Browsing does not list (a scam page, for example). Those last two reach you only as reports.
 
 ## Cloudflare IP ranges (two copies)
 
@@ -701,7 +707,7 @@ A missing range does not open a hole: requests through it are either refused by 
 | Spring Boot 4.1 (OSS support) | 2027-07-31 | No more free security fixes for the app. Dependabot ignores Boot and springdoc minor versions (`.github/dependabot.yml`) so it never proposes 4.2: remove both `semver-minor` lines and upgrade Boot and springdoc together in one pull request |
 | `security.txt` (`Expires:` line) | 2027-12-01 | RFC 9116 treats a file past its `Expires` as stale, so reporters and tools may ignore it. In November 2027, change the date in `docker/nginx/static/.well-known/security.txt` in a pull request (less than a year ahead, as the RFC recommends), then copy the directory as in [Change nginx, compose or ops files](#change-nginx-compose-or-ops-files). nginx serves the new file at once: the whole directory is mounted, so no recreate is needed |
 | Healthchecks.io ping URLs | Never | Recreate the check if a URL leaks |
-| Safe Browsing API key | Never | Replace it if it leaks: in Google Cloud (APIs & Services → Credentials), create a key restricted to the Safe Browsing API, update the password manager and `/etc/url-shortener/safe-browsing.env`, then delete the old key. A deleted or disabled key turns `abuse-signals` red (`cannot query Safe Browsing`) |
+| Safe Browsing API key | Never | Replace it if it leaks: in Google Cloud (APIs & Services → Credentials), create a key restricted to the Safe Browsing API, update the password manager and `/etc/url-shortener/safe-browsing.env`, then delete the old key. A deleted or disabled key turns `flagged-links` red (`cannot query Safe Browsing`) |
 
 ## Turn off anonymous links
 
@@ -711,7 +717,8 @@ Turn anonymous creation off when anonymous links are abused faster than they can
 |---|---|
 | Several phishing or malware reports in a day | Email to `abuse@sanzero.me` (listed in the site's footer, the README and `security.txt`), or a report filed with Cloudflare and forwarded to the account's abuse contact |
 | A burst of anonymous links to harmful destinations | `abuse-signals` email: `N anonymous links created in the last 24 hours (limit 30)`. The number alone proves nothing: list the links ([Anonymous links](#anonymous-links-list-them-find-who-created-one)) and look at the destinations before deciding |
-| Google Safe Browsing flags `url.sanzero.me` or `url-app.sanzero.me` | `abuse-signals` email: `flagged by Safe Browsing: …`. Browsers now warn on every link of that host: turn off first so no new ones appear, take the harmful links down, then request a review in Search Console → Security issues |
+| Google Safe Browsing flags `url.sanzero.me` or `url-app.sanzero.me` | `flagged-links` email: `flagged by Safe Browsing: https://…`, with the root URL. Browsers now warn on every link of that host: turn off first so no new ones appear, take the harmful links down, then request a review in Search Console → Security issues |
+| Safe Browsing flags the destinations of several anonymous links | `flagged-links` email: `flagged by Safe Browsing: CODE (…)`. One flagged link is no reason to turn creation off: [take it down](#take-down-a-link) |
 
 The app's `Anonymous link quota exhausted` warning is not a signal: it is logged only on the 1st and every 1000th refusal, nobody reads it, and it is gone once the container is recreated. `abuse-signals` counts the same links from the database instead.
 
@@ -724,8 +731,7 @@ Production first, then `main`, as in a rollback:
 ```bash
 # VM
 cd ~/url-shortener
-# keep the creation lines first: recreating the app container below discards its logs
-docker compose logs app --no-log-prefix | grep 'Anonymous link created' > ~/anonymous-created-$(date -u +%Y%m%dT%H%MZ).jsonl
+ops/backup/save-trace-logs.sh                              # must end with "saved": recreating the app below deletes its log
 sed -i 's/APP_ANONYMOUS_LINKS_ENABLED: "true"/APP_ANONYMOUS_LINKS_ENABLED: "false"/' docker-compose.prod.yaml
 docker compose config | grep APP_ANONYMOUS_LINKS_ENABLED   # "false"
 docker compose up -d --wait                                 # recreates the app only (~20-30 s of downtime)
@@ -747,7 +753,7 @@ There is no admin API: only a link's owner can deactivate it. To take down someo
 
 Anonymous links follow the same procedure: they have no owner, so nobody can deactivate them through the API. Don't wait for one to expire; that can take 24 hours.
 
-Reports arrive by email: at `abuse@sanzero.me`, which the site's footer, the README and `security.txt` list, or from Cloudflare, which forwards reports filed with it to the account's abuse contact. Email Routing only forwards: a reply from your own mailbox shows that mailbox's address to the reporter.
+Reports arrive by email: at `abuse@sanzero.me`, which the site's footer, the README and `security.txt` list, or from Cloudflare, which forwards reports filed with it to the account's abuse contact. A `flagged-links` alert names the code itself (`flagged by Safe Browsing: CODE (SOCIAL_ENGINEERING)`): take that link down the same way, without opening its destination in your own browser. Email Routing only forwards: a reply from your own mailbox shows that mailbox's address to the reporter.
 
 **First add a line to the takedown log** in the password manager: the UTC time, the code, the reason and this section's name. Mark it `done` when the last check passes. Write the line before you start: a takedown that was done but never written is lost when the database is restored to an earlier point, while one written but not finished is completed by the replay ([Restore production](#restore-production), step 6).
 
@@ -787,14 +793,14 @@ The app logs one `Anonymous link created` line per anonymous link, with its `sho
 
 ```bash
 # VM, ~/url-shortener
-docker compose logs app --no-log-prefix | grep 'Anonymous link created' | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}'
-jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' ~/anonymous-created-*.jsonl   # lines saved by Turn off anonymous links
-docker compose logs nginx --no-log-prefix | grep 'rid=REQUEST_ID'                                     # the first field is the client IP
+ops/backup/save-trace-logs.sh      # adds the current lines, so the saved files hold everything
+cat ~/trace-logs/app-*.jsonl | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' | sort -u
+cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u     # the first field is the client IP
 ```
 
-The trail goes back only to the last time each container was recreated (see [Logs](#logs)): a link created before the last deploy can be traced only from a saved file. A link that cannot be traced can still be taken down.
+The trail goes back about 30 days, and only as far as the logs were saved before each recreate ([Logs](#logs)). A link that cannot be traced can still be taken down.
 
-Rehearsed on a throwaway local stack (2026-12-10): the query listed the three anonymous links; `jq` found the `requestId` both in the live log and in a saved file, and each led to its nginx line; the takedown above turned an anonymous link from `302` to `410`.
+Rehearsed on a throwaway local stack (2026-12-10): the query listed the three anonymous links; `jq` found the `requestId` both in the live log and in a saved file, and each led to its nginx line (the commands now read the saved files only, B-45); the takedown above turned an anonymous link from `302` to `410`.
 
 ## Disable an account
 
@@ -848,6 +854,107 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/
 
 It covers every link the account owns, already deactivated ones included, so running it again is harmless.
 
+### Find the other accounts of the same person
+
+Someone whose account is suspended may have registered others. The app writes one `Account registered` line per new account, with its id (`newUserId`) and `requestId`, never the email; nginx logs the same request with the client address and `rid=<requestId>`.
+
+From a reported short code to its account:
+
+```sql
+-- the same psql session as in step 1; no row: the link is anonymous
+SELECT u.id, u.email, u.created_at, u.suspended_at
+FROM urls l JOIN users u ON u.id = l.user_id
+WHERE l.short_code = 'CODE' OR l.custom_alias = 'CODE';
+```
+
+From that account to its address, and from the address to the others:
+
+```bash
+# VM, ~/url-shortener
+ops/backup/save-trace-logs.sh      # adds the current lines, so the saved files hold everything
+
+# 1. the request that registered the account
+cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
+  | jq -c --arg id 'ACCOUNT_ID' 'select((.newUserId | tostring) == $id) | {time: ."@timestamp", requestId}' | sort -u
+
+# 2. the first field is the client address
+cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u
+
+# 3. every successful registration from that address
+cat ~/trace-logs/nginx-*.log \
+  | awk -v a='ADDRESS' '$1 == a && /"POST \/api\/auth\/register [^"]*" 201 /' \
+  | grep -oE 'rid=[0-9a-f-]{36}' | cut -d= -f2 | sort -u > /tmp/register-rids.txt
+wc -l < /tmp/register-rids.txt     # how many; at least 1, the account itself
+
+# 4. the accounts they created
+cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
+  | grep -F -f /tmp/register-rids.txt | jq -r '.newUserId' | sort -nu | paste -sd,     # for example 42,45 → the IDS below
+```
+
+- **Compare the whole address**, as above. With `grep '^203.0.113.7'`, an account from `203.0.113.70` would be on the list too.
+- **IPv6:** one connection usually has a whole /64, and its address changes. Replace `$1 == a` with `index($1, a) == 1` and give the first four groups with the colon after them: `2001:db8:1:2:`.
+- The number of ids in 4 should equal the count in 3. Fewer means the app's saved lines start later than nginx's: the missing accounts cannot be named this way, but `users.created_at` and the time on the nginx line narrow them down.
+- The trail goes back about 30 days, and only as far as the logs were saved before each recreate ([Logs](#logs)).
+
+**The same address is not the same person:** a school, an office or a mobile network shares one. Look at every account and its links before suspending anything:
+
+```sql
+SELECT u.id, u.email, u.created_at, u.suspended_at, l.short_code, l.is_active, l.original_url
+FROM users u LEFT JOIN urls l ON l.user_id = u.id
+WHERE u.id = ANY('{IDS}'::bigint[])
+ORDER BY u.id, l.id;
+```
+
+After an `abuse-signals` email about accounts, start from the accounts instead: those registered in the last 24 hours or creating links in that time, the busiest first.
+
+```sql
+SELECT u.id, u.email, u.created_at, count(l.id) AS links_24h
+FROM users u LEFT JOIN urls l ON l.user_id = u.id AND l.created_at > now() - interval '24 hours'
+WHERE u.created_at > now() - interval '24 hours' OR l.id IS NOT NULL
+GROUP BY u.id
+ORDER BY links_24h DESC, u.created_at DESC;
+```
+
+### Suspend several accounts at once
+
+The two steps above, for a list of ids. `'{IDS}'` becomes, for example, `'{42,45}'`: keep the quotes and the braces. If it is left unreplaced, PostgreSQL stops with `invalid input syntax for type bigint` and nothing changes.
+
+**First add one line per account to the takedown log**, with its **email** and the section name *Disable an account*. Not the ids: after a restore, new accounts can get the ids of accounts that were lost, and a later replay would suspend the wrong person.
+
+```sql
+BEGIN;
+UPDATE users SET suspended_at = COALESCE(suspended_at, now())
+  WHERE id = ANY('{IDS}'::bigint[])
+  RETURNING id, email, suspended_at;     -- as many rows as ids → go on; anything else → ROLLBACK
+UPDATE refresh_tokens SET revoked_at = now()
+  WHERE user_id IN (SELECT id FROM users
+                     WHERE id = ANY('{IDS}'::bigint[]) AND suspended_at IS NOT NULL)
+    AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();   -- UPDATE n: their open logins
+COMMIT;
+```
+
+```bash
+# VM, ~/url-shortener; replace IDS inside the SQL
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtX -v ON_ERROR_STOP=1' > /tmp/disable-keys.txt <<'SQL'
+WITH d AS (
+  UPDATE urls SET is_active = false
+   WHERE user_id IN (SELECT id FROM users
+                      WHERE id = ANY('{IDS}'::bigint[]) AND suspended_at IS NOT NULL)
+  RETURNING short_code, custom_alias
+)
+SELECT 'url:v2:' || short_code FROM d
+UNION ALL
+SELECT 'url:v2:' || custom_alias FROM d WHERE custom_alias IS NOT NULL;
+SQL
+wc -l < /tmp/disable-keys.txt     # cache keys: one per link plus one per alias, for all the accounts
+xargs -r docker compose exec -T redis redis-cli DEL < /tmp/disable-keys.txt
+curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/disable-keys.txt | cut -d: -f3)"   # 410
+```
+
+This deactivates every link of every account on the list. If one of them may be a stolen account, take it off the list and handle it on its own.
+
+Rehearsed on 2026-12-29 on a throwaway PostgreSQL, with sample log lines in the real format: from an alias to its account, to three accounts from one address (one from `203.0.113.70` and a refused registration were left out), all three suspended with their links and tokens; another account and an anonymous link stayed as they were, and an unreplaced `IDS` changed nothing.
+
 ### Lift a suspension
 
 For an account suspended by mistake. If its password leaked, do not lift it: whoever has the password can log in again, and there is no password reset yet (B-47).
@@ -885,7 +992,16 @@ docker compose logs nginx --tail 20     # access log: client IP, status, rid=<re
 docker compose logs app --tail 50       # JSON lines; search by requestId
 ```
 
-`rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered. Every container keeps at most three 10 MB log files, and loses them when it is recreated: every deploy recreates the app, and every nginx change recreates nginx.
+`rid` in the nginx line is the app's `X-Request-ID`, so one request can be followed from Cloudflare (Ray ID) through nginx to the app. `rid=-` means the app never answered. Every container keeps at most three 10 MB log files, and loses them when it is recreated: every deploy recreates the app and nginx.
+
+**Save the lines that trace abuse before recreating the app or nginx:**
+
+```bash
+# VM, ~/url-shortener
+ops/backup/save-trace-logs.sh     # two counts, then "saved"; anything else → fix it before the recreate
+```
+
+It copies the lines for new accounts and new links, from both logs, to `~/trace-logs/` (`drwx------`). They hold full client addresses, which are personal data, so each run deletes files older than 30 days (`TRACE_LOG_KEEP_DAYS`). Only a run deletes them: after a month without a deploy, run it by hand. Running it twice is harmless; the tracing commands drop duplicate lines. A crash that loses the VM loses these files too. Keeping logs across a recreate without this step is B-50.
 
 **Refresh token reuse (a login revoked because a used token came back).** nginx logs every failed refresh as the same `401`; the app writes one WARN line only when a used token is presented again and its whole family is revoked — a stolen token or a client that retried. Expired and unknown tokens, a request without the refresh cookie and one without the `X-CSRF-Protection` header log nothing, so a `401` whose `rid` has no app line was one of those four.
 
@@ -907,6 +1023,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **Simple retention:** 7 daily full backups and 14 days of vault copies; nothing older (no weekly or monthly tiers).
 - **Manual deploys:** a pull request for `docker-compose.versions.yaml`, then `scp` and `up` by hand (B-15).
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
-- **No destination screening:** links are not checked against threat intelligence (B-11). Registration is closed in production, but anonymous creation is on (P5-07): anyone can create a link, which lives at most 24 hours, within the per-address limit (29 a day) and the site-wide quota (120 in any 24 hours). A reported link is taken down by hand ([Take down a link](#take-down-a-link)).
-- **Logs stay in the containers:** recreating a container discards its logs, and nothing ships them elsewhere — the app's log starts at the last deploy.
+- **No screening at creation:** a harmful link works until the next `flagged-links` run finds it, up to 30 minutes, or longer if Google does not list it yet (B-11). Registration is closed in production, but anonymous creation is on (P5-07): anyone can create a link, which lives at most 24 hours, within the per-address limit (29 a day) and the site-wide quota (120 in any 24 hours). A reported link is taken down by hand ([Take down a link](#take-down-a-link)).
+- **Logs stay in the containers:** recreating a container discards its logs, and nothing ships them elsewhere. Only the lines that trace abuse are kept, by hand and for 30 days ([Logs](#logs), B-50).
 - **No admin tools:** taking down someone else's link or suspending an account is SQL by hand — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account).

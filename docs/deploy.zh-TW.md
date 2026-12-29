@@ -51,8 +51,8 @@ flowchart TB
     pg -->|"WAL at least hourly<br/>full backup daily"| repo[("R2 url-shortener-backup<br/>pgBackRest repo, encrypted")]
     repo -->|"rclone copy<br/>after each backup"| vault[("R2 url-shortener-vault<br/>copies · bucket lock 14 days")]
 
-    timers -->|"look up both roots"| sb["Google Safe Browsing<br/>Lookup API"]
-    timers -->|pings| hc["Healthchecks.io<br/>daily-backup · vm-health · abuse-signals"]
+    timers -->|"look up both roots<br/>and recent links"| sb["Google Safe Browsing<br/>Lookup API"]
+    timers -->|pings| hc["Healthchecks.io<br/>daily-backup · vm-health<br/>abuse-signals · flagged-links"]
     ur["UptimeRobot<br/>every 5 min"] -->|"HEAD /readyz<br/>HEAD url-app /"| cf["Cloudflare edge"]
     cf --> vm
 
@@ -104,14 +104,15 @@ flowchart TB
 └── ops/
     └── backup/
         ├── daily-backup.sh                       # pgBackRest 完整備份，接著複製到 vault
-        ├── vm-health.sh                          # 檢查 WAL 封存、磁碟；匿名連結、Safe Browsing
+        ├── save-trace-logs.sh                    # 重建 app 或 nginx 之前手動執行：留下追查濫用要用的行
+        ├── vm-health.sh                          # 檢查 WAL 封存、磁碟；新連結、新帳號；Safe Browsing
         ├── url-shortener-backup.service / .timer
         └── url-shortener-health.service / .timer
 ```
 
 **這裡的每個檔案都來自 `main`，而 `main` 就是正式環境在跑的東西。** 部署是一個修改 `docker-compose.versions.yaml` 的 pull request（見[部署新版](#部署新版)），還原時也從 `main` 複製這些檔案（見[還原正式環境](#還原正式環境)）。絕不從 `dev` 或 feature branch 複製。
 
-這個目錄以外還有：`/etc/systemd/system/` 裡那四個 unit 檔的副本，`/etc/url-shortener/healthchecks.env`（root，`-rw-------`：Healthchecks.io 的 ping URL，`HC_DAILY_BACKUP_URL`、`HC_VM_HEALTH_URL` 和 `HC_ABUSE_SIGNALS_URL`），以及 `/etc/url-shortener/safe-browsing.env`（root，`-rw-------`：`SAFE_BROWSING_API_KEY`，只有 `url-shortener-health.service` 讀它）。
+這個目錄以外還有：`/etc/systemd/system/` 裡那四個 unit 檔的副本，`/etc/url-shortener/healthchecks.env`（root，`-rw-------`：Healthchecks.io 的 ping URL，`HC_DAILY_BACKUP_URL`、`HC_VM_HEALTH_URL`、`HC_ABUSE_SIGNALS_URL` 和 `HC_FLAGGED_LINKS_URL`），以及 `/etc/url-shortener/safe-browsing.env`（root，`-rw-------`：`SAFE_BROWSING_API_KEY`，只有 `url-shortener-health.service` 讀它）。
 
 VM 上的 `.env`：
 
@@ -169,6 +170,7 @@ scp -i ~/.ssh/url-shortener-aws docker-compose.versions.yaml ubuntu@<elastic-ip>
 cd ~/url-shortener
 docker compose config --images | grep ghcr       # docker-compose.versions.yaml 裡 app、frontend 和 postgres 那三行
 docker compose pull app frontend
+ops/backup/save-trace-logs.sh                    # 最後一行必須是 saved：下面兩行會刪掉 app 和 nginx 的 log
 docker compose up -d --wait                       # 重建有變的：app 約 20–30 秒中斷，frontend 一兩秒
 docker compose up -d --force-recreate nginx       # 每次都跑，而且一定在上一行之後：約一秒連不上
 docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(app|frontend) '   # 第 2 步那幾行 image；app 要 (healthy)
@@ -208,7 +210,7 @@ curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'conten
 先救正式環境，再讓 `main` 跟上：
 
 1. 在筆電上跑 `git log -p -- docker-compose.versions.yaml`，每次部署都在裡面；拿要退掉的那一版之前那次改動的 `app:` 或 `frontend:` 那一行。前端呼叫的是和它一起 build 的那版 app 的 API：前端在跑的時候，app 絕不要退到 `sha-2cef2e2` 之前（它是第一個上線、帶 refresh token cookie 和 `url-app` CORS 的版本）——否則 `url-app` 上無法登入。不確定時，兩行一起退到曾經一起部署過的那一組。
-2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。只要還有帳號被停權，app 絕不要退到加入 `users.suspended_at`（V7）之前的版本：舊版不認得這個欄位，被停權的帳號會恢復可用。
+2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull`、`save-trace-logs.sh` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。只要還有帳號被停權，app 絕不要退到加入 `users.suspended_at`（V7）之前的版本：舊版不認得這個欄位，被停權的帳號會恢復可用。
 3. 當天就讓 `main` 跟上：在 `dev` commit 同一行（`chore(deploy): roll back app to sha-OLDSHA`），照部署第 3 步合併。在那之前，`main` 記錄的版本是錯的，這時候還原，會把剛退掉的那一版又裝回來。
 
 ## 改了 nginx、compose 或 ops 檔
@@ -229,6 +231,7 @@ scp -i ~/.ssh/url-shortener-aws ops/backup/* ubuntu@<elastic-ip>:~/url-shortener
 # VM
 cd ~/url-shortener
 docker compose run --rm --no-deps nginx nginx -t   # 開一個臨時容器檢查新檔案，不動到正在跑的那個
+ops/backup/save-trace-logs.sh                    # 最後一行必須是 saved
 docker compose up -d --force-recreate nginx
 ```
 
@@ -399,7 +402,7 @@ scp -i ~/.ssh/url-shortener-aws scripts/smoke.sh ubuntu@<vm>:~/url-shortener/scr
 | | 真的還原 | 演練 |
 |---|---|---|
 | R2 token | 新的 backup token 和 vault token，權限照 `.env` 表。刪掉舊的兩把：它們在消失的 VM 上 | 兩個沒有 lock、沒有 lifecycle rule 的臨時 bucket（例如 `url-shortener-rehearsal-backup` 和 `-vault`），加上一把 token（R2 → Manage API tokens），只能存取這兩個 bucket（Object Read & Write） |
-| Healthchecks.io | 原本的 check：從後台複製三個 ping URL | 三個臨時 check |
+| Healthchecks.io | 原本的 check：從後台複製四個 ping URL | 四個臨時 check |
 | Origin 憑證 | 新的 Origin CA 憑證（SSL/TLS → Origin Server），只列 `url.sanzero.me` 和 `url-app.sanzero.me`——刪掉表單預設的 `*.sanzero.me` 和 `sanzero.me`；撤銷舊的 | 自簽：不會有人經過 Cloudflare 連進來 |
 | GHCR 拉 image 用的 token | 密碼管理器裡那把。網站恢復之後要換掉：舊 VM 上也有它（步驟見[到期日](#到期日)） | 密碼管理器裡那把：它只能讀 image |
 | Safe Browsing API key | 密碼管理器裡那把。網站恢復之後要換掉：舊 VM 上也有它。在 Google Cloud（APIs & Services → Credentials）建一把只能用 Safe Browsing API 的新 key，更新密碼管理器和 `safe-browsing.env`，再刪掉舊的 | 密碼管理器裡那把：它只能查網址 |
@@ -540,7 +543,7 @@ nginx 不會顯示 `(healthy)`：它沒有設 health check，而且要等 app he
 # VM
 sudo install -d -m 700 /etc/url-shortener
 sudo install -m 600 /dev/null /etc/url-shortener/healthchecks.env
-sudo nano /etc/url-shortener/healthchecks.env      # HC_DAILY_BACKUP_URL=…  HC_VM_HEALTH_URL=…  HC_ABUSE_SIGNALS_URL=…
+sudo nano /etc/url-shortener/healthchecks.env      # HC_DAILY_BACKUP_URL=…  HC_VM_HEALTH_URL=…  HC_ABUSE_SIGNALS_URL=…  HC_FLAGGED_LINKS_URL=…
 sudo install -m 600 /dev/null /etc/url-shortener/safe-browsing.env
 sudo nano /etc/url-shortener/safe-browsing.env     # SAFE_BROWSING_API_KEY=…
 cd ~/url-shortener/ops/backup
@@ -549,13 +552,13 @@ sudo cp url-shortener-*.service url-shortener-*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now url-shortener-backup.timer url-shortener-health.timer
 sudo systemctl start url-shortener-backup.service    # 完整備份＋vault 複製：daily-backup 變綠
-sudo systemctl start url-shortener-health.service    # vm-health 和 abuse-signals 現在就變綠，不用等下一個 :00 或 :30
+sudo systemctl start url-shortener-health.service    # vm-health、abuse-signals 和 flagged-links 現在就變綠，不用等下一個 :00 或 :30
 cd ~/url-shortener
 docker compose exec -u postgres postgres pgbackrest info
 rm /dev/shm/restore.env
 ```
 
-`info` 現在讀的是這台 VM 自己的 repository：一份今天的完整備份，以及新 timeline 的 WAL（`00000002…`）。三個 check 都變綠時，RTO 結束。
+`info` 現在讀的是這台 VM 自己的 repository：一份今天的完整備份，以及新 timeline 的 WAL（`00000002…`）。四個 check 都變綠時，RTO 結束。
 
 **演練結束後**，演練建立的東西全部刪掉，因為上面有一份真實使用者的 email 和密碼雜湊：
 
@@ -570,7 +573,7 @@ docker compose run --rm vault-copy delete vault:url-shortener-rehearsal-vault
 ```
 
 - 終止 instance，確認它的 volume 也一起刪掉了，再刪掉它的 security group。
-- 刪掉兩個臨時 bucket（被拒絕代表還沒清空），再刪臨時的 R2 token 和三個臨時 check。
+- 刪掉兩個臨時 bucket（被拒絕代表還沒清空），再刪臨時的 R2 token 和四個臨時 check。
 - 記下日期、RTO，以及每一個和這一節不同的地方。然後修正這一節，兩種語言都要改。
 
 ## 更新 nginx、Redis 或 rclone
@@ -599,6 +602,7 @@ docker compose --profile backup config --images | grep -v '@sha256:'   # 必須�
 # nginx
 docker compose pull nginx
 docker compose run --rm --no-deps nginx nginx -t   # 用新 image 檢查現在的設定，還沒動到正在跑的那個
+ops/backup/save-trace-logs.sh                    # 最後一行必須是 saved
 docker compose up -d --wait nginx                  # 一兩秒連線被拒
 docker compose exec nginx nginx -v                 # 新版本
 
@@ -645,12 +649,14 @@ docker compose exec -u postgres postgres pgbackrest check
 | `url-shortener frontend` | UptimeRobot：每 5 分鐘從外面送 `HEAD https://url-app.sanzero.me/` | 前端沒有回應：容器停了（nginx 會一直等舊的位址直到逾時）、`url-app` 的 server block 壞了、DNS 紀錄不見了，或重發的 origin 憑證沒列 `url-app.sanzero.me`（526）。這些 `/readyz` 都看不到。VM 掛掉時兩個 monitor 都會告警 |
 | `daily-backup` | Healthchecks.io：cron `0 20 * * *` UTC，grace 2 小時 | 備份腳本回報 `/fail`、開始了卻沒結束，或根本沒報到（timer 停了、VM 掛了） |
 | `vm-health` | Healthchecks.io：每 30 分鐘，grace 15 分鐘 | WAL 封存正在失敗（`pg_stat_archiver` 的 `last_failed_time` 比 `last_archived_time` 新）、`/` 用量達 80%，或沒報到 |
-| `abuse-signals` | Healthchecks.io：每 30 分鐘，grace 15 分鐘；由同一次 `vm-health.sh` 回報 | 過去 24 小時建立了至少 30 條匿名連結（`ANON_ALERT_COUNT`）、Google Safe Browsing 列出了 `https://url.sanzero.me/` 或 `https://url-app.sanzero.me/`、任一項查詢失敗，或沒報到。email 裡每個問題一行 |
+| `abuse-signals` | Healthchecks.io：每 30 分鐘，grace 15 分鐘；由同一次 `vm-health.sh` 回報 | 過去 24 小時：建立了至少 30 條匿名連結（`ANON_ALERT_COUNT`）、註冊了至少 12 個帳號（`ACCOUNT_ALERT_COUNT`），或帳號建立了至少 40 條連結（`ACCOUNT_LINK_ALERT_COUNT`）。任一項計數失敗，或沒報到，也會告警。email 裡每個問題一行 |
+| `flagged-links` | Healthchecks.io：每 30 分鐘，grace 15 分鐘；由同一次 `vm-health.sh` 回報 | Google Safe Browsing 列出了 `https://url.sanzero.me/`、`https://url-app.sanzero.me/`，或某條連結的目的地（7 天內建立、還活著的，帳號和匿名都查，`LINK_CHECK_DAYS`）。查詢失敗，或沒報到，也會告警。email 只寫短碼，不寫目的地 |
 
 - **封存要直接檢查，不能靠磁碟用量間接發現：** queue-max 是 4 GiB，磁碟還有大約 15 GB，封存壞掉時磁碟永遠不會滿，WAL 只會被悄悄丟掉。
-- **為什麼是 30 條匿名連結：** 一個位址一天最多建立 29 條（`rate-limit.anonymous-create`，5 條加每小時 1 條），所以 30 條代表至少有兩個來源。時間窗內建立的 `user_id IS NULL` 都算，停用的、過期的也算：它量的是建立的速度，所以攻擊還在繼續時，下架連結不會讓這個 check 變綠。單一位址一天不超過 29 條就不會觸發，那只能靠檢舉得知。
-- **為什麼分成兩個 check：** Healthchecks.io 只在 check 變成 Down 的那一刻寄 email。一波濫用會讓 `abuse-signals` 紅上將近 24 小時（時間窗會往前移）；如果和 `vm-health` 共用一個 check，這段時間內 WAL 封存壞掉也不會寄信。
-- **Safe Browsing 只看得到整個網域被標記：** 查根網址只會比對到針對整個主機的紀錄，單一條短網址被標記查不到，那要靠檢舉得知（[下架一條連結](#下架一條連結)）。查詢失敗也算問題（`cannot query Safe Browsing`）：略過的話，key 被撤銷或 API 被停用時，這個檢查就永遠不會再響。key 在 Google Cloud 限制成只能用 Safe Browsing API，放在 `/etc/url-shortener/safe-browsing.env`（root，`-rw-------`，`SAFE_BROWSING_API_KEY=…`），只有 `url-shortener-health.service` 讀它。Lookup API 限非商業用途；商業網站要改用 Web Risk。Search Console（Domain property `sanzero.me`）看得到同樣的標記和細節，申請複查也在那裡，但 Google 沒有保證會為標記寄 email：這個 check 回報標記時再去看。
+- **為什麼是 30 條匿名連結：** 一個位址一天最多建立 29 條（`rate-limit.anonymous-create`，5 條加每小時 1 條），所以 30 條代表至少有兩個來源。時間窗內建立的 `user_id IS NULL` 都算，停用的、過期的也算：它量的是建立的速度，所以攻擊還在繼續時，下架連結不會讓這個 check 變綠。單一位址一天不超過 29 條就不會觸發，那要靠 `flagged-links` 或檢舉得知。
+- **為什麼是 12 個帳號、40 條帳號連結：** 一個位址一天最多註冊 11 個帳號（`rate-limit.register`，5 個加每 4 小時 1 個；部署會歸零），所以 12 個代表至少有兩個來源。一個帳號一天最多建立 10 條（`app.account-limits.links-per-day`），所以 40 條代表至少有 4 個帳號。兩個互補：一個位址開 11 個帳號到不了第一個門檻，但它們的 110 條連結會超過第二個。3 個以下的帳號兩個都不會觸發。開放註冊後，正常使用也到得了這些數字時就調高；上面任何一個上限改了，門檻要重算。
+- **為什麼一個腳本回報三個 check：** Healthchecks.io 只在 check 變成 Down 的那一刻寄 email。一波濫用會讓 `abuse-signals` 紅上將近 24 小時（時間窗會往前移）；如果共用一個 check，這段時間內 WAL 封存壞掉、有連結被標記，都不會寄信。`flagged-links` 自己也一樣：被標記的連結下架之前，check 會一直紅著，第二條被標記時不會再寄信。所以要盡快下架，再到 Healthchecks.io 看下一次的回報。
+- **拿什麼去問 Safe Browsing：** 兩個根網址（只會比對到針對整個主機的紀錄），以及最近建立的連結的目的地，一個請求最多 500 個。標記常常在連結建立幾天後才出現，所以每條連結在 7 天內每次執行都會再問一次。更晚才被標記的，或是我們的某條短網址本身被標記，只能靠檢舉得知（[下架一條連結](#下架一條連結)）。完整的目的地網址會送給 Google。每天的配額只有 Google Cloud 看得到（APIs & Services → Safe Browsing API → Quotas）：依靠這項檢查之前先確認；每 30 分鐘執行一次，一天至少 48 個請求。查詢失敗也算問題（`cannot query Safe Browsing`）：略過的話，key 被撤銷或 API 被停用時，這個檢查就永遠不會再響。key 在 Google Cloud 限制成只能用 Safe Browsing API，放在 `/etc/url-shortener/safe-browsing.env`（root，`-rw-------`，`SAFE_BROWSING_API_KEY=…`），只有 `url-shortener-health.service` 讀它。Lookup API 限非商業用途；商業網站要改用 Web Risk。Search Console（Domain property `sanzero.me`）看得到同樣的標記和細節，申請複查也在那裡，但 Google 沒有保證會為標記寄 email：這個 check 回報標記時再去看。
 - UptimeRobot 免費方案送的是 `HEAD`。`/readyz` 和前端的 `/` 對 HEAD 回 `200`；短碼對 HEAD 回 `401`（B-18）。
 - **ping URL 是密鑰：** 拿到的人可以替你回報「一切正常」。它們放在 `/etc/url-shortener/healthchecks.env`，透過 `EnvironmentFile=` 傳給腳本。變數名稱只能有英文字母、數字和 `_`：systemd 遇到不合法的那一行會跳過，並把**整行連同 URL** 寫進 log。URL 外洩時，刪掉那個 check 重新建立。
 - Healthchecks.io 本身出問題，不會擋住備份（`/start` 的 ping 加了 `|| true`）。
@@ -667,13 +673,13 @@ sudo systemd-run --wait --uid=ubuntu \
   -p EnvironmentFile=/etc/url-shortener/healthchecks.env \
   -p EnvironmentFile=/etc/url-shortener/safe-browsing.env \
   -E SAFE_BROWSING_CHECK_URLS=https://testsafebrowsing.appspot.com/s/phishing.html \
-  /home/ubuntu/url-shortener/ops/backup/vm-health.sh      # abuse-signals 變紅，email 裡是 Google 的測試頁
-sudo systemctl start url-shortener-health.service         # 兩個都恢復綠色：真正的計數和查詢都正常
+  /home/ubuntu/url-shortener/ops/backup/vm-health.sh      # flagged-links 變紅，email 裡是 Google 的測試頁
+sudo systemctl start url-shortener-health.service         # 全部恢復綠色：真正的計數和查詢都正常
 ```
 
-`SAFE_BROWSING_CHECK_URLS` 把兩個根網址換成 Google 的測試頁，它永遠被標記：真的 key、API 和寄信的路徑都會走一遍。少了第二個 `EnvironmentFile=`，腳本在開頭那幾行就停下，兩個 check 都不會收到 ping：Healthchecks.io 上什麼都沒變，看起來像測試沒觸發告警。這時 `systemd-run` 會印出 `status=1/FAILURE`；原因 `SAFE_BROWSING_API_KEY is not set` 只在 journal 裡。
+`SAFE_BROWSING_CHECK_URLS` 把兩個根網址換成 Google 的測試頁，它永遠被標記：真的 key、API 和寄信的路徑都會走一遍。少了第二個 `EnvironmentFile=`，腳本在開頭那幾行就停下，它的 check 都不會收到 ping：Healthchecks.io 上什麼都沒變，看起來像測試沒觸發告警。這時 `systemd-run` 會印出 `status=1/FAILURE`；原因 `SAFE_BROWSING_API_KEY is not set` 只在 journal 裡。
 
-沒有涵蓋到的：Redis（`/readyz` 不檢查它）、原站憑證的到期日（外部檢查看到的是 Cloudflare 的憑證，不是我們的），以及單一條被標記的短網址（Safe Browsing 只查兩個根網址；查每一條還活著的匿名連結屬於 B-11）。
+沒有涵蓋到的：Redis（`/readyz` 不檢查它）、原站憑證的到期日（外部檢查看到的是 Cloudflare 的憑證，不是我們的），連結建立超過 7 天後目的地才被標記，以及 Safe Browsing 沒有列出的有害內容（例如詐騙頁面）。最後這兩種只能靠檢舉得知。
 
 ## Cloudflare 的 IP 範圍（有兩份）
 
@@ -701,7 +707,7 @@ aws ec2 get-managed-prefix-list-entries --prefix-list-id <prefix-list-id> --quer
 | Spring Boot 4.1（OSS 支援） | 2027-07-31 | app 不再有免費的安全修補。Dependabot 忽略 Boot 和 springdoc 的 minor（`.github/dependabot.yml`），所以永遠不會提議 4.2：拿掉那兩行 `semver-minor`，在同一個 pull request 裡一起升 Boot 和 springdoc |
 | `security.txt`（`Expires:` 那一行） | 2027-12-01 | RFC 9116 把過了 `Expires` 的檔案當成過期資訊，回報者和工具可能會忽略它。2027 年 11 月時，用 pull request 改 `docker/nginx/static/.well-known/security.txt` 的日期（照 RFC 的建議，不超過一年後），再照[改了 nginx、compose 或 ops 檔](#改了-nginxcompose-或-ops-檔)複製這個目錄。nginx 會馬上回新的檔案：掛進去的是整個目錄，所以不用重建 |
 | Healthchecks.io 的 ping URL | 不會到期 | URL 外洩時重新建立那個 check |
-| Safe Browsing API key | 不會到期 | 外洩時換掉：在 Google Cloud（APIs & Services → Credentials）建一把只能用 Safe Browsing API 的新 key，更新密碼管理器和 `/etc/url-shortener/safe-browsing.env`，再刪掉舊的。key 被刪掉或停用時，`abuse-signals` 會變紅（`cannot query Safe Browsing`） |
+| Safe Browsing API key | 不會到期 | 外洩時換掉：在 Google Cloud（APIs & Services → Credentials）建一把只能用 Safe Browsing API 的新 key，更新密碼管理器和 `/etc/url-shortener/safe-browsing.env`，再刪掉舊的。key 被刪掉或停用時，`flagged-links` 會變紅（`cannot query Safe Browsing`） |
 
 ## 關閉匿名建立
 
@@ -711,7 +717,8 @@ aws ec2 get-managed-prefix-list-entries --prefix-list-id <prefix-list-id> --quer
 |---|---|
 | 一天內好幾筆釣魚或惡意軟體檢舉 | 寄到 `abuse@sanzero.me` 的 email（網站頁尾、README 和 `security.txt` 都列了這個地址），或寄給 Cloudflare、再由它轉給帳號 abuse contact 的檢舉 |
 | 一波指向有害網站的匿名連結 | `abuse-signals` 的 email：`N anonymous links created in the last 24 hours (limit 30)`。光看數字證明不了什麼：先把連結列出來（[匿名連結](#匿名連結列出來找出建立者)）看目的地，再決定 |
-| Google Safe Browsing 標記了 `url.sanzero.me` 或 `url-app.sanzero.me` | `abuse-signals` 的 email：`flagged by Safe Browsing: …`。瀏覽器現在會對那個網域的每條連結顯示警告：先關掉，免得再出現新的，再下架有害的連結，然後到 Search Console → 安全性問題申請複查 |
+| Google Safe Browsing 標記了 `url.sanzero.me` 或 `url-app.sanzero.me` | `flagged-links` 的 email：`flagged by Safe Browsing: https://…`，後面是根網址。瀏覽器現在會對那個網域的每條連結顯示警告：先關掉，免得再出現新的，再下架有害的連結，然後到 Search Console → 安全性問題申請複查 |
+| Safe Browsing 標記了好幾條匿名連結的目的地 | `flagged-links` 的 email：`flagged by Safe Browsing: CODE (…)`。只有一條被標記時不用關閉匿名建立：[把它下架](#下架一條連結)就好 |
 
 app 的 `Anonymous link quota exhausted` 警告不是訊號：它只在第 1 次和每第 1000 次拒絕時寫一行，沒有人會去讀，容器重建後就不見了。`abuse-signals` 改成直接從資料庫數同樣的連結。
 
@@ -724,8 +731,7 @@ app 的 `Anonymous link quota exhausted` 警告不是訊號：它只在第 1 次
 ```bash
 # VM
 cd ~/url-shortener
-# 先把建立紀錄存下來：下面重建 app 容器時，它的 log 會一起被丟掉
-docker compose logs app --no-log-prefix | grep 'Anonymous link created' > ~/anonymous-created-$(date -u +%Y%m%dT%H%MZ).jsonl
+ops/backup/save-trace-logs.sh                              # 最後一行必須是 saved：下面重建 app 時，它的 log 會一起刪掉
 sed -i 's/APP_ANONYMOUS_LINKS_ENABLED: "true"/APP_ANONYMOUS_LINKS_ENABLED: "false"/' docker-compose.prod.yaml
 docker compose config | grep APP_ANONYMOUS_LINKS_ENABLED   # "false"
 docker compose up -d --wait                                 # 只會重建 app（約 20–30 秒中斷）
@@ -747,7 +753,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls
 
 匿名連結也照這個程序：它沒有擁有者，所以沒有人能透過 API 停用它。不要等它自己過期，那可能要 24 小時。
 
-檢舉會以 email 送來：寄到 `abuse@sanzero.me`（網站頁尾、README 和 `security.txt` 都列了這個地址），或由 Cloudflare 轉來——寄給 Cloudflare 的檢舉會轉給帳號的 abuse contact。Email Routing 只負責轉寄：從你自己的信箱回信，檢舉人會看到那個信箱的地址。
+檢舉會以 email 送來：寄到 `abuse@sanzero.me`（網站頁尾、README 和 `security.txt` 都列了這個地址），或由 Cloudflare 轉來——寄給 Cloudflare 的檢舉會轉給帳號的 abuse contact。`flagged-links` 的告警會直接寫出短碼（`flagged by Safe Browsing: CODE (SOCIAL_ENGINEERING)`）：用同樣的方式下架，不要用自己的瀏覽器打開它的目的地。Email Routing 只負責轉寄：從你自己的信箱回信，檢舉人會看到那個信箱的地址。
 
 **先在密碼管理器的下架紀錄寫一行**：UTC 時間、code、原因、這一節的名稱。最後一項檢查通過後標上 `done`。動手之前就要先寫：做了但沒寫下來的下架，資料庫還原到更早的時間點時就會遺失；寫了但沒做完的，會在還原的重放步驟補完（[還原正式環境](#還原正式環境)第 6 步）。
 
@@ -787,14 +793,14 @@ LIMIT 50;
 
 ```bash
 # VM，~/url-shortener
-docker compose logs app --no-log-prefix | grep 'Anonymous link created' | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}'
-jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' ~/anonymous-created-*.jsonl   # 〈關閉匿名建立〉存下來的紀錄
-docker compose logs nginx --no-log-prefix | grep 'rid=REQUEST_ID'                                     # 第一個欄位就是 client IP
+ops/backup/save-trace-logs.sh      # 把現在的也存進去，之後只要查存下來的檔案
+cat ~/trace-logs/app-*.jsonl | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' | sort -u
+cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u     # 第一個欄位就是 client IP
 ```
 
-能追溯的範圍，只到每個容器上一次被重建為止（見 [Log](#log)）：上一次部署之前建立的連結，只能從存下來的檔案追。追不到建立者的連結，照樣可以下架。
+大約能追溯 30 天，而且每次重建前都要有存 log（見 [Log](#log)）。追不到建立者的連結，照樣可以下架。
 
-已在本機的拋棄式 stack 演練過（2026-12-10）：查詢列出了三條匿名連結；`jq` 在即時的 log 和存下來的檔案裡都找到了 `requestId`，各自對到 nginx 的那一行；上面的下架步驟讓一條匿名連結從 `302` 變成 `410`。
+已在本機的拋棄式 stack 演練過（2026-12-10）：查詢列出了三條匿名連結；`jq` 在即時的 log 和存下來的檔案裡都找到了 `requestId`，各自對到 nginx 的那一行（現在的指令改成只查存下來的檔案，B-45）；上面的下架步驟讓一條匿名連結從 `302` 變成 `410`。
 
 ## 停用帳號
 
@@ -848,6 +854,107 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/
 
 它涵蓋這個帳號的每一條連結（包括已經停用的），所以重跑沒有副作用。
 
+### 找出同一個人的其他帳號
+
+被停權的人可能還註冊了別的帳號。每個新帳號，app 都會寫一行 `Account registered`，裡面有帳號 id（`newUserId`）和 `requestId`，沒有 email；nginx 對同一個請求也記了一行，有 client 的位址和 `rid=<requestId>`。
+
+從被檢舉的短碼找到帳號：
+
+```sql
+-- 和第 1 步同一個 psql；沒有任何一列：這是匿名連結
+SELECT u.id, u.email, u.created_at, u.suspended_at
+FROM urls l JOIN users u ON u.id = l.user_id
+WHERE l.short_code = 'CODE' OR l.custom_alias = 'CODE';
+```
+
+從這個帳號找到位址，再從位址找到其他帳號：
+
+```bash
+# VM，~/url-shortener
+ops/backup/save-trace-logs.sh      # 把現在的也存進去，之後只要查存下來的檔案
+
+# 1. 註冊這個帳號的那個請求
+cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
+  | jq -c --arg id 'ACCOUNT_ID' 'select((.newUserId | tostring) == $id) | {time: ."@timestamp", requestId}' | sort -u
+
+# 2. 第一欄是 client 的位址
+cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u
+
+# 3. 同一個位址每一次成功的註冊
+cat ~/trace-logs/nginx-*.log \
+  | awk -v a='ADDRESS' '$1 == a && /"POST \/api\/auth\/register [^"]*" 201 /' \
+  | grep -oE 'rid=[0-9a-f-]{36}' | cut -d= -f2 | sort -u > /tmp/register-rids.txt
+wc -l < /tmp/register-rids.txt     # 幾次；至少是 1，也就是這個帳號自己
+
+# 4. 這些請求建立了哪些帳號
+cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
+  | grep -F -f /tmp/register-rids.txt | jq -r '.newUserId' | sort -nu | paste -sd,     # 例如 42,45 → 就是下面的 IDS
+```
+
+- **要比對整個位址**，像上面那樣。用 `grep '^203.0.113.7'` 的話，從 `203.0.113.70` 註冊的帳號也會被列進來。
+- **IPv6：** 一條網路通常有一整個 /64，位址會變。把 `$1 == a` 換成 `index($1, a) == 1`，位址只給前四組，連同後面的冒號：`2001:db8:1:2:`。
+- 第 4 步的 id 數應該等於第 3 步的次數。比較少，代表 app 存下來的 log 開始得比 nginx 晚：少掉的帳號沒辦法這樣找出來，但可以用 nginx 那一行的時間和 `users.created_at` 縮小範圍。
+- 大約能追溯 30 天，而且每次重建前都要有存 log（[Log](#log)）。
+
+**同一個位址不等於同一個人：** 學校、公司、行動網路都會共用位址。停權之前，先看過每個帳號和它的連結：
+
+```sql
+SELECT u.id, u.email, u.created_at, u.suspended_at, l.short_code, l.is_active, l.original_url
+FROM users u LEFT JOIN urls l ON l.user_id = u.id
+WHERE u.id = ANY('{IDS}'::bigint[])
+ORDER BY u.id, l.id;
+```
+
+收到 `abuse-signals` 關於帳號的 email 時，改從帳號開始看：過去 24 小時內註冊的，或這段時間內有建立連結的，連結最多的排最前面。
+
+```sql
+SELECT u.id, u.email, u.created_at, count(l.id) AS links_24h
+FROM users u LEFT JOIN urls l ON l.user_id = u.id AND l.created_at > now() - interval '24 hours'
+WHERE u.created_at > now() - interval '24 hours' OR l.id IS NOT NULL
+GROUP BY u.id
+ORDER BY links_24h DESC, u.created_at DESC;
+```
+
+### 一次停權多個帳號
+
+和上面的兩個步驟相同，只是改成一串 id。`'{IDS}'` 換成例如 `'{42,45}'`：引號和大括號都要留著。忘了換的話，PostgreSQL 會停在 `invalid input syntax for type bigint`，什麼都不會改。
+
+**先在下架紀錄寫下來，每個帳號一行**，寫 **email**，節名寫〈停用帳號〉。不要寫 id：還原之後，新帳號可能拿到遺失的帳號用過的 id，之後再重放就會停錯人。
+
+```sql
+BEGIN;
+UPDATE users SET suspended_at = COALESCE(suspended_at, now())
+  WHERE id = ANY('{IDS}'::bigint[])
+  RETURNING id, email, suspended_at;     -- 列數和 id 數一樣 → 繼續；其他情況 → ROLLBACK
+UPDATE refresh_tokens SET revoked_at = now()
+  WHERE user_id IN (SELECT id FROM users
+                     WHERE id = ANY('{IDS}'::bigint[]) AND suspended_at IS NOT NULL)
+    AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();   -- UPDATE n：他們還有效的登入數
+COMMIT;
+```
+
+```bash
+# VM，~/url-shortener；把 SQL 裡的 IDS 換掉
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtX -v ON_ERROR_STOP=1' > /tmp/disable-keys.txt <<'SQL'
+WITH d AS (
+  UPDATE urls SET is_active = false
+   WHERE user_id IN (SELECT id FROM users
+                      WHERE id = ANY('{IDS}'::bigint[]) AND suspended_at IS NOT NULL)
+  RETURNING short_code, custom_alias
+)
+SELECT 'url:v2:' || short_code FROM d
+UNION ALL
+SELECT 'url:v2:' || custom_alias FROM d WHERE custom_alias IS NOT NULL;
+SQL
+wc -l < /tmp/disable-keys.txt     # 快取 key 數：所有帳號的連結，每條一個，有 alias 再多一個
+xargs -r docker compose exec -T redis redis-cli DEL < /tmp/disable-keys.txt
+curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/disable-keys.txt | cut -d: -f3)"   # 410
+```
+
+這會停用清單上每個帳號的每一條連結。其中有帳號可能是被盜的，就從清單拿掉，單獨處理。
+
+2026-12-29 演練過，用臨時的 PostgreSQL 和照真實格式寫的 log：從 alias 找到帳號，再找到同一個位址的三個帳號（從 `203.0.113.70` 註冊的、被拒絕的註冊都沒有列進來），三個都停權，連結和 token 一起處理；另一個帳號和匿名連結沒有變，`IDS` 沒換掉時什麼都沒改。
+
 ### 解除停權
 
 用在停錯的帳號。如果是密碼外洩，不要解除：拿到密碼的人又能登入，而現在還沒有重設密碼的功能（B-47）。
@@ -885,7 +992,16 @@ docker compose logs nginx --tail 20     # access log：client IP、狀態碼、r
 docker compose logs app --tail 50       # 每行一個 JSON；用 requestId 搜尋
 ```
 
-nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請求可以從 Cloudflare（Ray ID）一路追到 nginx，再追到 app。`rid=-` 表示 app 根本沒有回應。每個容器最多保留 3 個 10 MB 的 log 檔，而且容器一重建就全部消失：每次部署都會重建 app，每次改 nginx 都會重建 nginx。
+nginx 那一行的 `rid` 就是 app 回傳的 `X-Request-ID`，所以一個請求可以從 Cloudflare（Ray ID）一路追到 nginx，再追到 app。`rid=-` 表示 app 根本沒有回應。每個容器最多保留 3 個 10 MB 的 log 檔，而且容器一重建就全部消失：每次部署都會重建 app 和 nginx。
+
+**重建 app 或 nginx 之前，先把追查濫用要用的行存下來：**
+
+```bash
+# VM，~/url-shortener
+ops/backup/save-trace-logs.sh     # 印出兩個行數，最後是 saved；不是的話，先處理好再重建
+```
+
+它從兩邊的 log 挑出建立帳號、建立連結的行，存到 `~/trace-logs/`（`drwx------`）。裡面有完整的 client 位址，屬於個資，所以每次執行都會刪掉超過 30 天的檔案（`TRACE_LOG_KEEP_DAYS`）。只有執行時才會刪：超過一個月沒部署的話，要手動跑一次。重複執行沒有副作用，追查的指令會去掉重複的行。VM 整台不見時，這些檔案也會不見。讓 log 不隨容器消失、不用再做這一步，是 B-50。
 
 **refresh token 重複使用（一張用過的 token 又出現，那次登入被整個作廢）。** nginx 把每一次失敗的換新都記成同樣的 `401`；app 只在「用過的 token 又被拿出來、整個 family 被作廢」時寫一行 WARN——可能是 token 被偷，也可能是 client 重送。過期或不存在的 token、沒帶 refresh cookie 的請求、沒帶 `X-CSRF-Protection` header 的請求都不寫 log，所以 `rid` 在 app 找不到對應行的 `401`，就是這四種之一。
 
@@ -907,6 +1023,6 @@ docker compose logs app --no-log-prefix | grep '<rid>'
 - **保留策略很簡單：** 7 份每天的完整備份，加上 14 天的 vault 副本；更舊的都沒有（沒有每週、每月的分層）。
 - **手動部署：** 開一個改 `docker-compose.versions.yaml` 的 pull request，再手動 `scp` 和 `up`（B-15）。
 - **只有一個 instance：** 每次部署、重開機都會短暫中斷；限流額度存在記憶體裡（B-02）。
-- **目的地沒有檢查：** 連結不會拿去查威脅情資（B-11）。正式站的註冊是關的，但匿名建立是開的（P5-07）：任何人都能建立連結，最多存活 24 小時，受每個位址的上限（一天 29 條）和全站額度（任何 24 小時 120 條）限制。被檢舉的連結靠人工下架（[下架一條連結](#下架一條連結)）。
-- **log 只存在容器裡：** 容器重建時，它的 log 就跟著消失，也沒有把 log 送到別處——app 的 log 從上一次部署才開始。
+- **建立時不檢查目的地：** 有害的連結在下一次 `flagged-links` 執行找到它之前都能用，最多 30 分鐘；Google 還沒列出的話會更久（B-11）。正式站的註冊是關的，但匿名建立是開的（P5-07）：任何人都能建立連結，最多存活 24 小時，受每個位址的上限（一天 29 條）和全站額度（任何 24 小時 120 條）限制。被檢舉的連結靠人工下架（[下架一條連結](#下架一條連結)）。
+- **log 只存在容器裡：** 容器重建時，它的 log 就跟著消失，也沒有把 log 送到別處。只有追查濫用要用的行會手動存下來，保留 30 天（[Log](#log)、B-50）。
 - **沒有管理工具：** 下架別人的連結、把帳號停權，都要手動下 SQL——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。
