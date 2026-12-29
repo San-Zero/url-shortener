@@ -17,12 +17,14 @@ import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Locale;
 import java.util.Optional;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+@Slf4j
 @Service
 public class UserService {
 
@@ -81,11 +83,20 @@ public class UserService {
         // existsByEmail 擋不住並發（雙方都看不到對方未 commit 的 INSERT）；真正的防線是 users.email 的 UNIQUE（P3.5-04）。
         // 無條件翻成 409 的前提：INSERT 的現實失敗只剩 email 重複（過長已被 @Size 擋下）——users 加約束時要重新檢查。
         // ⚠️ 只能丟例外離開：交易已 aborted，catch 裡查 DB 會失敗；吞掉則 commit 時 UnexpectedRollbackException → 500。
+        User savedUser;
         try {
-            return userRepository.save(user);
+            savedUser = userRepository.save(user);
         } catch (DataIntegrityViolationException e) {
             throw new DuplicateEmailException("Email already in use: " + email, e);
         }
+
+        // 不能叫 userId：請求帶 access token 時會和 MDC 的 userId 撞名，整行 log 會消失
+        log.atInfo()
+                .setMessage("Account registered")
+                .addKeyValue("newUserId", savedUser.getId())
+                .log();
+
+        return savedUser;
     }
 
     public User login(LoginRequest request) {
