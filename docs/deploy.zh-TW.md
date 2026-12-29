@@ -793,7 +793,7 @@ LIMIT 50;
 
 ```bash
 # VM，~/url-shortener
-ops/backup/save-trace-logs.sh      # 把現在的也存進去，之後只要查存下來的檔案
+ops/backup/save-trace-logs.sh      # 一定要先跑，看到 saved 才繼續：下面只查存下來的檔案
 cat ~/trace-logs/app-*.jsonl | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' | sort -u
 cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u     # 第一個欄位就是 client IP
 ```
@@ -871,9 +871,9 @@ WHERE l.short_code = 'CODE' OR l.custom_alias = 'CODE';
 
 ```bash
 # VM，~/url-shortener
-ops/backup/save-trace-logs.sh      # 把現在的也存進去，之後只要查存下來的檔案
+ops/backup/save-trace-logs.sh      # 一定要先跑，看到 saved 才繼續：下面只查存下來的檔案
 
-# 1. 註冊這個帳號的那個請求
+# 1. 註冊這個帳號的那個請求。沒有輸出 → 停下來：上面沒存檔、id 沒換掉，或這個帳號的 log 已經不在了
 cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
   | jq -c --arg id 'ACCOUNT_ID' 'select((.newUserId | tostring) == $id) | {time: ."@timestamp", requestId}' | sort -u
 
@@ -884,7 +884,7 @@ cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u
 cat ~/trace-logs/nginx-*.log \
   | awk -v a='ADDRESS' '$1 == a && /"POST \/api\/auth\/register [^"]*" 201 /' \
   | grep -oE 'rid=[0-9a-f-]{36}' | cut -d= -f2 | sort -u > /tmp/register-rids.txt
-wc -l < /tmp/register-rids.txt     # 幾次；至少是 1，也就是這個帳號自己
+wc -l < /tmp/register-rids.txt     # 幾次；至少是 1，也就是這個帳號自己。0 → 停下來檢查 ADDRESS
 
 # 4. 這些請求建立了哪些帳號
 cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
@@ -893,7 +893,7 @@ cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
 
 - **要比對整個位址**，像上面那樣。用 `grep '^203.0.113.7'` 的話，從 `203.0.113.70` 註冊的帳號也會被列進來。
 - **IPv6：** 一條網路通常有一整個 /64，位址會變。把 `$1 == a` 換成 `index($1, a) == 1`，位址只給前四組，連同後面的冒號：`2001:db8:1:2:`。
-- 第 4 步的 id 數應該等於第 3 步的次數。比較少，代表 app 存下來的 log 開始得比 nginx 晚：少掉的帳號沒辦法這樣找出來，但可以用 nginx 那一行的時間和 `users.created_at` 縮小範圍。
+- 第 4 步的 id 數應該等於第 3 步的次數。比較少，代表 app 存下來的 log 開始得比 nginx 晚：少掉的帳號改用時間找。`cat ~/trace-logs/nginx-*.log | grep -F -f /tmp/register-rids.txt | sort -u` 列出每次註冊，把少掉的那次的時間填進 `TIME`（UTC，例如 `2026-12-24 17:11:59+00`）：`SELECT id, email, created_at FROM users WHERE created_at BETWEEN timestamptz 'TIME' - interval '5 seconds' AND timestamptz 'TIME' + interval '5 seconds';` 出現好幾列，代表那幾秒內不只一個人註冊：先看連結，再決定是哪一個。
 - 大約能追溯 30 天，而且每次重建前都要有存 log（[Log](#log)）。
 
 **同一個位址不等於同一個人：** 學校、公司、行動網路都會共用位址。停權之前，先看過每個帳號和它的連結：
@@ -953,7 +953,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/
 
 這會停用清單上每個帳號的每一條連結。其中有帳號可能是被盜的，就從清單拿掉，單獨處理。
 
-2026-12-29 演練過，用臨時的 PostgreSQL 和照真實格式寫的 log：從 alias 找到帳號，再找到同一個位址的三個帳號（從 `203.0.113.70` 註冊的、被拒絕的註冊都沒有列進來），三個都停權，連結和 token 一起處理；另一個帳號和匿名連結沒有變，`IDS` 沒換掉時什麼都沒改。
+2026-12-29 演練過，用臨時的 PostgreSQL 和照真實格式寫的 log：從 alias 找到帳號，再找到同一個位址的三個帳號（從 `203.0.113.70` 註冊的、被拒絕的註冊都沒有列進來），三個都停權，連結和 token 一起處理；另一個帳號和匿名連結沒有變，`IDS` 沒換掉時什麼都沒改。同一天在本機的 stack 上從頭跑過：短碼 → 帳號 → 同一個位址的四個帳號（兩個註冊得比 log 那一行早，用時間找到）→ 四個都停權；連結在刪掉快取 key 之前仍是 `302`，刪掉之後是 `410`，登入得到 `403`。
 
 ### 解除停權
 

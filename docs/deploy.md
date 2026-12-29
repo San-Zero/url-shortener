@@ -793,7 +793,7 @@ The app logs one `Anonymous link created` line per anonymous link, with its `sho
 
 ```bash
 # VM, ~/url-shortener
-ops/backup/save-trace-logs.sh      # adds the current lines, so the saved files hold everything
+ops/backup/save-trace-logs.sh      # run it first, and go on only after "saved": the commands below read only the saved files
 cat ~/trace-logs/app-*.jsonl | jq -c 'select(.shortCode == "CODE") | {time: ."@timestamp", requestId}' | sort -u
 cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u     # the first field is the client IP
 ```
@@ -871,9 +871,9 @@ From that account to its address, and from the address to the others:
 
 ```bash
 # VM, ~/url-shortener
-ops/backup/save-trace-logs.sh      # adds the current lines, so the saved files hold everything
+ops/backup/save-trace-logs.sh      # run it first, and go on only after "saved": the commands below read only the saved files
 
-# 1. the request that registered the account
+# 1. the request that registered the account. No output → stop: not saved above, id not replaced, or the log of this account is gone
 cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
   | jq -c --arg id 'ACCOUNT_ID' 'select((.newUserId | tostring) == $id) | {time: ."@timestamp", requestId}' | sort -u
 
@@ -884,7 +884,7 @@ cat ~/trace-logs/nginx-*.log | grep 'rid=REQUEST_ID' | sort -u
 cat ~/trace-logs/nginx-*.log \
   | awk -v a='ADDRESS' '$1 == a && /"POST \/api\/auth\/register [^"]*" 201 /' \
   | grep -oE 'rid=[0-9a-f-]{36}' | cut -d= -f2 | sort -u > /tmp/register-rids.txt
-wc -l < /tmp/register-rids.txt     # how many; at least 1, the account itself
+wc -l < /tmp/register-rids.txt     # how many; at least 1, the account itself. 0 → stop: check ADDRESS
 
 # 4. the accounts they created
 cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
@@ -893,7 +893,7 @@ cat ~/trace-logs/app-*.jsonl | grep 'Account registered' \
 
 - **Compare the whole address**, as above. With `grep '^203.0.113.7'`, an account from `203.0.113.70` would be on the list too.
 - **IPv6:** one connection usually has a whole /64, and its address changes. Replace `$1 == a` with `index($1, a) == 1` and give the first four groups with the colon after them: `2001:db8:1:2:`.
-- The number of ids in 4 should equal the count in 3. Fewer means the app's saved lines start later than nginx's: the missing accounts cannot be named this way, but `users.created_at` and the time on the nginx line narrow them down.
+- The number of ids in 4 should equal the count in 3. Fewer means the app's saved lines start later than nginx's: find the missing accounts by time instead. `cat ~/trace-logs/nginx-*.log | grep -F -f /tmp/register-rids.txt | sort -u` lists every registration; put the time of a missing one in `TIME` (UTC, for example `2026-12-24 17:11:59+00`): `SELECT id, email, created_at FROM users WHERE created_at BETWEEN timestamptz 'TIME' - interval '5 seconds' AND timestamptz 'TIME' + interval '5 seconds';` Several rows mean that more than one person registered in those seconds: look at the links before deciding which.
 - The trail goes back about 30 days, and only as far as the logs were saved before each recreate ([Logs](#logs)).
 
 **The same address is not the same person:** a school, an office or a mobile network shares one. Look at every account and its links before suspending anything:
@@ -953,7 +953,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://url.sanzero.me/$(head -1 /tmp/
 
 This deactivates every link of every account on the list. If one of them may be a stolen account, take it off the list and handle it on its own.
 
-Rehearsed on 2026-12-29 on a throwaway PostgreSQL, with sample log lines in the real format: from an alias to its account, to three accounts from one address (one from `203.0.113.70` and a refused registration were left out), all three suspended with their links and tokens; another account and an anonymous link stayed as they were, and an unreplaced `IDS` changed nothing.
+Rehearsed on 2026-12-29 on a throwaway PostgreSQL, with sample log lines in the real format: from an alias to its account, to three accounts from one address (one from `203.0.113.70` and a refused registration were left out), all three suspended with their links and tokens; another account and an anonymous link stayed as they were, and an unreplaced `IDS` changed nothing. Run from start to end the same day on a local stack: short code → account → four accounts from one address (two registered before the log line existed, found by time) → all four suspended; a link still answered `302` until its cache key was deleted, then `410`, and logging in got `403`.
 
 ### Lift a suspension
 
