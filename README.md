@@ -309,6 +309,41 @@ User-provided aliases share a single lookup namespace with generated codes: crea
 
 Redirects use cache-aside: look up `url:v2:{code}` in Redis; on a miss, read PostgreSQL, check that the link is active and not expired, and only then cache `{"id", "originalUrl"}`. The TTL is the shorter of the link's remaining lifetime and 12 hours. A cache hit knows only the ID and the destination, so anything that checks ownership or state reads the database instead.
 
+```mermaid
+sequenceDiagram
+    actor B as Browser
+    participant N as nginx
+    participant A as Spring Boot app
+    participant R as Redis
+    participant P as PostgreSQL
+    participant W as Async worker
+
+    B->>N: GET /{code}
+    N->>A: forward with the client IP
+    Note over A: rate limit per client IP (429 if exceeded)
+    A->>R: GET url:v2:{code}
+
+    alt cache hit
+        R-->>A: id + originalUrl
+    else cache miss
+        R-->>A: nil
+        A->>P: find by short_code, then custom_alias
+        P-->>A: row or nothing
+        break unknown, deactivated or expired
+            A-->>B: 404 unknown / 410 deactivated or expired
+        end
+        A->>R: SET with TTL = min(default, time to expiry)
+    end
+
+    A-)W: record click (masked IP, truncated User-Agent)
+    A-->>B: 302 Found, Location: originalUrl
+
+    Note over A,W: the redirect does not wait for the click INSERT
+    opt within the site-wide click budget
+        W->>P: INSERT click_events
+    end
+```
+
 Deactivating a link evicts both of its keys (short code and alias) after the database commit — evicting before the commit would let a concurrent redirect re-cache the old row.
 
 ### Client IP behind the proxy
