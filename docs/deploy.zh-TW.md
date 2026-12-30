@@ -524,7 +524,7 @@ UPDATE refresh_tokens SET revoked_at = now() WHERE revoked_at IS NULL;   -- 所�
 
 - 序列：還原點之後發出去的短碼已經流傳在外。
 - refresh token：還原點之後被撤銷的（登出、重複使用偵測、被停權的帳號）又變回有效。全部撤銷的代價是每個人重新登入一次；不撤銷的話，被偷的 token 最長能用 7 天。
-- 接著**重放整份下架紀錄**（密碼管理器裡），從最舊的開始，不管有沒有標 done。[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)和[解除停權](#解除停權)重複執行都安全，所以不必判斷哪幾筆在還原點之後。唯一的例外：同一個帳號後面還有〈解除停權〉的話，略過前面那筆〈停用帳號〉（它的第 2 步會連解除之後新建的連結也停用），只跑解除那一筆（沒有回傳任何一列 → `ROLLBACK`，代表它沒有被停權）。只跑它們的 SQL：略過 `redis-cli DEL` 和 `curl`（第 7 步會清空 Redis）。先貼 `BEGIN` 和 `UPDATE … RETURNING`，看過回傳的資料列再 `COMMIT`。
+- 接著**重放整份下架紀錄**（密碼管理器裡），從最舊的開始，不管有沒有標 done。[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)、[解除停權](#解除停權)和[刪除帳號](#刪除帳號)重複執行都安全，所以不必判斷哪幾筆在還原點之後。唯一的例外：同一個帳號後面還有〈解除停權〉的話，略過前面那筆〈停用帳號〉（它的第 2 步會連解除之後新建的連結也停用），只跑解除那一筆（沒有回傳任何一列 → `ROLLBACK`，代表它沒有被停權）。重放〈刪除帳號〉和同一個 email 更早的紀錄之前，先跑 `SELECT id, created_at FROM users WHERE email = lower('EMAIL');`：`created_at` 比刪除那一筆的時間晚，代表他後來重新註冊了，這幾筆就略過。只跑它們的 SQL：略過 `redis-cli DEL` 和 `curl`（第 7 步會清空 Redis）。先貼 `BEGIN` 和 `UPDATE … RETURNING`，看過回傳的資料列再 `COMMIT`。
 
 **7. 清空 Redis。** 新 VM 的 Redis 本來就是空的；VM 還在、只有 volume 消失時，Redis 裡還留著還原之前的連結，最長 12 小時。兩種情況都跑同一個指令：
 
@@ -993,6 +993,64 @@ COMMIT;
 - **他的連結仍然是停用的：** 資料庫沒有記錄是本人停用的，還是第 2 步停用的。
 
 已在本機 stack 演練過（2026-12-25）：第 1 步之後，停權前發出的 access token、換新 token、錯誤的密碼都得到 `401`，正確的密碼得到 `403`，連結仍然回 `302`；第 2 步列出兩個 key，其中一個在快取裡，那條連結在 `DEL` 之前還是 `302`，之後變成 `410`。解除停權後，舊的 refresh token 仍然是 `401`，重新登入回 `200`，連結維持 `410`。另外在臨時的 PostgreSQL 上演練過：佔位字沒換、或帳號沒有被停權時，什麼都不會改；重跑第 1 步會保留第一次的時間；別的使用者的 token 和連結都沒動到；第 1 步之後才加入的 token，在解除停權時被作廢。
+
+## 刪除帳號
+
+有人來信要求刪除帳號時用。網站沒有讓使用者自己刪除的功能。`users` 那一列會留著，但裡面不再有任何看得出是誰的內容：刪掉那一列的話，他的連結會失去擁有者、照常轉址，而且和匿名連結分不出來（[停用帳號](#停用帳號)）。
+
+| 資料 | 刪除之後 |
+|---|---|
+| Email、密碼雜湊 | 換成 `deleted-<id>` 和 `!`（任何密碼都比對不過）。同一個 email 可以重新註冊 |
+| 連結 | 停用（`410`），目的地換成 `https://deleted.invalid/` |
+| 短碼和 alias | 保留，別人才不能拿走已經印在某處的名稱 |
+| 點擊紀錄（遮罩過的位址、User-Agent、時間） | 保留：記的是訪客，而且帳號沒了之後沒有人能打開統計 |
+| nginx 的 log | 大約 30 天後消失（[Log](#log)） |
+| 備份 | 大約 23 天後消失（第 4 步） |
+
+**先確認提出要求的是本人。** Email 的寄件人很容易偽造。寄一封信到帳號的 email（開新信，不要直接回覆），對方從那個信箱回覆了才繼續。信裡說明：刪除之後無法復原，連結也會失效。
+
+**再到密碼管理器的下架紀錄寫一行**：UTC 時間、email、帳號 id、這一節的名稱。備份過期之前都需要這個 email：還原會把帳號帶回來，重放時（[還原正式環境](#還原正式環境)第 6 步）要靠它再刪一次。
+
+**1. 做完[停用帳號](#停用帳號)的兩個步驟。** 它們會結束他的登入、停用連結，並刪掉快取 key——快取裡也有目的地。
+
+**2. 換掉個人資料。** 先改連結：email 一換掉，就再也找不到它們。先貼到 `RETURNING id, email;`，看過結果，再自己打 `COMMIT;`。整段一起貼的話，還沒看到結果就已經 commit，而被蓋掉的目的地只剩備份裡有。
+
+```sql
+BEGIN;
+UPDATE urls SET original_url = 'https://deleted.invalid/'
+  WHERE user_id = (SELECT id FROM users
+                    WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL);   -- UPDATE n：他所有的連結
+UPDATE users SET email = 'deleted-' || id, password_hash = '!'
+  WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL
+  RETURNING id, email;     -- 剛好一列，id 和第 1 步相同 → COMMIT；其他情況 → ROLLBACK
+```
+
+```sql
+COMMIT;
+```
+
+對方也要求刪掉點擊紀錄的話，在同一個交易裡、兩個 `UPDATE` 之前跑這段：
+
+```sql
+DELETE FROM click_events
+  WHERE url_id IN (SELECT id FROM urls
+                    WHERE user_id = (SELECT id FROM users
+                                      WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL));
+```
+
+**3. 檢查。** 把 `ACCOUNT_ID` 換成第 2 步的 id：
+
+```sql
+SELECT count(*) FROM users WHERE email = lower('EMAIL');     -- 0
+SELECT short_code, custom_alias, original_url, is_active FROM urls
+  WHERE user_id = 'ACCOUNT_ID';     -- 每一列都是 https://deleted.invalid/ 和 f
+```
+
+再打開其中一個短碼，應該是 `410`。已刪除的帳號永遠不要解除停權。
+
+**4. 等備份過期。** 刪除前的最後一份備份，大約 7 天後從主要備份消失（每天一份，留 7 份）。在那之前，每天複製到 vault 的複本裡都有它，而每份複本放 15 天才刪除：7 + 15 = 22 天，規則執行再加最多一天。少做一天備份，就多一天。回信告訴對方：帳號已刪除，備份中的資料會在 **30 天內**清除（實際約 23 天，多的是備份失敗時的緩衝）。過了之後，把下架紀錄裡的 email 換成 `deleted-<id>`，並刪掉往來的信件。
+
+2026-12-31 在本機的 stack 上演練過：一個帳號，一條有 alias、已經在快取裡的連結。做完之後，短碼和 alias 都回 `410`，舊 email 不能登入（`401`），匯出整個資料庫只找得到 alias，沒有這個帳號的其他資料。刪除點擊紀錄那段，同一天在臨時的 PostgreSQL 上測過：只刪掉這個帳號的紀錄，沒有停權的帳號什麼都不會少。
 
 ## Log
 

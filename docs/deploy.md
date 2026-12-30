@@ -524,7 +524,7 @@ UPDATE refresh_tokens SET revoked_at = now() WHERE revoked_at IS NULL;   -- ever
 
 - The sequence: codes issued after the restore point are already out in the world.
 - The refresh tokens: those revoked after the restore point (logout, reuse detection, a suspended account) are valid again. Revoking all of them costs one login per user; leaving them lets a stolen token work for up to 7 days.
-- Then **replay the whole takedown log** from the password manager, oldest first, done or not. [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account) and [Lift a suspension](#lift-a-suspension) can be repeated safely, so there is no need to work out which entries came after the restore point. One exception: skip a *Disable an account* line whose account has a later *Lift a suspension* line — its step 2 would also deactivate the links created since — and run only the lift (no row → `ROLLBACK`, it was not suspended). Run only their SQL: skip `redis-cli DEL` and the `curl` (step 7 empties Redis). Paste `BEGIN` and the `UPDATE … RETURNING` first, and `COMMIT` only after reading the rows.
+- Then **replay the whole takedown log** from the password manager, oldest first, done or not. [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account), [Lift a suspension](#lift-a-suspension) and [Delete an account](#delete-an-account) can be repeated safely, so there is no need to work out which entries came after the restore point. One exception: skip a *Disable an account* line whose account has a later *Lift a suspension* line — its step 2 would also deactivate the links created since — and run only the lift (no row → `ROLLBACK`, it was not suspended). Before a *Delete an account* line, and any earlier line with the same email, run `SELECT id, created_at FROM users WHERE email = lower('EMAIL');`: if `created_at` is later than the time of the deletion line, the person registered again, so skip those lines. Run only their SQL: skip `redis-cli DEL` and the `curl` (step 7 empties Redis). Paste `BEGIN` and the `UPDATE … RETURNING` first, and `COMMIT` only after reading the rows.
 
 **7. Empty Redis.** A fresh VM's Redis is empty already; after a lost volume on a surviving VM it still holds links as they were before the restore, for up to 12 hours. The command is the same either way:
 
@@ -993,6 +993,64 @@ COMMIT;
 - **Its links stay deactivated:** the rows do not say whether the owner or step 2 deactivated them.
 
 Rehearsed on the local stack (2026-12-25): after step 1 the access token issued before it, a refresh and a wrong password all got `401`, the right password `403`, while the links still returned `302`; step 2 listed two keys, one of them cached, and that link kept returning `302` until the `DEL`, then `410`. After lifting, the old refresh token still got `401`, logging in returned `200`, and the link stayed `410`. On a throwaway PostgreSQL: the unchanged placeholder and an account that was not suspended changed nothing, a repeated step 1 kept the first time, another user's tokens and links were left alone, and lifting revoked a token added after step 1.
+
+## Delete an account
+
+When someone asks for their account to be deleted. There is no self-service deletion. The `users` row stays, with nothing left in it that says whose it was: deleting it would leave its links redirecting without an owner, indistinguishable from anonymous ones ([Disable an account](#disable-an-account)).
+
+| Data | Afterwards |
+|---|---|
+| Email, password hash | Replaced with `deleted-<id>` and `!`, which no password matches. The address can register again |
+| Links | Deactivated (`410`), destination replaced with `https://deleted.invalid/` |
+| Short codes and aliases | Kept, so nobody else can take a name that is already printed somewhere |
+| Click records (masked address, User-Agent, time) | Kept: they describe the visitors, and without the account nobody can open the stats |
+| nginx log lines | Gone after about 30 days ([Logs](#logs)) |
+| Backups | Gone after about 23 days (step 4) |
+
+**First make sure the request comes from the owner.** The sender of an email is easy to forge. Write to the address of the account (a new message, not a reply) and go on only when the answer comes from there. Say that it cannot be undone and that the links stop working.
+
+**Then add a line to the takedown log** in the password manager: the UTC time, the email, the account's id and this section's name. The email is needed until the backups have expired: a restore brings the account back, and the replay ([Restore production](#restore-production), step 6) deletes it again.
+
+**1. Do both steps of [Disable an account](#disable-an-account).** They end the logins, deactivate the links and delete the cache keys, which hold the destinations too.
+
+**2. Replace the personal data.** Links first: once the email is replaced, it no longer finds them. Paste up to `RETURNING id, email;`, read the result, and only then type `COMMIT;`. Pasting everything at once commits before you can look, and an overwritten destination exists only in the backups.
+
+```sql
+BEGIN;
+UPDATE urls SET original_url = 'https://deleted.invalid/'
+  WHERE user_id = (SELECT id FROM users
+                    WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL);   -- UPDATE n: all its links
+UPDATE users SET email = 'deleted-' || id, password_hash = '!'
+  WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL
+  RETURNING id, email;     -- exactly one row, with the id from step 1 → COMMIT; anything else → ROLLBACK
+```
+
+```sql
+COMMIT;
+```
+
+If the person also asks for the click records to go, run this in the same transaction, before the two updates:
+
+```sql
+DELETE FROM click_events
+  WHERE url_id IN (SELECT id FROM urls
+                    WHERE user_id = (SELECT id FROM users
+                                      WHERE email = lower('EMAIL') AND suspended_at IS NOT NULL));
+```
+
+**3. Check.** Replace `ACCOUNT_ID` with the id from step 2:
+
+```sql
+SELECT count(*) FROM users WHERE email = lower('EMAIL');     -- 0
+SELECT short_code, custom_alias, original_url, is_active FROM urls
+  WHERE user_id = 'ACCOUNT_ID';     -- every row: https://deleted.invalid/ and f
+```
+
+Then open one of the codes: `410`. Never lift the suspension of a deleted account.
+
+**4. Wait for the backups.** The last backup made before the deletion leaves the repository after about 7 days (7 daily backups kept). Until then, each daily vault copy contains it, and a copy is deleted after 15 days: 7 + 15 = 22 days, plus up to a day for the rule to run. A day without a backup adds a day. Write to the person that the account is deleted and that the data in the backups will be gone **within 30 days** (about 23 in practice; the rest is a margin for failed backups). After that, replace the email in the takedown log with `deleted-<id>` and delete the correspondence.
+
+Rehearsed on a local stack on 2026-12-31: an account with one link that had an alias and was already cached. Afterwards both the code and the alias answered `410`, the old email could not log in (`401`), and a dump of the database contained nothing of the account except the alias. The click-record statement was tested the same day on a throwaway PostgreSQL: only the records of that account were deleted, and an account that was not suspended lost nothing.
 
 ## Logs
 
