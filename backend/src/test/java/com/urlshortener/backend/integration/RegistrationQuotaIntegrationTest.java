@@ -41,7 +41,7 @@ public class RegistrationQuotaIntegrationTest extends IntegrationTestBase {
 
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"" + email + "\",\"password\":\"password123\"}"))
+                        .content("{\"email\":\"" + email + "\",\"password\":\"correct-horse-battery\"}"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.type").value("/problems/registration-quota-exhausted"))
                 .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));

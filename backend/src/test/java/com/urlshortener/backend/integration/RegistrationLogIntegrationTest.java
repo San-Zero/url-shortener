@@ -75,7 +75,7 @@ public class RegistrationLogIntegrationTest extends IntegrationTestBase {
     private ResultActions register() throws Exception {
         return mockMvc.perform(post("/api/auth/register")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"" + EMAIL + "\",\"password\":\"password123\"}"));
+                .content("{\"email\":\"" + EMAIL + "\",\"password\":\"correct-horse-battery\"}"));
     }
 
     private static List<String> registeredLines(CapturedOutput output) {

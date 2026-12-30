@@ -72,7 +72,7 @@ public class RefreshTokenIntegrationTest extends IntegrationTestBase {
     PlatformTransactionManager txManager;
 
     private static final String EMAIL = "test@example.com";
-    private static final String PASSWORD = "password"; // RegisterRequest 要求至少 8 字元、至多 72 UTF-8 bytes
+    private static final String PASSWORD = "correct-horse-battery"; // RegisterRequest 要求至少 15 字元、至多 72 UTF-8 bytes
     private static final String REFRESH_COOKIE = "__Host-refresh_token";
 
     @BeforeEach

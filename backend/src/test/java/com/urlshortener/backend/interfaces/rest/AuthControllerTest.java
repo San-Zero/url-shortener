@@ -53,7 +53,8 @@ public class AuthControllerTest {
 
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"new@example.com\",\"password\":\"password123\"}")) // 要通過 @Valid
+                        .content(
+                                "{\"email\":\"new@example.com\",\"password\":\"correct-horse-battery\"}")) // 要通過 @Valid
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.type").value("/problems/registration-closed"))
@@ -67,7 +68,7 @@ public class AuthControllerTest {
 
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"new@example.com\",\"password\":\"password123\"}"))
+                        .content("{\"email\":\"new@example.com\",\"password\":\"correct-horse-battery\"}"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.type").value("/problems/registration-quota-exhausted"))
