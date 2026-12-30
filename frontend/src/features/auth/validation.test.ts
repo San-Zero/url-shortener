@@ -40,18 +40,18 @@ describe("checkPassword", () => {
 });
 
 describe("checkNewPassword", () => {
-  test("accepts 8 characters and refuses 7", () => {
-    expect(checkNewPassword("12345678")).toBeNull();
-    expect(checkNewPassword("1234567")).not.toBeNull();
+  test("accepts 15 characters and refuses 14", () => {
+    expect(checkNewPassword("a".repeat(15))).toBeNull();
+    expect(checkNewPassword("a".repeat(14))).not.toBeNull();
   });
 
-  test("counts characters, not UTF-16 units: four emoji are four characters", () => {
-    expect("😀😀😀😀".length).toBe(8);
-    expect(checkNewPassword("😀😀😀😀")).not.toBeNull();
+  test("counts characters, not UTF-16 units: 14 emoji are 14 characters", () => {
+    expect("😀".repeat(14).length).toBe(28);
+    expect(checkNewPassword("😀".repeat(14))).not.toBeNull();
   });
 
-  test("counts after NFKC, like the backend: four ligatures become eight characters", () => {
-    expect(checkNewPassword("ﬁﬁﬁﬁ")).toBeNull();
+  test("counts after NFKC, like the backend: 8 ligatures become 16 characters", () => {
+    expect(checkNewPassword("ﬁ".repeat(8))).toBeNull();
   });
 
   test("accepts 72 UTF-8 bytes and refuses 73", () => {
