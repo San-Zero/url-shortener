@@ -309,6 +309,41 @@ Short code 是把**資料庫配發的 ID 做 Base62 編碼**而來。
 
 轉址採 cache-aside：先在 Redis 查 `url:v2:{code}`；沒命中就讀 PostgreSQL，確認連結仍啟用且未過期，才把 `{"id", "originalUrl"}` 寫進快取。TTL 取「連結剩餘壽命」與 12 小時中較短的那個。快取命中時只知道 ID 和目的地，所以凡是要檢查擁有者或狀態的操作，都改讀資料庫。
 
+```mermaid
+sequenceDiagram
+    actor B as Browser
+    participant N as nginx
+    participant A as Spring Boot app
+    participant R as Redis
+    participant P as PostgreSQL
+    participant W as Async worker
+
+    B->>N: GET /{code}
+    N->>A: forward with the client IP
+    Note over A: rate limit per client IP (429 if exceeded)
+    A->>R: GET url:v2:{code}
+
+    alt cache hit
+        R-->>A: id + originalUrl
+    else cache miss
+        R-->>A: nil
+        A->>P: find by short_code, then custom_alias
+        P-->>A: row or nothing
+        break unknown, deactivated or expired
+            A-->>B: 404 unknown / 410 deactivated or expired
+        end
+        A->>R: SET with TTL = min(default, time to expiry)
+    end
+
+    A-)W: record click (masked IP, truncated User-Agent)
+    A-->>B: 302 Found, Location: originalUrl
+
+    Note over A,W: the redirect does not wait for the click INSERT
+    opt within the site-wide click budget
+        W->>P: INSERT click_events
+    end
+```
+
 停用連結時，會在資料庫 commit **之後**清掉它的兩個 key（short code 和 alias）——如果在 commit 之前清，同時進來的轉址可能把舊資料重新寫回快取。
 
 ### Proxy 後面的 client IP
