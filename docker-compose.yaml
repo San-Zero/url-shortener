@@ -58,6 +58,11 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+    # 不存快照：異常關閉後會載回舊快照，已停用連結的快取 key 會復活（B-46）
+    command:
+      - redis-server
+      - --save
+      - ""
 
   app:
     build: ./backend
