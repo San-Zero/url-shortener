@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-**Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Registration on the live site is temporarily closed, but anyone can create a short link without an account at <https://url-app.sanzero.me> (it expires within 24 hours); to try the whole API, run it locally with the [Quick start](#quick-start-docker-compose). To report a short link used for phishing or malware, see [Reporting abuse and security issues](#reporting-abuse-and-security-issues).
+**Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Create a short link at <https://url-app.sanzero.me>: without an account it expires within 24 hours; register to keep links longer, choose an alias and see click counts. To try the API without touching the live site, run it locally with the [Quick start](#quick-start-docker-compose). To report a short link used for phishing or malware, see [Reporting abuse and security issues](#reporting-abuse-and-security-issues).
 
 A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request, then runs the main flow against the full Compose stack.
 
@@ -18,7 +18,8 @@ A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise back
 - **Click analytics**: owners see all-time clicks and daily clicks for the last 7 days (UTC).
 - **Expiration**: a link can carry an `expiresAt` (at most one year ahead; a signed-in user can omit it for a link that never expires); after that its redirect returns `410 Gone`.
 - **Deactivation**: owners can deactivate a link; its redirect then returns `410 Gone`, while its click history and its code are kept.
-- **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`); anonymous creation has its own, stricter limit.
+- **Rate limiting**: per-IP limits on creating links, logging in, registering, refreshing tokens and logging out (`429` with `Retry-After`); anonymous creation has its own, stricter limit. Reading stats, listing links and deactivating them are limited per account.
+- **Account limits**: one account creates at most 10 links in any 24 hours, one IP (an IPv6 /64) registers 5 accounts and then one every 4 hours, and the whole site accepts about 50 new accounts in any 24 hours ([why a site-wide limit](#limits-on-new-accounts)).
 
 ## Architecture
 
@@ -64,6 +65,7 @@ The dependency direction is a test, not a convention: `ArchitectureTest` (ArchUn
 | Cache-aside in Redis; deactivation evicts **after** the DB commit | Redirects are read-heavy; the DB stays the source of truth | One narrow race can leave a deactivated link cached for up to 12 h; a repeat `DELETE` repairs it |
 | Soft delete (`is_active = false`) | Click history survives, and a retired code is never handed to someone else | Every read path must check `is_active`; rows are never removed |
 | Clicks recorded `@Async`, best-effort | The redirect never waits for an INSERT | Clicks can be dropped when the queue is full or lost on restart |
+| Stats queries are limited twice: per account, and to two at a time for the whole site | They are the slowest queries and share the connection pool with redirects. The first limit keeps one account from crowding out the others; the second keeps connections free for redirects | At a busy moment a user can get `503` and has to try again |
 | Nginx in front; the app trusts `X-Forwarded-For` only from private-network peers | One entry point; per-client rate limits still work behind the proxy, and a forged header from anyone else is ignored | Behind Cloudflare, nginx keeps Cloudflare's IP ranges in a hand-maintained list ([details](#client-ip-behind-the-proxy)) |
 | Refresh tokens are random, stored as SHA-256 hashes in PostgreSQL, rotated on every use | Logins can be revoked without another datastore; a used token coming back reveals a theft and ends that login ([details](#refresh-tokens)) | Expired rows need a cleanup job; a client that refreshes twice at once is logged out |
 | Errors are RFC 9457 `application/problem+json` with a stable `type` | Clients branch on `type`, not on message text | Renaming a `type` is a breaking change |
@@ -103,7 +105,7 @@ flowchart TB
 
 - Cloudflare terminates TLS for browsers; the instance's firewall accepts port 443 only from Cloudflare's IP ranges, so nobody can bypass it.
 - nginx takes the client IP from Cloudflare's header only when the connection really comes from Cloudflare, and passes a single trusted value on to the app ([details](#client-ip-behind-the-proxy)).
-- Alerts reach the operator by email: UptimeRobot checks both hosts from outside; the instance reports backups, WAL archiving and disk space to Healthchecks.io, and, in a check of their own, bursts of anonymous links and Google Safe Browsing flags on either host ([monitoring](docs/deploy.md#monitoring-and-alerts)).
+- Alerts reach the operator by email: UptimeRobot checks both hosts from outside; the instance reports backups, WAL archiving and disk space to Healthchecks.io, and, in two checks of their own, bursts of new links and accounts, and Google Safe Browsing flags on either host or on the destination of a recent link ([monitoring](docs/deploy.md#monitoring-and-alerts)).
 - Merging into `main` builds an arm64 image and pushes it to GHCR tagged with the commit; a deploy is a pull request that pins that tag and its digest in `docker-compose.versions.yaml`.
 
 Deploy, rollback and maintenance steps: [`docs/deploy.md`](docs/deploy.md).
@@ -153,7 +155,7 @@ scripts/smoke.sh                        # http://127.0.0.1 by default; another b
 
 Steps 2, 3, 9 and 10 also send the `X-CSRF-Protection` header ([why](#refresh-tokens)).
 
-Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it), and so does the anonymous link, which expires within 24 hours. Step 11 allows five runs an hour from one address and answers `429` to the sixth; `docker compose restart app` resets the limit, which lives in memory. Don't point it at the live site: registration is closed there, so step 1 returns `403`. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
+Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it), and so does the anonymous link, which expires within 24 hours. One address can run it five times; after that step 1 answers `429`, and allows one more run every 4 hours. `docker compose restart app` resets that limit, which lives in memory. The site-wide limit of 50 new accounts in 24 hours is counted in the database, so a restart does not reset it. Don't point it at the live site: every run would leave an account and two links there. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
 
 ## Local development
 
@@ -238,15 +240,15 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 
 | Method | Path | Auth | Success | Purpose |
 |---|---|---|---|---|
-| `POST` | `/api/auth/register` | — | `201` | Create an account (rate-limited); `403` while registration is closed, as it temporarily is on the live site |
+| `POST` | `/api/auth/register` | — | `201` | Create an account (rate-limited, and limited for the whole site); `403` while registration is closed |
 | `POST` | `/api/auth/login` | — | `200` | Get a 15-minute access token; the refresh token is set as an `HttpOnly` cookie (rate-limited) |
 | `POST` | `/api/auth/refresh` | — | `200` | Trade the refresh-token cookie for a new access token and a new cookie; the old token stops working, and presenting it again ends that login (rate-limited) |
 | `POST` | `/api/auth/logout` | — | `204` | End the login the cookie belongs to and clear the cookie; also `204` without a cookie or for an unknown or already revoked token (rate-limited) |
-| `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited) |
-| `GET` | `/api/urls` | Bearer | `200` | List your own links, deactivated and expired ones included: `?page=0&size=20&sort=created&direction=desc` (all optional, defaults shown; `size` 1–100). Returns `{items, page, size, total, totalPages}`; a page past the last one is `200` with empty `items` |
+| `POST` | `/api/urls` | Bearer, optional | `201` | Create a short link; optional `customAlias` (signed in only) and `expiresAt` (at most one year ahead; anonymous links expire within 24 hours, and a later `expiresAt` is cut to that). Without a token only while anonymous creation is enabled (rate-limited; at most 10 links per account in any 24 hours) |
+| `GET` | `/api/urls` | Bearer | `200` | List your own links, deactivated and expired ones included: `?page=0&size=20&sort=created&direction=desc` (all optional, defaults shown; `size` 1–100). Returns `{items, page, size, total, totalPages}`; a page past the last one is `200` with empty `items` (rate-limited per account, together with `DELETE`) |
 | `GET` | `/{code}` | — | `302` | Redirect by short code or alias; `410` once expired or deactivated. A browser (`Accept: text/html`) sees a page instead of the JSON for `404`, `410` and `429` |
-| `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) |
-| `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again |
+| `GET` | `/api/urls/{code}/stats` | Bearer, owner | `200` | All-time clicks and daily clicks for the last 7 days (UTC) (rate-limited per account; `503` while two stats queries are already running) |
+| `DELETE` | `/api/urls/{code}` | Bearer, owner | `204` | Deactivate a link; repeating it returns `204` again (rate-limited per account, together with the list) |
 | `GET` | `/livez`, `/readyz` | — | `200` | Liveness and readiness probes |
 
 Login, refresh and logout also require an `X-CSRF-Protection` header (any value; `401` without it) — see [Refresh tokens](#refresh-tokens).
@@ -265,9 +267,10 @@ Every error is an RFC 9457 problem detail (`application/problem+json`). Errors w
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`, `/problems/duplicate-email` |
 | `410` | `/problems/url-expired`, `/problems/url-deactivated` |
-| `429` | `/problems/anonymous-quota-exhausted` (the site-wide anonymous quota is used up; signed-in users are not affected) |
+| `429` | `/problems/anonymous-quota-exhausted` (the site-wide anonymous quota is used up; signed-in users are not affected), `/problems/daily-link-limit-reached` (this account created 10 links in the last 24 hours), `/problems/registration-quota-exhausted` (the whole site has no room for new accounts right now) |
+| `503` | `/problems/stats-busy` (two stats queries are already running, whoever sent them) |
 
-Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), a missing `X-CSRF-Protection` header (`401`, or `403` when the request carries a valid access token), per-IP rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/anonymous-quota-exhausted` has no `Retry-After` — try again later, or sign in.
+Everything else — framework errors such as `404`/`405`/`415`, a missing or invalid token (`401`), a missing `X-CSRF-Protection` header (`401`, or `403` when the request carries a valid access token), per-IP and per-account rate limiting (`429`), and `500` — uses `type: about:blank`. That `401` keeps its `WWW-Authenticate` header and that `429` its `Retry-After` header. `/problems/login-required` also carries `WWW-Authenticate: Bearer`; `/problems/daily-link-limit-reached` carries `Retry-After`, because the next free slot belongs to that account alone. `/problems/anonymous-quota-exhausted`, `/problems/registration-quota-exhausted` and `/problems/stats-busy` have none: anyone may take the next slot, so no waiting time would be honest.
 
 The one exception is a cross-origin request from an origin, method or header that is not allowed: Spring's `CorsFilter` answers it with a plain-text `403 Invalid CORS request` before anything else runs. Only a client that forges its own `Origin` header can read that body — a browser hides any cross-origin response without `Access-Control-Allow-Origin` from the page — so it is left as it is.
 
@@ -305,6 +308,41 @@ User-provided aliases share a single lookup namespace with generated codes: crea
 ### Redirect cache
 
 Redirects use cache-aside: look up `url:v2:{code}` in Redis; on a miss, read PostgreSQL, check that the link is active and not expired, and only then cache `{"id", "originalUrl"}`. The TTL is the shorter of the link's remaining lifetime and 12 hours. A cache hit knows only the ID and the destination, so anything that checks ownership or state reads the database instead.
+
+```mermaid
+sequenceDiagram
+    actor B as Browser
+    participant N as nginx
+    participant A as Spring Boot app
+    participant R as Redis
+    participant P as PostgreSQL
+    participant W as Async worker
+
+    B->>N: GET /{code}
+    N->>A: forward with the client IP
+    Note over A: rate limit per client IP (429 if exceeded)
+    A->>R: GET url:v2:{code}
+
+    alt cache hit
+        R-->>A: id + originalUrl
+    else cache miss
+        R-->>A: nil
+        A->>P: find by short_code, then custom_alias
+        P-->>A: row or nothing
+        break unknown, deactivated or expired
+            A-->>B: 404 unknown / 410 deactivated or expired
+        end
+        A->>R: SET with TTL = min(default, time to expiry)
+    end
+
+    A-)W: record click (masked IP, truncated User-Agent)
+    A-->>B: 302 Found, Location: originalUrl
+
+    Note over A,W: the redirect does not wait for the click INSERT
+    opt within the site-wide click budget
+        W->>P: INSERT click_events
+    end
+```
 
 Deactivating a link evicts both of its keys (short code and alias) after the database commit — evicting before the commit would let a concurrent redirect re-cache the old row.
 
@@ -345,13 +383,28 @@ Logging in returns a 15-minute access token in the body and a refresh token in a
 - **Logout** revokes the login the cookie belongs to, clears the cookie (`Max-Age=0`) and returns `204` even without a cookie or for an unknown or already revoked token ([RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)). Access tokens are not stored, so one keeps working for up to 15 minutes after logout.
 - **Cleanup**: a daily job deletes rows that expired more than 7 days ago. A used but unexpired row is what reuse detection reads, so expiry is the only condition.
 
+### Limits on new accounts
+
+A limit per account is worth little while new accounts are free, so three limits work together:
+
+| Limit | Stops | What it leaves open |
+|---|---|---|
+| 10 links per account in 24 hours | One account creating many links | Using another account |
+| 5 registrations per IP, then one every 4 hours | One address opening many accounts | Using another address |
+| About 50 new accounts in 24 hours, site-wide | Many addresses opening accounts together | — |
+
+- **The site-wide limit is a temporary fuse.** Sites usually rely on email verification and a CAPTCHA instead, and this one has neither yet. One person runs it and cannot react to an alert at any hour, so the limit caps the damage until then. The price: once someone has used up the 50, nobody else can register either.
+- **Counted in PostgreSQL, not in memory.** A deployment does not reset the per-account and site-wide counts, and a failed request does not use them up. The per-IP limit does live in memory.
+- **Exact per account, approximate site-wide.** Creating a link locks the account's row before counting, so parallel requests cannot pass the limit. Registration takes no lock: requests that arrive together can push the total slightly past 50 (to about 59, with a pool of 10 connections), which matters less than making every registration wait for the one before it.
+- **A full site reveals nothing.** The site-wide limit is checked before the email, so the answer is the same whether or not that email is registered.
+
 ### Learning notes
 
 Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditional Chinese) covering the options considered, the decision and how it is tested.
 
 ## Scope and known limitations
 
-- **Open redirect**: anyone who can register can create links, and so can anyone at all while anonymous creation is enabled. Both are off by default (`app.registration.enabled`, `app.anonymous-links.enabled`); the live site keeps registration closed and anonymous creation open. Destinations are restricted to `http`/`https` but not screened for malicious sites (no blocklist, no warning page). Anonymous abuse is bounded rather than prevented: a link lives at most 24 hours, one IP (an IPv6 /64) can create at most 29 a day and the whole site 120, and a reported link is taken down by hand ([`docs/deploy.md`](docs/deploy.md#take-down-a-link)). Reports go to `abuse@sanzero.me` ([below](#reporting-abuse-and-security-issues)); a burst of anonymous links or a Safe Browsing flag on either host raises an alert. Checking each new destination against a threat-intelligence service such as Google Safe Browsing is the likely next step.
+- **Open redirect**: anyone who can register can create links, and so can anyone at all while anonymous creation is enabled. Both are off by default (`app.registration.enabled`, `app.anonymous-links.enabled`); the live site turns both on. Destinations are restricted to `http`/`https` but not screened for malicious sites (no blocklist, no warning page). Anonymous abuse is bounded rather than prevented: a link lives at most 24 hours, one IP (an IPv6 /64) can create at most 29 a day and the whole site 120, and a reported link is taken down by hand ([`docs/deploy.md`](docs/deploy.md#take-down-a-link)). Reports go to `abuse@sanzero.me` ([below](#reporting-abuse-and-security-issues)); a burst of new links or accounts raises an alert, and so does a Google Safe Browsing flag on either host or on the destination of a link from the last 7 days (looked up every 30 minutes). Checking each destination before the link is created is the likely next step.
 - **Shared domain**: short links live on a subdomain of a personal domain. If an anonymous link is used for phishing and a blocklist flags the domain, other services on it may be flagged too. A domain used only for short links would contain that; but moving means the old links must keep working on the old domain, so the move waits until the domain is first flagged.
 - **Single instance**: rate-limit buckets and the site-wide anonymous quota live in memory, so limits are per instance — a second instance would double them.
 - **Operations**: one VM and manual deploys; backups (continuous WAL archiving plus a daily full backup) and alerts exist, but no metrics or dashboards ([`docs/deploy.md`](docs/deploy.md#known-gaps)).

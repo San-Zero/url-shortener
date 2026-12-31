@@ -4,6 +4,7 @@ import com.urlshortener.backend.domain.exception.AccountSuspendedException;
 import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserNotFoundException;
 import com.urlshortener.backend.domain.exception.AuthenticatedUserSuspendedException;
+import com.urlshortener.backend.domain.exception.DailyLinkLimitReachedException;
 import com.urlshortener.backend.domain.exception.DuplicateAliasException;
 import com.urlshortener.backend.domain.exception.DuplicateEmailException;
 import com.urlshortener.backend.domain.exception.InvalidAliasException;
@@ -11,6 +12,7 @@ import com.urlshortener.backend.domain.exception.InvalidCredentialsException;
 import com.urlshortener.backend.domain.exception.InvalidRefreshTokenException;
 import com.urlshortener.backend.domain.exception.LoginRequiredException;
 import com.urlshortener.backend.domain.exception.RegistrationClosedException;
+import com.urlshortener.backend.domain.exception.RegistrationQuotaExhaustedException;
 import com.urlshortener.backend.domain.exception.UrlAccessDeniedException;
 import com.urlshortener.backend.domain.exception.UrlDeactivatedException;
 import com.urlshortener.backend.domain.exception.UrlExpiredException;
@@ -30,6 +32,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.resilience.InvocationRejectedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -185,6 +188,38 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 ex.getMessage());
     }
 
+    @ExceptionHandler(DailyLinkLimitReachedException.class)
+    public ResponseEntity<ProblemDetail> handleDailyLinkLimitReached(DailyLinkLimitReachedException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(
+                        HttpHeaders.RETRY_AFTER,
+                        String.valueOf(toRetryAfterSeconds(ex.getRetryAfter().toNanos())))
+                .body(problem(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "daily-link-limit-reached",
+                        "Daily Link Limit Reached",
+                        ex.getMessage()));
+    }
+
+    @ExceptionHandler(RegistrationQuotaExhaustedException.class)
+    public ProblemDetail handleRegistrationQuotaExhausted(RegistrationQuotaExhaustedException ex) {
+        return problem(
+                HttpStatus.TOO_MANY_REQUESTS,
+                "registration-quota-exhausted",
+                "Registration Quota Exhausted",
+                ex.getMessage());
+    }
+
+    // 所有 @ConcurrencyLimit 的拒絕都到這裡：第二個方法也用它時，要先分辨是哪一個，否則都會回 stats-busy
+    @ExceptionHandler(InvocationRejectedException.class)
+    public ProblemDetail handleStatsBusy(InvocationRejectedException ex) {
+        return problem(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "stats-busy",
+                "Stats Busy",
+                "Too many statistics requests are running. Please try again shortly.");
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {
         log.error("Unexpected error", ex);
@@ -210,5 +245,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setType(URI.create("/problems/" + slug));
         problem.setTitle(title);
         return problem;
+    }
+
+    private static long toRetryAfterSeconds(long nanos) {
+        return Math.max(1, Math.ceilDiv(nanos, 1_000_000_000));
     }
 }

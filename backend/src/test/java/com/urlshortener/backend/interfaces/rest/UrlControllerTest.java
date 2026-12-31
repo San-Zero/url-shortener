@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,10 +20,12 @@ import com.urlshortener.backend.application.dto.UrlListResponse;
 import com.urlshortener.backend.application.dto.UrlSummary;
 import com.urlshortener.backend.application.service.UrlService;
 import com.urlshortener.backend.domain.exception.AnonymousQuotaExhaustedException;
+import com.urlshortener.backend.domain.exception.DailyLinkLimitReachedException;
 import com.urlshortener.backend.domain.model.PageQuery;
 import com.urlshortener.backend.domain.model.SortDirection;
 import com.urlshortener.backend.domain.model.SortField;
 import com.urlshortener.backend.infrastructure.security.ProblemDetailResponseWriter;
+import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -109,6 +112,22 @@ public class UrlControllerTest {
                 .andExpect(jsonPath("$.type").value("/problems/anonymous-quota-exhausted"))
                 .andExpect(jsonPath("$.title").value("Anonymous Quota Exhausted"))
                 .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
+    }
+
+    @Test
+    void createShortUrl_shouldReturn429WithRetryAfter_whenDailyLinkLimitIsReached() throws Exception {
+        when(urlService.generateShortUrl(any(), eq("test@example.com")))
+                .thenThrow(new DailyLinkLimitReachedException(
+                        "Daily link creation limit has been reached for now.", Duration.ofMillis(1500)));
+
+        mockMvc.perform(post("/api/urls")
+                        .principal(() -> "test@example.com")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"originalUrl\": \"https://example.com\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.type").value("/problems/daily-link-limit-reached"))
+                .andExpect(jsonPath("$.title").value("Daily Link Limit Reached"))
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "2"));
     }
 
     @Test

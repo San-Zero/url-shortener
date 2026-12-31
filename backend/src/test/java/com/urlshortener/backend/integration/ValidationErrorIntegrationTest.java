@@ -35,7 +35,7 @@ public class ValidationErrorIntegrationTest extends IntegrationTestBase {
                 .extracting(e -> e.get("field").asText(), e -> e.get("detail").asText())
                 .containsExactly(
                         tuple("password", "must not be blank"),
-                        tuple("password", "password must be at least 8 characters"));
+                        tuple("password", "password must be at least 15 characters"));
     }
 
     @Test
@@ -51,13 +51,13 @@ public class ValidationErrorIntegrationTest extends IntegrationTestBase {
                 .extracting(e -> e.get("field").asText(), e -> e.get("detail").asText())
                 .containsExactly(
                         tuple("password", "must not be blank"),
-                        tuple("password", "password must be at least 8 characters"));
+                        tuple("password", "password must be at least 15 characters"));
     }
 
     @Test
     void register_shouldReturn400WithAllMessages_whenEmailIsWhitespaceOnly() throws JsonProcessingException {
         ResponseEntity<String> response = restTemplate.postForEntity(
-                "/api/auth/register", Map.of("email", " ", "password", "password123"), String.class);
+                "/api/auth/register", Map.of("email", " ", "password", "correct-horse-battery"), String.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 

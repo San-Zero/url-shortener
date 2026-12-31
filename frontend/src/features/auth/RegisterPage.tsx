@@ -13,6 +13,8 @@ import { checkNewEmail, checkNewPassword } from "./validation";
 const KNOWN_TYPES = {
   "/problems/duplicate-email": "An account with this email already exists. Log in instead.",
   "/problems/registration-closed": "Registration is temporarily closed.",
+  "/problems/registration-quota-exhausted":
+    "The site can't take any more new accounts for now. Please try again later.",
 };
 const FIELDS = ["email", "password"];
 
@@ -96,11 +98,18 @@ export function RegisterPage() {
           label="Password"
           type="password"
           autoComplete="new-password"
-          hint="At least 8 characters."
+          hint="At least 15 characters. A few words together work well."
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           error={failure?.fields.password}
         />
+        <ul className="grid list-disc gap-1 pl-5 text-sm text-muted-foreground">
+          <li>Save your password: a lost password can't be recovered.</li>
+          <li>Short links are public, and short codes can be guessed.</li>
+          <li>
+            <Link to="/privacy">What we store and for how long</Link>
+          </li>
+        </ul>
         <Button type="submit" size="lg" disabled={sending || retryIn > 0}>
           {sending ? "Creating your account…" : "Register"}
         </Button>

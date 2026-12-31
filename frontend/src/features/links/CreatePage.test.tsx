@@ -437,6 +437,30 @@ describe("other failures", () => {
     expect(alerts()).toEqual(["Too many attempts. Try again in 28 min."]);
   });
 
+  test("says the account's daily limit is reached and how long to wait, until the wait is over", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    api.createUrl.mockResolvedValue(
+      failure({
+        status: 429,
+        type: "/problems/daily-link-limit-reached",
+        retryAfterSeconds: 18_720,
+      }),
+    );
+    renderPage("loggedIn");
+
+    await create(userEvent.setup(), { url: "https://example.com/a" });
+
+    expect(alerts()).toEqual([
+      "You have created as many links as one account can in 24 hours. Try again in 5 h 12 min.",
+    ]);
+    expect(screen.getByRole("button", { name: "Create" })).toHaveProperty("disabled", true);
+
+    act(() => vi.advanceTimersByTime(18_720_000));
+
+    expect(alerts()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Create" })).toHaveProperty("disabled", false);
+  });
+
   test("counts down a 429 and refuses to send until it is over", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     api.createUrl.mockResolvedValue(

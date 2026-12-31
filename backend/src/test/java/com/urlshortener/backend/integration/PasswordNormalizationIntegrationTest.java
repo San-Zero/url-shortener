@@ -20,8 +20,8 @@ public class PasswordNormalizationIntegrationTest extends IntegrationTestBase {
 
     @Test
     void login_shouldSucceed_whenPasswordTypedInDifferentUnicodeForms() throws Exception {
-        String nfc = "caf\u00e9-password"; // é 是一個 code point
-        String nfd = "cafe\u0301-password"; // e＋組合重音符
+        String nfc = "caf\u00e9-long-password"; // é 是一個 code point
+        String nfd = "cafe\u0301-long-password"; // e＋組合重音符
         assertThat(nfd).isNotEqualTo(nfc); // 前提：修之前 BCrypt 會收到不同的 bytes
 
         mockMvc.perform(post("/api/auth/register")

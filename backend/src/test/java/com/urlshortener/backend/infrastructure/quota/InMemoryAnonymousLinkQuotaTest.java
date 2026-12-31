@@ -20,7 +20,9 @@ public class InMemoryAnonymousLinkQuotaTest {
                 new RateLimitProperties.GenerateShortCode(10, 1, Duration.ofSeconds(6)),
                 new RateLimitProperties.Redirect(60, 1, Duration.ofSeconds(1)),
                 new RateLimitProperties.ClickRecording(1000, 20, Duration.ofSeconds(1)),
-                new RateLimitProperties.AnonymousQuota(2, 1, Duration.ofDays(1)));
+                new RateLimitProperties.AnonymousQuota(2, 1, Duration.ofDays(1)),
+                new RateLimitProperties.Stats(30, 1, Duration.ofSeconds(6)),
+                new RateLimitProperties.ManageLinks(60, 1, Duration.ofSeconds(1)));
         InMemoryAnonymousLinkQuota quota = new InMemoryAnonymousLinkQuota(properties);
 
         assertThat(quota.tryAcquire()).isTrue();

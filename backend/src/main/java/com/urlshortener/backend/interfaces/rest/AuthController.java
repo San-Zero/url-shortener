@@ -60,6 +60,14 @@ public class AuthController {
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
                             schema = @Schema(implementation = ProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "429",
+            description = "註冊太頻繁：同一個來源超過限流（about:blank，帶 Retry-After 秒數）；"
+                    + "全站 24 小時內的新帳號額度用完（/problems/registration-quota-exhausted，沒有 Retry-After）",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @SecurityRequirements // 空的 = 排除全域的 bearer 要求（這個 endpoint 公開）
     @PostMapping("/register")
     public RegisterResponse register(@Valid @RequestBody RegisterRequest request) {

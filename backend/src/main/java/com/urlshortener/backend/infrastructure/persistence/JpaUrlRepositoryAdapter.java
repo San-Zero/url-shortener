@@ -6,6 +6,7 @@ import com.urlshortener.backend.domain.model.SortDirection;
 import com.urlshortener.backend.domain.model.SortField;
 import com.urlshortener.backend.domain.model.Url;
 import com.urlshortener.backend.domain.port.UrlRepository;
+import java.time.ZonedDateTime;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -48,6 +49,11 @@ public class JpaUrlRepositoryAdapter implements UrlRepository {
         Page<UrlEntity> page =
                 springDataUrlRepository.findByUserId(userId, PageRequest.of(query.page(), query.size(), sort));
         return new PageResult<>(page.getContent().stream().map(this::toDomain).toList(), page.getTotalElements());
+    }
+
+    @Override
+    public Optional<ZonedDateTime> findCreatedAtOfNthNewest(Long userId, int n) {
+        return springDataUrlRepository.findCreatedAtOfNthNewest(userId, n - 1);
     }
 
     @Override

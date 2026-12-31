@@ -2,7 +2,7 @@
 
 [English](README.md) | **繁體中文**
 
-**線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。線上版暫時關閉註冊，但任何人都可以在 <https://url-app.sanzero.me> 不用帳號建立短網址（24 小時內過期）；想試完整的 API，請照[快速開始](#快速開始docker-compose)在本機跑。要檢舉被拿來釣魚或散布惡意軟體的短網址，見[檢舉濫用與回報漏洞](#檢舉濫用與回報漏洞)。
+**線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。到 <https://url-app.sanzero.me> 就能建立短網址：不用帳號的 24 小時內過期；註冊之後可以保留更久、自訂 alias、看點擊數。想試 API 又不影響線上版，請照[快速開始](#快速開始docker-compose)在本機跑。要檢舉被拿來釣魚或散布惡意軟體的短網址，見[檢舉濫用與回報漏洞](#檢舉濫用與回報漏洞)。
 
 一個用 **Java 21 / Spring Boot 4.1** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查，再對完整的 Compose stack 跑一遍主要流程。
 
@@ -18,7 +18,8 @@
 - **點擊統計**：擁有者可以看到總點擊數，以及近 7 天每天的點擊數（以 UTC 切天）。
 - **到期**：連結可以設定 `expiresAt`（最多 1 年後；登入的使用者不填就永不過期）；過期後轉址回 `410 Gone`。
 - **停用**：擁有者可以停用連結；之後轉址回 `410 Gone`，但點擊紀錄和 code 都會保留。
-- **限流**：依 IP 限制建立連結、登入、註冊、換新 token 和登出的頻率（超過回 `429` 並附 `Retry-After`）；匿名建立有自己的、更嚴格的限制。
+- **限流**：依 IP 限制建立連結、登入、註冊、換新 token 和登出的頻率（超過回 `429` 並附 `Retry-After`）；匿名建立有自己的、更嚴格的限制。查統計、列出連結、停用連結則依帳號限制。
+- **帳號的上限**：每個帳號在任何 24 小時內最多建立 10 條連結；同一個 IP（IPv6 以 /64 計）可以註冊 5 個帳號，之後每 4 小時 1 個；全站任何 24 小時內大約只收 50 個新帳號（[為什麼要有全站上限](#新帳號的上限)）。
 
 ## 架構
 
@@ -64,6 +65,7 @@ flowchart TB
 | Redis cache-aside；停用時在 DB commit **之後**才清快取 | 轉址以讀為主；DB 仍是資料正本 | 一個很窄的競態可能讓已停用的連結在快取裡多留最多 12 小時；再 `DELETE` 一次即可修復 |
 | 軟刪除（`is_active = false`） | 點擊紀錄保得住，退役的 code 也不會交給別人 | 每條讀取路徑都必須檢查 `is_active`；資料列永遠不刪 |
 | 點擊用 `@Async` 盡力記錄 | 轉址不必等 INSERT | 佇列滿了會丟棄點擊，重啟時佇列中的點擊會遺失 |
+| 查統計有兩種限制：每個帳號的次數，以及全站同時最多 2 個 | 這是最慢的查詢，而且和轉址共用連線池。前者讓一個帳號不會擠掉其他人，後者替轉址留下可用的連線 | 忙碌時使用者可能收到 `503`，要再試一次 |
 | 前面放 Nginx；app 只相信私有網段直接連進來時帶的 `X-Forwarded-For` | 只有一個入口；在 proxy 後面仍能依 client 限流，其他人偽造的 header 會被忽略 | 經過 Cloudflare 時，Nginx 要手動維護 Cloudflare 的 IP 範圍清單（[細節](#proxy-後面的-client-ip)） |
 | Refresh token 是亂數，PostgreSQL 只存 SHA-256 hash，每次使用都輪替 | 不必多一個資料庫就能作廢登入；用過的 token 又出現代表被偷，該次登入整個作廢（[細節](#refresh-token)） | 過期的列要靠排程清；同時換新兩次的 client 會被登出 |
 | 錯誤採 RFC 9457 `application/problem+json`，並有穩定的 `type` | client 依 `type` 分辨錯誤，不必解析訊息文字 | 改 `type` 的名字就是 breaking change |
@@ -103,7 +105,7 @@ flowchart TB
 
 - 瀏覽器的 TLS 由 Cloudflare 處理；機器的防火牆只讓 Cloudflare 的 IP 範圍連 443，所以沒有人能繞過它。
 - nginx 只有在連線真的來自 Cloudflare 時，才採用 Cloudflare header 裡的 client IP，再把這一個可信的值交給 app（[細節](#proxy-後面的-client-ip)）。
-- 告警以 email 送到維運者手上：UptimeRobot 從外面檢查兩個網域；機器向 Healthchecks.io 回報備份、WAL 歸檔和磁碟空間，另外用一個獨立的 check 回報一波匿名連結和任一網域被 Google Safe Browsing 標記（[監控](docs/deploy.zh-TW.md#監控和告警)）。
+- 告警以 email 送到維運者手上：UptimeRobot 從外面檢查兩個網域；機器向 Healthchecks.io 回報備份、WAL 歸檔和磁碟空間，另外用兩個獨立的 check 回報短時間內大量出現的連結和帳號，以及任一網域或最近連結的目的地被 Google Safe Browsing 標記（[監控](docs/deploy.zh-TW.md#監控和告警)）。
 - merge 進 `main` 會 build arm64 的 image，以 commit 為 tag 推到 GHCR；部署是一個 pull request，在 `docker-compose.versions.yaml` 裡釘住那個 tag 和它的 digest。
 
 部署、退版與維運步驟：[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md)。
@@ -153,7 +155,7 @@ scripts/smoke.sh                        # 預設打 http://127.0.0.1；第一個
 
 第 2、3、9、10 步也會送 `X-CSRF-Protection` header（[原因](#refresh-token)）。
 
-每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用），匿名連結也會留著，24 小時內過期。第 11 步每個位址每小時可以跑五次，第六次會回 `429`；這個限制存在記憶體裡，`docker compose restart app` 會把它清空。不要拿它打線上版：那裡關閉了註冊，第 1 步會回 `403`。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
+每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用），匿名連結也會留著，24 小時內過期。同一個位址可以跑五次；之後第 1 步會回 `429`，每 4 小時才能再跑一次。這個限制存在記憶體裡，`docker compose restart app` 會把它清空。全站 24 小時 50 個新帳號的上限是從資料庫數的，重啟不會重置。不要拿它打線上版：每跑一次都會在那裡留下一個帳號和兩條連結。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
 
 ## 本機開發
 
@@ -238,15 +240,15 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 
 | Method | Path | 認證 | 成功 | 用途 |
 |---|---|---|---|---|
-| `POST` | `/api/auth/register` | — | `201` | 建立帳號（有限流）；註冊關閉時回 `403`，線上版目前暫時是這樣 |
+| `POST` | `/api/auth/register` | — | `201` | 建立帳號（有限流，也有全站上限）；註冊關閉時回 `403` |
 | `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token；refresh token 以 `HttpOnly` cookie 送回（有限流） |
 | `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token cookie 換新的 access token 和新的 cookie；舊 token 從此失效，再拿出來用會結束該次登入（有限流） |
 | `POST` | `/api/auth/logout` | — | `204` | 結束 cookie 所屬的那次登入並清掉 cookie；沒帶 cookie、不存在或已作廢的 token 也回 `204`（有限流） |
-| `POST` | `/api/urls` | Bearer，可省略 | `201` | 建立短網址；可選 `customAlias`（限登入）與 `expiresAt`（最多 1 年後；匿名連結最多 24 小時就過期，`expiresAt` 更晚會被縮短到 24 小時）。不帶 token 只在匿名建立開啟時可用（有限流） |
-| `GET` | `/api/urls` | Bearer | `200` | 列出自己的短網址，停用與過期的也列：`?page=0&size=20&sort=created&direction=desc`（都可省略，寫的是預設值；`size` 1–100）。回 `{items, page, size, total, totalPages}`；超過最後一頁回 `200` 和空的 `items` |
+| `POST` | `/api/urls` | Bearer，可省略 | `201` | 建立短網址；可選 `customAlias`（限登入）與 `expiresAt`（最多 1 年後；匿名連結最多 24 小時就過期，`expiresAt` 更晚會被縮短到 24 小時）。不帶 token 只在匿名建立開啟時可用（有限流；每個帳號在任何 24 小時內最多 10 條） |
+| `GET` | `/api/urls` | Bearer | `200` | 列出自己的短網址，停用與過期的也列：`?page=0&size=20&sort=created&direction=desc`（都可省略，寫的是預設值；`size` 1–100）。回 `{items, page, size, total, totalPages}`；超過最後一頁回 `200` 和空的 `items`（依帳號限流，和 `DELETE` 共用額度） |
 | `GET` | `/{code}` | — | `302` | 依 short code 或 alias 轉址；過期或停用後回 `410`。瀏覽器（`Accept: text/html`）遇到 `404`、`410`、`429` 時看到的是網頁，不是 JSON |
-| `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC） |
-| `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204` |
+| `GET` | `/api/urls/{code}/stats` | Bearer，限擁有者 | `200` | 總點擊數，以及近 7 天每天的點擊數（UTC）（依帳號限流；已經有 2 個統計查詢在跑時回 `503`） |
+| `DELETE` | `/api/urls/{code}` | Bearer，限擁有者 | `204` | 停用連結；重複呼叫仍回 `204`（依帳號限流，和列表共用額度） |
 | `GET` | `/livez`、`/readyz` | — | `200` | Liveness 與 readiness 探測 |
 
 login、refresh、logout 還要帶 `X-CSRF-Protection` header（值不限；沒帶回 `401`），見 [Refresh token](#refresh-token)。
@@ -265,9 +267,10 @@ login、refresh、logout 還要帶 `X-CSRF-Protection` header（值不限；沒�
 | `404` | `/problems/url-not-found` |
 | `409` | `/problems/duplicate-alias`、`/problems/duplicate-email` |
 | `410` | `/problems/url-expired`、`/problems/url-deactivated` |
-| `429` | `/problems/anonymous-quota-exhausted`（全站的匿名額度用完了；登入的使用者不受影響） |
+| `429` | `/problems/anonymous-quota-exhausted`（全站的匿名額度用完了；登入的使用者不受影響）、`/problems/daily-link-limit-reached`（這個帳號在過去 24 小時內已建立 10 條連結）、`/problems/registration-quota-exhausted`（全站目前沒有新帳號的名額） |
+| `503` | `/problems/stats-busy`（已經有 2 個統計查詢在跑，不管是誰送的） |
 
-其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、缺少 `X-CSRF-Protection` header（`401`；請求帶著有效的 access token 時是 `403`）、依 IP 的限流（`429`）、以及 `500`——都用 `type: about:blank`。這種 `401` 保留 `WWW-Authenticate` header，這種 `429` 保留 `Retry-After` header。`/problems/login-required` 也帶 `WWW-Authenticate: Bearer`；`/problems/anonymous-quota-exhausted` 沒有 `Retry-After`——稍後再試，或登入後建立。
+其他錯誤——框架錯誤如 `404`/`405`/`415`、缺少或無效的 token（`401`）、缺少 `X-CSRF-Protection` header（`401`；請求帶著有效的 access token 時是 `403`）、依 IP 和依帳號的限流（`429`）、以及 `500`——都用 `type: about:blank`。這種 `401` 保留 `WWW-Authenticate` header，這種 `429` 保留 `Retry-After` header。`/problems/login-required` 也帶 `WWW-Authenticate: Bearer`；`/problems/daily-link-limit-reached` 帶 `Retry-After`，因為下一個空出的名額只有這個帳號能用。`/problems/anonymous-quota-exhausted`、`/problems/registration-quota-exhausted` 和 `/problems/stats-busy` 沒有：下一個名額誰都可能拿走，給任何等待時間都不誠實。
 
 唯一的例外是來源、方法或 header 不被允許的跨來源請求：Spring 的 `CorsFilter` 在其他任何處理之前，就用純文字回 `403 Invalid CORS request`。只有自己偽造 `Origin` header 的 client 讀得到這個 body——瀏覽器會把沒有 `Access-Control-Allow-Origin` 的跨來源回應藏起來，頁面看不到——所以維持原樣。
 
@@ -345,13 +348,28 @@ user ──► Cloudflare ──► nginx ────────────�
 - **登出**作廢 cookie 所屬的那次登入、清掉 cookie（`Max-Age=0`）；沒帶 cookie、不存在或已作廢的 token 也回 `204`（[RFC 7009 §2.2](https://www.rfc-editor.org/rfc/rfc7009#section-2.2)）。access token 沒有存在資料庫裡，所以登出後最多還能用 15 分鐘。
 - **清理**：每天一次的排程刪除過期超過 7 天的列。用過但還沒過期的列是重複使用偵測要讀的，所以只看到期時間。
 
+### 新帳號的上限
+
+只要還能免費再開一個帳號，「每個帳號的上限」就沒什麼用，所以三個上限要一起運作：
+
+| 上限 | 擋住什麼 | 還留下什麼漏洞 |
+|---|---|---|
+| 每個帳號 24 小時 10 條連結 | 一個帳號大量建立連結 | 換一個帳號 |
+| 每個 IP 註冊 5 次，之後每 4 小時 1 次 | 一個位址大量開帳號 | 換一個位址 |
+| 全站 24 小時大約 50 個新帳號 | 很多位址一起開帳號 | — |
+
+- **全站上限是臨時的保險絲。** 一般網站靠的是 email 驗證和 CAPTCHA（真人驗證），這個專案兩者都還沒有。它由一個人維護，沒辦法隨時處理告警，所以先用這個上限控制損失。代價是：50 個名額被用完之後，其他人也無法註冊。
+- **從 PostgreSQL 數，不放記憶體。** 重新部署不會讓每帳號和全站的計數歸零，失敗的請求也不會用掉名額。每個 IP 的限流則仍在記憶體裡。
+- **每個帳號精準，全站是近似值。** 建立連結時會先鎖住帳號那一列再數，所以同時送出的請求也無法超過上限。註冊不加鎖：同時到達的請求可能讓總數略微超過 50（連線池 10 條時約 59），這比讓每個註冊都排隊等前一個來得好。
+- **額度滿時不會洩漏資訊。** 全站上限在 email 之前檢查，所以不管那個 email 有沒有註冊過，回應都一樣。
+
 ### 學習筆記
 
 每個任務在 [`docs/learning/`](docs/learning/) 都有一份詳細筆記，記錄考慮過的選項、最後的決定，以及怎麼測試。
 
 ## 範圍與已知限制
 
-- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`）；線上版關閉註冊、開啟匿名建立。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。檢舉寄到 `abuse@sanzero.me`（[見下方](#檢舉濫用與回報漏洞)）；一波匿名連結或任一網域被 Safe Browsing 標記時會告警。可能的下一步是把每個新目的地拿去查威脅情資服務，例如 Google Safe Browsing。
+- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`）；線上版兩者都開啟。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。檢舉寄到 `abuse@sanzero.me`（[見下方](#檢舉濫用與回報漏洞)）；短時間內出現大量連結或帳號時會告警；任一網域，或 7 天內建立的連結的目的地，被 Google Safe Browsing 標記時也會告警（每 30 分鐘查一次）。可能的下一步是在建立連結之前就先檢查目的地。
 - **共用網域**：短網址放在個人網域的子網域上。如果有人拿匿名連結釣魚、網域被黑名單標記，同一個網域上的其他服務也可能一起被標記。只給短網址用的專用網域可以把影響關在裡面；但搬過去之後，舊的連結還得在舊網域上繼續能用，所以等網域第一次被標記時再搬。
 - **只支援單一 instance**：限流的 bucket 和全站的匿名額度都存在記憶體裡，所以限制是以 instance 為單位——多一台 instance，限制就變成兩倍。
 - **維運**：只有一台 VM、手動部署；有備份（持續的 WAL 歸檔加上每日完整備份）和告警，但沒有 metrics 和儀表板（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。

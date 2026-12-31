@@ -4,8 +4,9 @@
 
 // RegisterRequest's @Size(max = 255): Java and JavaScript both count UTF-16 units.
 const EMAIL_MAX_LENGTH = 255;
-// RegisterRequest's @MinCodePoints(8) and @BcryptPassword, both checked after NFKC normalisation.
-const PASSWORD_MIN_CHARACTERS = 8;
+// RegisterRequest's @MinCodePoints(15) and @BcryptPassword, both checked after NFKC normalisation.
+// Its third rule, @NotCommonPassword, is checked only there: the list is not shipped to the browser.
+const PASSWORD_MIN_CHARACTERS = 15;
 const PASSWORD_MAX_BYTES = 72;
 
 // Only "something@something": the backend's @Email accepts more than any short pattern would

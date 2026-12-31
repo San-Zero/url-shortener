@@ -33,6 +33,20 @@ function pageOf(items: UrlSummary[], page = 0, total = items.length): ApiResult<
   return { ok: true, data: { items, page, size: 20, total, totalPages: Math.ceil(total / 20) } };
 }
 
+const TOO_MANY_REQUESTS: ApiResult<never> = {
+  ok: false,
+  error: {
+    kind: "http",
+    status: 429,
+    type: "about:blank",
+    title: "Too Many Requests",
+    detail: null,
+    requestId: "rid-1",
+    retryAfterSeconds: 1,
+    fieldErrors: [],
+  },
+};
+
 function BackButton() {
   const navigate = useNavigate();
   return (
@@ -230,6 +244,16 @@ describe("failures", () => {
     expect(api.listUrls).toHaveBeenCalledTimes(2);
   });
 
+  test("on a 429 says how long to wait, not that we failed", async () => {
+    api.listUrls.mockResolvedValue(TOO_MANY_REQUESTS);
+    renderAt("/links");
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Too many requests from your account. Please try again in 1 s.",
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
   test("shows Loading, not the previous order’s links, while the next order is on its way", async () => {
     api.listUrls.mockResolvedValueOnce(pageOf([link({ shortCode: "first" })]));
     api.listUrls.mockReturnValueOnce(new Promise(() => {}));
@@ -409,6 +433,21 @@ describe("deactivating", () => {
     // The question stays: Confirm can be pressed again.
     expect(screen.getByRole("button", { name: "Confirm" }).hasAttribute("disabled")).toBe(false);
     expect(rowCells("sho.rt/abc")[4]).toBe("Active");
+  });
+
+  test("on a 429 names the link and how long to wait, and keeps the question open", async () => {
+    api.listUrls.mockResolvedValue(pageOf([link({ shortCode: "abc" })]));
+    api.deactivateUrl.mockResolvedValue(TOO_MANY_REQUESTS);
+    renderAt("/links");
+    await screen.findByRole("table");
+
+    await askToDeactivate("abc");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't deactivate abc. Too many requests from your account. Please try again in 1 s.",
+    );
+    expect(screen.getByRole("button", { name: "Confirm" }).hasAttribute("disabled")).toBe(false);
   });
 
   test("closes the question when the login has ended: the guard moves to the login page", async () => {

@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class RegisterRequestValidationTest {
 
@@ -23,63 +25,63 @@ public class RegisterRequestValidationTest {
     }
 
     @Test
-    void password_shouldBeRejected_whenSevenEmojiDespiteFourteenChars() {
-        String password = "😀".repeat(7);
-        assertThat(password).hasSize(14); // 前提：修前的 @Size(min = 8) 會放行
-        assertThat(password.codePointCount(0, password.length())).isEqualTo(7);
+    void password_shouldBeRejected_whenFourteenEmojiDespiteTwentyEightChars() {
+        String password = "😀".repeat(14);
+        assertThat(password).hasSize(28); // 前提：用 length() 數就會放行
+        assertThat(password.codePointCount(0, password.length())).isEqualTo(14);
 
         Set<ConstraintViolation<RegisterRequest>> violations =
                 validator.validateProperty(new RegisterRequest("a@example.com", password), "password");
 
         assertThat(violations)
                 .extracting(ConstraintViolation::getMessage)
-                .containsExactly("password must be at least 8 characters");
+                .containsExactly("password must be at least 15 characters");
     }
 
     @Test
-    void password_shouldBeRejected_whenFamilyEmojiHasEightCharsButFiveCodePoints() {
-        String password = String.join("‍", "👨", "👩", "👧"); // 👨‍👩‍👧：ZWJ 看不見，用 join 寫出結構
-        assertThat(password).hasSize(8); // 前提：修前的 @Size(min = 8) 會放行
-        assertThat(password.codePointCount(0, password.length())).isEqualTo(5);
+    void password_shouldBeRejected_whenTwoFamilyEmojiHaveSixteenCharsButTenCodePoints() {
+        String password = String.join("‍", "👨", "👩", "👧").repeat(2); // 👨‍👩‍👧：ZWJ 看不見，用 join 寫出結構
+        assertThat(password).hasSize(16); // 前提：用 length() 數就會放行
+        assertThat(password.codePointCount(0, password.length())).isEqualTo(10);
 
         Set<ConstraintViolation<RegisterRequest>> violations =
                 validator.validateProperty(new RegisterRequest("a@example.com", password), "password");
 
         assertThat(violations)
                 .extracting(ConstraintViolation::getMessage)
-                .containsExactly("password must be at least 8 characters");
+                .containsExactly("password must be at least 15 characters");
     }
 
     @Test
-    void password_shouldBeAccepted_whenExactlyEightEmoji() {
-        String password = "😀".repeat(8);
-        assertThat(password.codePointCount(0, password.length())).isEqualTo(8);
+    void password_shouldBeAccepted_whenExactlyFifteenEmoji() {
+        String password = "😀".repeat(15);
+        assertThat(password.codePointCount(0, password.length())).isEqualTo(15);
 
         Set<ConstraintViolation<RegisterRequest>> violations =
                 validator.validateProperty(new RegisterRequest("a@example.com", password), "password");
 
-        assertThat(violations).isEmpty(); // 剛好 8 要放行：防 `>` 這類差一錯誤
+        assertThat(violations).isEmpty(); // 剛好 15 要放行：防 `>` 這類差一錯誤
     }
 
     @Test
-    void password_shouldBeRejected_whenCombiningMarksComposeToFourCodePoints() {
-        String password = "é".repeat(4); // éééé：e＋組合重音符，NFKC 後合成 4 個 code point
-        assertThat(password.codePointCount(0, password.length())).isEqualTo(8); // 前提：驗原始字串就會放行
+    void password_shouldBeRejected_whenCombiningMarksComposeToFourteenCodePoints() {
+        String password = "é".repeat(14); // e＋組合重音符，NFKC 後合成 14 個 code point
+        assertThat(password.codePointCount(0, password.length())).isEqualTo(28); // 前提：驗原始字串就會放行
 
         Set<ConstraintViolation<RegisterRequest>> violations =
                 validator.validateProperty(new RegisterRequest("a@example.com", password), "password");
 
         assertThat(violations)
                 .extracting(ConstraintViolation::getMessage)
-                .containsExactly("password must be at least 8 characters");
+                .containsExactly("password must be at least 15 characters");
     }
 
     @Test
     void password_shouldBeRejected_whenNfkcExpandsBeyond72Bytes() {
-        String password = "ﷺ".repeat(8); // ﷺ：NFKC 後展開成 144 個 code point、264 bytes
-        // 前提：原始字串兩條規則都會放行（只有 4 個會先被 @MinCodePoints 擋下，測不到 bytes）
-        assertThat(password.codePointCount(0, password.length())).isEqualTo(8);
-        assertThat(password.getBytes(StandardCharsets.UTF_8)).hasSize(24);
+        String password = "ﷺ".repeat(15); // ﷺ：NFKC 後展開成 270 個 code point、495 bytes
+        // 前提：原始字串兩條規則都會放行（只有 14 個會先被 @MinCodePoints 擋下，測不到 bytes）
+        assertThat(password.codePointCount(0, password.length())).isEqualTo(15);
+        assertThat(password.getBytes(StandardCharsets.UTF_8)).hasSize(45);
 
         Set<ConstraintViolation<RegisterRequest>> violations =
                 validator.validateProperty(new RegisterRequest("a@example.com", password), "password");
@@ -98,5 +100,17 @@ public class RegisterRequestValidationTest {
         Set<ConstraintViolation<RegisterRequest>> violations = validator.validateProperty(request, "password");
 
         assertThat(violations).extracting(ConstraintViolation::getMessage).containsExactly("must not be blank");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"passwordpassword", "PasswordPassword"})
+    void password_shouldBeRejected_whenCommonIgnoringCase(String password) {
+        RegisterRequest request = new RegisterRequest("a@example.com", password);
+
+        Set<ConstraintViolation<RegisterRequest>> violations = validator.validateProperty(request, "password");
+
+        assertThat(violations)
+                .extracting(ConstraintViolation::getMessage)
+                .containsExactly("password is too common; choose one that is harder to guess");
     }
 }

@@ -2,6 +2,7 @@ package com.urlshortener.backend.application.dto;
 
 import com.urlshortener.backend.application.dto.validation.BcryptPassword;
 import com.urlshortener.backend.application.dto.validation.MinCodePoints;
+import com.urlshortener.backend.application.dto.validation.NotCommonPassword;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -13,7 +14,8 @@ public record RegisterRequest(
         @Size(max = 255)
         String email,
 
-        @NotBlank @BcryptPassword @MinCodePoints(8) String password) {
+        @NotBlank @BcryptPassword @MinCodePoints(15) @NotCommonPassword
+        String password) {
 
     public RegisterRequest {
         // 建構時就正規化：驗證讀的是欄位, 必須跟 BCrypt 收到的是同一份(P3.6-06)

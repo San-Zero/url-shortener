@@ -19,7 +19,9 @@ public record RateLimitProperties(
         @Valid @DefaultValue GenerateShortCode generateShortCode,
         @Valid @DefaultValue Redirect redirect,
         @Valid @DefaultValue ClickRecording clickRecording,
-        @Valid @DefaultValue AnonymousQuota anonymousQuota) {
+        @Valid @DefaultValue AnonymousQuota anonymousQuota,
+        @Valid @DefaultValue Stats stats,
+        @Valid @DefaultValue ManageLinks manageLinks) {
 
     public interface Limit {
 
@@ -37,9 +39,9 @@ public record RateLimitProperties(
             implements Limit {}
 
     public record Register(
-            @Positive @DefaultValue("30") long capacity,
+            @Positive @DefaultValue("5") long capacity,
             @Positive @DefaultValue("1") long refillToken,
-            @DurationMin(millis = 1) @DefaultValue("10m") Duration refillPeriod)
+            @DurationMin(millis = 1) @DefaultValue("4h") Duration refillPeriod)
             implements Limit {}
 
     public record Refresh(
@@ -82,5 +84,17 @@ public record RateLimitProperties(
             @Positive @DefaultValue("20") long capacity,
             @Positive @DefaultValue("100") long refillToken,
             @DurationMin(millis = 1) @DefaultValue("24h") Duration refillPeriod)
+            implements Limit {}
+
+    public record Stats(
+            @Positive @DefaultValue("30") long capacity,
+            @Positive @DefaultValue("1") long refillToken,
+            @DurationMin(millis = 1) @DefaultValue("6s") Duration refillPeriod)
+            implements Limit {}
+
+    public record ManageLinks(
+            @Positive @DefaultValue("60") long capacity,
+            @Positive @DefaultValue("1") long refillToken,
+            @DurationMin(millis = 1) @DefaultValue("1s") Duration refillPeriod)
             implements Limit {}
 }

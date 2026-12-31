@@ -36,6 +36,9 @@ const INVALID_ALIAS = "/problems/invalid-alias";
 const KNOWN_TYPES = {
   "/problems/anonymous-quota-exhausted":
     "Too many links have been created without logging in for now. Log in to create one, or try again later.",
+  // No "try again later": this answer says how long, and FormStatus adds it.
+  "/problems/daily-link-limit-reached":
+    "You have created as many links as one account can in 24 hours.",
 };
 const FIELDS = ["originalUrl", "customAlias", "expiresAt"];
 

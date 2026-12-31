@@ -1,7 +1,13 @@
 {
   "permissions": {
     "ask": [
-      "Edit(backend/src/**)"
+      "Edit(backend/src/**)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)"
     ]
   }
 }

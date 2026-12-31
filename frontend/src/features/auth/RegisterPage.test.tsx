@@ -57,13 +57,23 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-test("refuses a password shorter than 8 characters without sending anything", async () => {
+// There is no password reset yet (B-47), so this has to be said before the account exists.
+test("warns that a lost password can't be recovered and links to the privacy page", () => {
   renderPage();
 
-  await registerAs("a@b.com", "1234567");
+  expect(screen.getByText(/a lost password can't be recovered/)).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "What we store and for how long" }).getAttribute("href"),
+  ).toBe("/privacy");
+});
+
+test("refuses a password shorter than 15 characters without sending anything", async () => {
+  renderPage();
+
+  await registerAs("a@b.com", "a".repeat(14));
 
   expect(api.register).not.toHaveBeenCalled();
-  expect(screen.getByText("Use at least 8 characters.")).toBeTruthy();
+  expect(screen.getByText("Use at least 15 characters.")).toBeTruthy();
 });
 
 describe("after the account is created", () => {
@@ -72,9 +82,9 @@ describe("after the account is created", () => {
     api.login.mockResolvedValue({ ok: true, data: undefined });
     renderPage();
 
-    await registerAs("a@b.com", "password1");
+    await registerAs("a@b.com", "correct-horse-battery");
 
-    expect(api.login).toHaveBeenCalledWith("a@b.com", "password1");
+    expect(api.login).toHaveBeenCalledWith("a@b.com", "correct-horse-battery");
   });
 
   test("says the account exists and links to log in when that login fails", async () => {
@@ -82,7 +92,7 @@ describe("after the account is created", () => {
     api.login.mockResolvedValue({ ok: false, error: { kind: "network" } });
     renderPage();
 
-    await registerAs("a@b.com", "password1");
+    await registerAs("a@b.com", "correct-horse-battery");
 
     expect(screen.getByRole("status").textContent).toContain("Your account was created");
     expect(screen.getByRole("link", { name: "Log in" }).getAttribute("href")).toBe("/login");
@@ -99,13 +109,42 @@ describe("when the account is not created", () => {
       "An account with this email already exists. Log in instead.",
     ],
     [403, "/problems/registration-closed", "Registration is temporarily closed."],
+    [
+      429,
+      "/problems/registration-quota-exhausted",
+      "The site can't take any more new accounts for now. Please try again later.",
+    ],
   ])("shows the page’s own sentence for %i %s", async (status, type, message) => {
     api.register.mockResolvedValue(problem(status, type));
     renderPage();
 
-    await registerAs("a@b.com", "password1");
+    await registerAs("a@b.com", "correct-horse-battery");
 
     expect(alerts()).toEqual([message]);
+    expect(api.login).not.toHaveBeenCalled();
+  });
+
+  // The page does not know the backend's list of common passwords: only the backend can refuse one.
+  test("shows the backend's reason next to the password when it is too common", async () => {
+    const reason = "password is too common; choose one that is harder to guess";
+    api.register.mockResolvedValue({
+      ok: false,
+      error: {
+        kind: "http",
+        status: 400,
+        type: "/problems/validation-error",
+        title: "",
+        detail: "",
+        requestId: null,
+        retryAfterSeconds: null,
+        fieldErrors: [{ field: "password", detail: reason }],
+      },
+    });
+    renderPage();
+
+    await registerAs("a@b.com", "passwordpassword");
+
+    expect(screen.getByText(reason)).toBeTruthy();
     expect(api.login).not.toHaveBeenCalled();
   });
 
@@ -113,7 +152,7 @@ describe("when the account is not created", () => {
     api.register.mockResolvedValue({ ok: false, error: { kind: "network" } });
     renderPage();
 
-    await registerAs("a@b.com", "password1");
+    await registerAs("a@b.com", "correct-horse-battery");
 
     expect(alerts()[0]).toContain("can't tell whether your account was created");
     expect(api.login).not.toHaveBeenCalled();

@@ -116,6 +116,19 @@ public class ApiDocsIntegrationTest extends IntegrationTestBase {
                         .exists());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "/api/urls/{code}/stats, get, 429",
+        "/api/urls/{code}/stats, get, 503",
+        "/api/urls, get, 429",
+        "/api/urls/{code}, delete, 429"
+    })
+    void limitedEndpoint_shouldDocumentItsRejections(String path, String method, String status) throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(jsonPath("$.paths['%s'].%s.responses['%s']", path, method, status)
+                        .exists());
+    }
+
     @Test
     void errorSchemas_shouldMatchProblemDetailsOnTheWire() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))

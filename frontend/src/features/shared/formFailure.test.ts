@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { HttpError } from "../../api/client";
-import { describeFailure, fieldFailure, formatWait, NETWORK_MESSAGE } from "./formFailure";
+import {
+  describeFailure,
+  fieldFailure,
+  formatWait,
+  httpErrorMessage,
+  NETWORK_MESSAGE,
+} from "./formFailure";
 
 function httpError(overrides: Partial<HttpError>): HttpError {
   return {
@@ -87,6 +93,14 @@ describe("describeFailure", () => {
   });
 });
 
+describe("httpErrorMessage", () => {
+  test("asks to wait a moment for a 429 without Retry-After", () => {
+    expect(httpErrorMessage(httpError({ status: 429 }))).toBe(
+      "Too many requests from your account. Please try again in a moment.",
+    );
+  });
+});
+
 describe("fieldFailure", () => {
   test("is null when every check passed", () => {
     expect(fieldFailure({ email: null, password: null })).toBeNull();
@@ -108,6 +122,9 @@ describe("formatWait", () => {
     [120, "2 min"],
     [1653, "28 min"],
     [3600, "60 min"],
+    [3601, "1 h 1 min"],
+    [14400, "4 h"],
+    [86399, "24 h"],
   ])("shows %i seconds as %s", (seconds, expected) => {
     expect(formatWait(seconds)).toBe(expected);
   });

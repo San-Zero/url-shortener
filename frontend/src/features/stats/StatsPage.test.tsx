@@ -38,6 +38,7 @@ function failure(
   status: number,
   type: string,
   requestId: string | null = null,
+  retryAfterSeconds: number | null = null,
 ): ApiResult<UrlStats> {
   return {
     ok: false,
@@ -49,7 +50,7 @@ function failure(
       detail: null,
       requestId,
       fieldErrors: [],
-      retryAfterSeconds: null,
+      retryAfterSeconds,
     },
   };
 }
@@ -212,6 +213,28 @@ describe("failures", () => {
       "Something went wrong on our side. If it keeps happening, please report request ID rid-1.",
     );
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  // Neither is a problem on our side: the first is this account's own limit, the second is
+  // everyone's stats requests together.
+  test.each([
+    [
+      failure(429, "about:blank", "rid-1", 6),
+      "Too many requests from your account. Please try again in 6 s.",
+    ],
+    [
+      failure(503, "/problems/stats-busy", "rid-1"),
+      "Too many people are viewing stats right now. Please try again in a moment.",
+    ],
+  ])("says why a limit refused the request, and offers a retry (%#)", async (refusal, message) => {
+    api.getUrlStats.mockResolvedValueOnce(refusal);
+    api.getUrlStats.mockResolvedValueOnce(statsOf([0, 0, 0, 0, 0, 0, 1]));
+    renderAt("/links/abc/stats");
+
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByRole("table");
   });
 
   test("shows nothing when the login has ended: the guard moves to the login page", async () => {

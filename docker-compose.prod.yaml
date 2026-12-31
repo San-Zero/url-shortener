@@ -4,13 +4,18 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+# app 和 nginx 的 log 要用來追查濫用，交給主機保管，重建容器後還在（B-50）
+# 大小和期限在 ops/journald/url-shortener.conf；這裡不能寫 max-size，journald 不認得，容器會啟動失敗
+x-logging-journald: &logging-journald
+  driver: journald
+
 services:
   app:
-    logging: *logging
+    logging: *logging-journald
     build: !reset null
     image: !reset null   # 版本只寫在 docker-compose.versions.yaml；少了它 compose 會拒絕啟動，不會退回本機的 :dev
     environment:
-      APP_REGISTRATION_ENABLED: "false"   # B-17：寫死在 git 裡，不靠 VM 的 .env；要打開之前先看 B-17
+      APP_REGISTRATION_ENABLED: "true"   # B-17：寫死在 git 裡，不靠 VM 的 .env；B-46 打開。緊急關閉見 docs/deploy.md 的 Close registration，那裡的 sed 比對這一行的寫法
       APP_ANONYMOUS_LINKS_ENABLED: "true"   # B-19：同上，寫死在 git；P5-07 打開。緊急關閉見 docs/deploy.md 的 Turn off anonymous links，那裡的 sed 比對這一行的寫法
       APP_CORS_ALLOWED_ORIGINS: "https://url-app.sanzero.me"   # P5-01：前端的來源，寫死在 git；只寫確切來源，不要加萬用字元或 localhost
   frontend:
@@ -54,7 +59,7 @@ services:
     logging: *logging
     ports: !reset []
   nginx:
-    logging: *logging
+    logging: *logging-journald
     ports:
       - "443:443"
     volumes:

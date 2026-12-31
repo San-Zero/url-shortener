@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/table";
 import { ErrorAlert } from "../shared/ErrorAlert";
 import { formatDateTime } from "../shared/formatDateTime";
-import { NETWORK_MESSAGE, unexpectedErrorMessage } from "../shared/formFailure";
+import { httpErrorMessage, NETWORK_MESSAGE } from "../shared/formFailure";
 import { ShortLink } from "../shared/ShortLink";
 import { getUrlStats, type DayBucket, type UrlStats } from "./api";
 import { formatUtcDate } from "./formatUtcDate";
@@ -23,6 +23,13 @@ const FINAL_FAILURES: Readonly<Partial<Record<string, string>>> = {
   "/problems/url-not-found": "No link with this code.",
   // Whether a code exists is no secret (a redirect tells anyone), so the page can say why.
   "/problems/access-denied": "This link belongs to another account.",
+};
+
+// The same request can succeed a moment later, so these keep the Try again button.
+const RETRYABLE_FAILURES: Readonly<Partial<Record<string, string>>> = {
+  // The site-wide limit on stats queries, not this account's: the server cannot say how long.
+  "/problems/stats-busy":
+    "Too many people are viewing stats right now. Please try again in a moment.",
 };
 
 // The answer and the code it belongs to: an answer for the previous code is never shown.
@@ -63,7 +70,7 @@ export function StatsPage() {
           <ErrorAlert>
             {result.error.kind === "network"
               ? NETWORK_MESSAGE
-              : unexpectedErrorMessage(result.error.requestId)}
+              : (RETRYABLE_FAILURES[result.error.type] ?? httpErrorMessage(result.error))}
           </ErrorAlert>
           <Button
             type="button"

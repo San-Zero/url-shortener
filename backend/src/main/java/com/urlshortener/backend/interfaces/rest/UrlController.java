@@ -53,6 +53,7 @@ public class UrlController {
     @ApiResponse(
             responseCode = "429",
             description = "建立太頻繁：同一個來源超過限流（about:blank，帶 Retry-After 秒數）；"
+                    + "帳號 24 小時內的建立數量到達上限（/problems/daily-link-limit-reached，帶 Retry-After 秒數）；"
                     + "全站的匿名額度用完（/problems/anonymous-quota-exhausted，沒有 Retry-After，登入後建立不受影響）",
             content =
                     @Content(
@@ -90,6 +91,13 @@ public class UrlController {
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
                             schema = @Schema(implementation = ValidationProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "429",
+            description = "這個帳號管理連結太頻繁：列表和停用合用一份額度（about:blank，帶 Retry-After 秒數）",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
     @GetMapping
     public UrlListResponse listUrls(
             @RequestParam(defaultValue = "0") @Min(0) int page,
@@ -112,6 +120,13 @@ public class UrlController {
     @ApiResponse(
             responseCode = "404",
             description = "短網址不存在",
+            content =
+                    @Content(
+                            mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                            schema = @Schema(implementation = ProblemSchema.class)))
+    @ApiResponse(
+            responseCode = "429",
+            description = "這個帳號管理連結太頻繁：列表和停用合用一份額度（about:blank，帶 Retry-After 秒數）",
             content =
                     @Content(
                             mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,

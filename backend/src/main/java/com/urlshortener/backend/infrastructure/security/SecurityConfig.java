@@ -1,5 +1,6 @@
 package com.urlshortener.backend.infrastructure.security;
 
+import com.urlshortener.backend.application.config.AccountLimitProperties;
 import com.urlshortener.backend.application.config.AnonymousLinkProperties;
 import com.urlshortener.backend.application.config.RefreshTokenProperties;
 import java.time.Duration;
@@ -32,6 +33,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
     JwtProperties.class,
     RefreshTokenProperties.class,
     AnonymousLinkProperties.class,
+    AccountLimitProperties.class,
     CorsProperties.class
 })
 public class SecurityConfig {
@@ -40,6 +42,7 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final RateLimitFilter rateLimitFilter;
+    private final AccountRateLimitFilter accountRateLimitFilter;
     private final ProblemDetailResponseWriter problemWriter;
     private final CorsProperties corsProperties;
 
@@ -63,6 +66,7 @@ public class SecurityConfig {
         this.corsProperties = corsProperties;
         this.jwtAuthenticationFilter = new JwtAuthenticationFilter(jwtTokenProvider);
         this.rateLimitFilter = new RateLimitFilter(rateLimitProperties, problemWriter);
+        this.accountRateLimitFilter = new AccountRateLimitFilter(rateLimitProperties, problemWriter);
     }
 
     @Bean
@@ -104,7 +108,8 @@ public class SecurityConfig {
                                 .accessDeniedHandler((req, rsp, e) -> problemWriter.forbidden(req, rsp)))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterAfter(jwtAuthenticationFilter, RateLimitFilter.class)
+                .addFilterAfter(accountRateLimitFilter, JwtAuthenticationFilter.class);
         return http.build();
     }
 

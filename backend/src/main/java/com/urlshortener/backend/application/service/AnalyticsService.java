@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import org.springframework.resilience.annotation.ConcurrencyLimit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,6 +53,8 @@ public class AnalyticsService {
     // 代價：唯讀交易在 REPEATABLE READ 下不會遇到序列化失敗（那只發生在並行更新同一筆資料時），只是多持有快照幾毫秒。
     // 取捨：延遲（剛點的那一下還沒出現）是 best-effort 統計可以接受的；自相矛盾不行 —— 使用者會因此不再信任整個統計功能。
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    // 統計很慢：不限制的話會佔滿 10 條連線，轉址就得排隊。REJECT 不可省，預設是排隊等
+    @ConcurrencyLimit(limit = 2, policy = ConcurrencyLimit.ThrottlePolicy.REJECT)
     public UrlStatsResponse getUrlStats(String code, String requesterEmail) {
         User requester = userService.getAuthenticatedUser(requesterEmail);
 

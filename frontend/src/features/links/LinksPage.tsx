@@ -15,7 +15,7 @@ import {
 import { ErrorAlert } from "../shared/ErrorAlert";
 import { ExternalLink } from "../shared/ExternalLink";
 import { formatDateTimeLines } from "../shared/formatDateTime";
-import { NETWORK_MESSAGE, unexpectedErrorMessage } from "../shared/formFailure";
+import { httpErrorMessage, NETWORK_MESSAGE } from "../shared/formFailure";
 import { ShortLink } from "../shared/ShortLink";
 import { dismissToast, showToast } from "../shared/toasts";
 import { deactivateUrl, listUrls, type UrlPage, type UrlSummary } from "./api";
@@ -76,9 +76,7 @@ export function LinksPage() {
       ) : result.error.kind === "loggedOut" ? null : (
         <>
           <ErrorAlert>
-            {result.error.kind === "network"
-              ? NETWORK_MESSAGE
-              : unexpectedErrorMessage(result.error.requestId)}
+            {result.error.kind === "network" ? NETWORK_MESSAGE : httpErrorMessage(result.error)}
           </ErrorAlert>
           <Button
             type="button"
@@ -126,7 +124,7 @@ function LinkList({
         toastKey,
         result.error.kind === "network"
           ? `Couldn't tell whether ${name} was deactivated. Trying again is safe.`
-          : `Couldn't deactivate ${name}. ${unexpectedErrorMessage(result.error.requestId)}`,
+          : `Couldn't deactivate ${name}. ${httpErrorMessage(result.error)}`,
       );
     }
     // The user may have moved the question to another row meanwhile: leave that one alone.

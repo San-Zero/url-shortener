@@ -17,6 +17,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 //   限流邏輯由 RateLimitFilterTest 負責（它自己 new properties，不讀這裡）；這裡只需要「整個套件用不完」。
 @TestPropertySource(
         properties = {
+            // 每個 context 各有一個連線池，共用同一個 PostgreSQL（上限 100）：不要一開始就把 10 條開滿
+            "spring.datasource.hikari.minimum-idle=1",
             "jwt.secret=test-only-secret-not-for-production-0123456789",
             "rate-limit.login.capacity=50",
             "rate-limit.register.capacity=50",
@@ -26,6 +28,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
             "rate-limit.redirect.capacity=50",
             "rate-limit.anonymous-create.capacity=50",
             "rate-limit.anonymous-quota.capacity=50",
+            "app.account-limits.links-per-day=50",
+            "app.account-limits.new-accounts-per-day=1000",
             // 正式預設是關（B-17），但 6 個子類別透過 API 註冊帳號 → 共用 context 必須打開。
             // 代價：這個 context 看不到預設值 → 預設值由讀 yaml 的單元測試釘住，別在這裡測。
             "app.registration.enabled=true",
