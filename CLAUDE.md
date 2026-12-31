@@ -42,7 +42,7 @@ Kept here because the mistake is silent, or is made without opening a matching f
 - A new login path must check `User.isSuspended()` and, if it creates accounts, go through the registration flag in `UserService`. A new endpoint that reads or sets the refresh cookie must be added to `SecurityConfig`'s CSRF list.
 - `user_id IS NULL` means an anonymous link. Deleting an account keeps its `users` row and replaces the contents (`docs/deploy.md`, *Delete an account*): never `DELETE` that row, or its links count as anonymous.
 - An `addKeyValue` key must never repeat an MDC key (such as `userId`): the whole log line is lost. A second `TaskDecorator` bean silently disables MDC in `@Async`.
-- Never roll the app back past V7 while an account is suspended, or past `sha-2cef2e2` while the frontend runs.
+- Never roll the app back past V7 while an account is suspended, past `sha-5be7420` while registration is open (no account limits before it, and no error says so), or past `sha-2cef2e2` while the frontend runs.
 - Never put a lock or lifecycle rule on the backup repo bucket. Cloudflare's IP ranges exist twice, in `docker/nginx/cloudflare-realip.conf` and the AWS prefix list: change both.
 
 ## Commands
