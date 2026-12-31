@@ -103,6 +103,13 @@ export function RegisterPage() {
           onChange={(event) => setPassword(event.target.value)}
           error={failure?.fields.password}
         />
+        <ul className="grid list-disc gap-1 pl-5 text-sm text-muted-foreground">
+          <li>Save your password: a lost password can't be recovered.</li>
+          <li>Short links are public, and short codes can be guessed.</li>
+          <li>
+            <Link to="/privacy">What we store and for how long</Link>
+          </li>
+        </ul>
         <Button type="submit" size="lg" disabled={sending || retryIn > 0}>
           {sending ? "Creating your account…" : "Register"}
         </Button>

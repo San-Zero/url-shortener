@@ -180,6 +180,18 @@ describe("pages open to everyone", () => {
     expect(heading()).toBe("Create a short link");
   });
 
+  // "unavailable" too: the footer links here even while the API is down.
+  test.each<SessionSnapshot>(["loggedIn", "loggedOut", "unavailable"])(
+    "the privacy page, from the footer, when %s",
+    async (state) => {
+      renderAt("/", state);
+
+      await userEvent.click(screen.getByRole("link", { name: "Privacy" }));
+
+      expect(heading()).toBe("Privacy");
+    },
+  );
+
   test("an unknown path shows not found", () => {
     renderAt("/no/such/page", "loggedOut");
 

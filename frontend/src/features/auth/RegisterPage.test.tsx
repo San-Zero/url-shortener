@@ -57,6 +57,16 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+// There is no password reset yet (B-47), so this has to be said before the account exists.
+test("warns that a lost password can't be recovered and links to the privacy page", () => {
+  renderPage();
+
+  expect(screen.getByText(/a lost password can't be recovered/)).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "What we store and for how long" }).getAttribute("href"),
+  ).toBe("/privacy");
+});
+
 test("refuses a password shorter than 15 characters without sending anything", async () => {
   renderPage();
 

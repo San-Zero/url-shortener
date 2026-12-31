@@ -9,6 +9,7 @@ import { LOGOUT_TOAST, useLogout } from "./features/auth/useLogout";
 import { useSessionState } from "./features/auth/useSessionState";
 import { CreatePage } from "./features/links/CreatePage";
 import { LinksPage } from "./features/links/LinksPage";
+import { PrivacyPage } from "./features/privacy/PrivacyPage";
 import { ThemeMenu } from "./features/shared/ThemeMenu";
 import { SiteFooter } from "./features/shared/SiteFooter";
 import { formatWait } from "./features/shared/formFailure";
@@ -29,7 +30,13 @@ function App() {
     );
   }
   if (state === "unavailable") {
-    return <Unavailable />;
+    // The privacy page needs no API, and the footer links to it from here too.
+    return (
+      <Routes>
+        <Route path="privacy" element={<StaticPage />} />
+        <Route path="*" element={<Unavailable />} />
+      </Routes>
+    );
   }
   return (
     <Routes>
@@ -67,6 +74,7 @@ function App() {
             </RequireLoggedIn>
           }
         />
+        <Route path="privacy" element={<PrivacyPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
@@ -124,6 +132,18 @@ function Layout() {
       <Toasts />
       <main className={MAIN}>
         <Outlet />
+      </main>
+      <SiteFooter />
+    </>
+  );
+}
+
+// The privacy page while the API is down: no navigation, because the login is not known.
+function StaticPage() {
+  return (
+    <>
+      <main className={MAIN}>
+        <PrivacyPage />
       </main>
       <SiteFooter />
     </>
