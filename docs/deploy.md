@@ -621,6 +621,7 @@ docker compose exec nginx nginx -v                 # the new version
 # Redis
 docker compose pull redis
 docker compose up -d --wait redis                  # redirects fail with 500 for a few seconds: only JSON errors from Redis are caught
+docker compose exec redis redis-cli CONFIG GET save    # save and an empty value: no snapshots. With them, an unclean stop brings back the keys of deactivated links
 
 # rclone
 docker compose pull vault-copy                     # a profile-only service still pulls when named

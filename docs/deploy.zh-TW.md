@@ -621,6 +621,7 @@ docker compose exec nginx nginx -v                 # 新版本
 # Redis
 docker compose pull redis
 docker compose up -d --wait redis                  # 幾秒內 redirect 回 500：Redis 的錯誤只有 JSON 那類有被接住
+docker compose exec redis redis-cli CONFIG GET save    # save 和一個空值：不存快照。存的話，異常關閉後會載回已停用連結的 key
 
 # rclone
 docker compose pull vault-copy                     # 只屬於某個 profile 的服務，指名時照樣會拉
