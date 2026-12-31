@@ -432,7 +432,7 @@ user ──► Cloudflare ──► nginx ────────────�
 - **維運**：只有一台 VM，手動部署；有備份（持續的 WAL 歸檔加上每日完整備份）和告警，但沒有 metrics 和儀表板（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
 - **轉址必須有 Redis**：Redis 故障時轉址會直接失敗，不會退回查資料庫。
 - **access token 無法撤銷**：驗證只看簽章和到期時間，所以登出或帳號被鎖之後，最多還能用 15 分鐘。
-- **匿名連結沒有自己的標記**：`user_id IS NULL` 可能是匿名連結，也可能是擁有者被刪掉的連結（`ON DELETE SET NULL`）。目前沒有刪除帳號的功能，所以現在一律代表匿名，健康檢查也是這樣數匿名連結的（`ops/backup/vm-health.sh`）；要做刪除帳號，得先加一個專用的欄位。
+- **匿名連結沒有自己的標記**：`user_id IS NULL` 就代表匿名連結，健康檢查也是這樣計算的（`ops/backup/vm-health.sh`）。如果直接刪除 `users` 的資料列，該帳號的連結也會變成 `NULL`（`ON DELETE SET NULL`），所以刪除帳號時會保留那一列，只替換內容；這個步驟在使用者提出要求後由人工執行（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#刪除帳號)），目前沒有自助刪除的功能。
 - 尚未實作：清除過期連結、登出所有裝置、不可列舉的 short code。
 
 ## 檢舉濫用與回報漏洞

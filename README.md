@@ -412,7 +412,7 @@ Each task has a detailed note in [`docs/learning/`](docs/learning/) (in Traditio
 - **Operations**: one VM and manual deploys; backups (continuous WAL archiving plus a daily full backup) and alerts exist, but no metrics or dashboards ([`docs/deploy.md`](docs/deploy.md#known-gaps)).
 - **Redis is required** for redirects: if it is down, redirects fail instead of falling back to the database.
 - **Access tokens cannot be revoked**: they are checked by signature and expiry only, so one keeps working for up to 15 minutes after logout or after an account is locked.
-- **Anonymous links have no marker of their own**: `user_id IS NULL` means either an anonymous link or a link whose owner was deleted (`ON DELETE SET NULL`). There is no account deletion yet, so today it always means anonymous, and the health check counts anonymous links that way (`ops/backup/vm-health.sh`); account deletion will need a column of their own first.
+- **Anonymous links have no marker of their own**: `user_id IS NULL` is what makes a link anonymous, and the health check counts them that way (`ops/backup/vm-health.sh`). Deleting a `users` row would set its links to `NULL` too (`ON DELETE SET NULL`), so an account is deleted by hand, on request, by replacing the row's contents and keeping the row ([`docs/deploy.md`](docs/deploy.md#delete-an-account)). There is no self-service deletion.
 - Not yet built: purging expired links, logging out every device, non-enumerable short codes.
 
 ## Reporting abuse and security issues
