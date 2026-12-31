@@ -5,9 +5,9 @@
 # 其餘是只在正式站跑、smoke 測不到的第三方 image（nginx、redis 在 docker-compose.yaml），由 Dependabot 開 PR 更新。
 services:
   app:
-    image: ghcr.io/san-zero/url-shortener:sha-cfb8be8@sha256:f2a348825b2fbb3cd19286f92e4d9e14f0809d9bcb4f81357c3948e83ffea4f3
+    image: ghcr.io/san-zero/url-shortener:sha-5be7420@sha256:d2c8b2f5725733113a434f286ddb353f50cdb96a349baada9fff253e2ac84367
   frontend:
-    image: ghcr.io/san-zero/url-shortener-frontend:sha-cfb8be8@sha256:9c4bb8a008cc17347fe28536bdf11d6586c3dc3b61eb0db541856a418891c1b6
+    image: ghcr.io/san-zero/url-shortener-frontend:sha-5be7420@sha256:678e4a7b8d23368791767490e9626b1f6cdbb786e82cb06e6474d0d1f3d47162
   postgres:
     image: ghcr.io/san-zero/url-shortener-postgres:sha-6060a5e@sha256:51a6d59f6c261d89f32465f49ac42d8bd4fd29fa2c16a4acfe12becee523d765
   vault-copy:
