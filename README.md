@@ -112,6 +112,23 @@ flowchart TB
 
 Deploy, rollback and maintenance steps: [`docs/deploy.md`](docs/deploy.md).
 
+## Load test
+
+The target is a redirect p99 under 50 ms at 500 requests per second. [k6](https://grafana.com/docs/k6/latest/) sends the load through Nginx, and a run passes only if at least 99.9% of the responses have the expected status and no request was skipped. Each run lasts 75 seconds, because a shorter one missed the problem described below.
+
+| Request | Work per request | p99 | Result |
+|---------|------------------|-----|--------|
+| Cached link (`302`) | 1 Redis read | 1.96 ms | pass |
+| Unknown code (`404`) | 1 Redis read, 2 `SELECT`s | 2.84 ms | pass |
+| Deactivated link (`410`) | 1 Redis read, 1 `SELECT` | 2.32 ms | pass |
+
+- **What it found**: Nginx opened a new connection to the app for every request. A closed connection holds its local port for 60 seconds, so 500 requests per second used up all 28,232 ports within a minute, and 7% of a 75-second run failed with `502`. An `upstream` block, which keeps connections open for reuse, brought that to 0.
+- **Above the target**: in 12-second runs all three cases still passed at 4,000 requests per second. For cached links, that took about two CPU cores (app, Nginx and Redis together).
+- **After a restart**, the first 5 seconds are slow (p99 about 500 ms) while the JVM warms up; the next 5 seconds are back to about 2 ms.
+- **Limits of these numbers**: they were measured in December 2026 on one 20-core development machine that also ran k6, with a healthy database. The live site is a smaller machine and has not been load-tested. 500 requests per second is an assumed load, not a measured one.
+
+To repeat it: [`docs/development.md`](docs/development.md#repeating-the-load-test).
+
 ## Quick start (Docker Compose)
 
 Requires Docker with Compose v2.
@@ -126,38 +143,13 @@ curl -fsS http://127.0.0.1/readyz
 
 Compose refuses to start until `DB_*` and `JWT_SECRET` are set (an empty `JWT_SECRET=` counts as missing). Requests go through Nginx on `127.0.0.1:80`; the app's own port is not published, and neither is the Actuator port `8081`. Every published port binds to `127.0.0.1`.
 
-Try the main flow with the smoke script (needs `curl` and `jq`). It runs the steps below, checks every status code, and stops at the first one that differs:
+Try the main flow with the smoke script (needs `curl` and `jq`). It registers an account, creates a link, follows it, reads its stats and deactivates it, checking every status code and stopping at the first one that differs. Run it only against a local stack: every run leaves an account and two links behind.
 
 ```bash
-scripts/smoke.sh                        # http://127.0.0.1 by default; another base URL can be passed as the first argument
+scripts/smoke.sh
 ```
 
-| Step | Request | Expected |
-|---|---|---|
-| 1 | `POST /api/auth/register` | `201` |
-| 2 | `POST /api/auth/login` (returns `accessToken`; the refresh token arrives as a cookie, which curl keeps in a cookie jar) | `200` |
-| 3 | `POST /api/auth/refresh` with the cookie (returns a new access token and replaces the cookie; the steps below use the new access token) | `200` |
-| 4 | `POST /api/urls` with a `customAlias` | `201` |
-| 5 | `GET /{alias}` | `302` |
-| 6 | `GET /api/urls/{alias}/stats` | `200` |
-| 7 | `DELETE /api/urls/{alias}` | `204` |
-| 8 | `GET /{alias}` again | `410` |
-| 9 | `POST /api/auth/logout` with the cookie (clears it) | `204` |
-| 10 | `POST /api/auth/refresh` with that token again, sent explicitly because the jar is now empty | `401` |
-| 11 | `POST /api/urls` without an `Authorization` header (anonymous; needs `APP_ANONYMOUS_LINKS_ENABLED=true`, as in `.env.example`) | `201` |
-| 12 | `GET /{shortCode}` with the code from that response | `302` |
-| 13 | `GET /login` with `Host: url-app.sanzero.me` (Nginx hands it to the frontend container, which answers with the frontend's `index.html` and the security headers: the Content-Security-Policy, `nosniff` and HSTS) | `200` |
-| 14 | `GET /assets/missing.js` with the same `Host` (a missing asset is a `404`, not `index.html`, and still carries the security headers) | `404` |
-| 15 | `GET /.well-known/security.txt` (Nginx serves it from `docker/nginx/static/`: `text/plain; charset=utf-8` with a `Contact:` line) | `200` |
-| 16 | The same with `Host: url-app.sanzero.me` (the content is checked too: without its own `location`, the frontend would answer `200` with `index.html`) | `200` |
-| 17 | `GET /` (the short-link host's root redirects to `https://url-app.sanzero.me/`, whose footer lists where to report) | `302` |
-| 18 | `GET /{alias}` of the deactivated link with `Accept: text/html`, as a browser sends (Nginx swaps the JSON for a page a person can read, with `Cache-Control: no-store`) | `410` |
-| 19 | The same without that header (an API client still gets `application/problem+json`) | `410` |
-| 20 | `GET /favicon.ico` on the short-link host (Nginx answers it itself) | `404` |
-
-Steps 2, 3, 9 and 10 also send the `X-CSRF-Protection` header ([why](#refresh-tokens)).
-
-Each run registers a new `smoke-<timestamp>-<random>` account and alias, so the script can be run again; both stay in the database (deleting a link only deactivates it), and so does the anonymous link, which expires within 24 hours. One address can run it five times; after that step 1 answers `429`, and allows one more run every 4 hours. `docker compose restart app` resets that limit, which lives in memory. The site-wide limit of 50 new accounts in 24 hours is counted in the database, so a restart does not reset it. Don't point it at the live site: every run would leave an account and two links there. CI runs the same script against a fresh Compose stack on every pull request (the `smoke` job), so the script, not this table, is the source of truth.
+Every step, and how often it can run: [`docs/development.md`](docs/development.md#smoke-script).
 
 ## Local development
 
@@ -185,58 +177,7 @@ cd backend
 
 Integration tests start their own PostgreSQL and Redis with Testcontainers, so they need Docker but neither `.env` nor the Compose stack.
 
-### Load test
-
-The target is a redirect p99 under 50 ms at 500 requests per second. [k6](https://grafana.com/docs/k6/latest/) sends the load through Nginx, and a run passes only if at least 99.9% of the responses have the expected status and no request was skipped. Each run lasts 75 seconds, because a shorter one missed the problem described below.
-
-| Request | Work per request | p99 | Result |
-|---------|------------------|-----|--------|
-| Cached link (`302`) | 1 Redis read | 1.96 ms | pass |
-| Unknown code (`404`) | 1 Redis read, 2 `SELECT`s | 2.84 ms | pass |
-| Deactivated link (`410`) | 1 Redis read, 1 `SELECT` | 2.32 ms | pass |
-
-- **What it found**: Nginx opened a new connection to the app for every request. A closed connection holds its local port for 60 seconds, so 500 requests per second used up all 28,232 ports within a minute, and 7% of a 75-second run failed with `502`. An `upstream` block, which keeps connections open for reuse, brought that to 0.
-- **Above the target**: in 12-second runs all three cases still passed at 4,000 requests per second. For cached links, that took about two CPU cores (app, Nginx and Redis together).
-- **After a restart**, the first 5 seconds are slow (p99 about 500 ms) while the JVM warms up; the next 5 seconds are back to about 2 ms.
-- **Limits of these numbers**: they were measured in December 2026 on one 20-core development machine that also ran k6, with a healthy database. The live site is a smaller machine and has not been load-tested. 500 requests per second is an assumed load, not a measured one.
-
-To repeat it, start the stack with `docker-compose.loadtest.yaml`, which raises the per-IP redirect limit (otherwise almost every response is `429`). Never use that file or this script against the live site.
-
-```bash
-docker compose -f docker-compose.yaml -f docker-compose.loadtest.yaml up -d --build --wait
-
-# create a link that points nowhere, and note its shortCode
-curl -s -H 'Content-Type: application/json' \
-  -d '{"originalUrl":"https://loadtest.invalid/"}' http://127.0.0.1/api/urls
-
-docker run --rm --network url-shortener_app_network -v "$PWD/loadtest:/loadtest:ro" \
-  -e CODE=<shortCode> -e EXPECT=302 -e RATE=500 -e DURATION=75s \
-  grafana/k6:2.4.0 run --quiet /loadtest/redirect.js
-
-docker compose up -d --wait    # back to the normal limits
-```
-
-### Database migrations
-
-Flyway applies `backend/src/main/resources/db/migration/` at startup. Migrations are append-only: never edit an applied `V*` file; add a new version.
-
-### Git blame
-
-`.git-blame-ignore-revs` lists bulk-reformatting commits (the Spotless baseline) that would otherwise dominate `git blame` and hide the commit that actually wrote each line.
-
-Git does **not** read this file automatically. It is local config, so it does not travel with a clone — run this once per clone:
-
-```bash
-git config blame.ignoreRevsFile .git-blame-ignore-revs
-```
-
-GitHub's blame view picks the file up on its own, so this step is only needed locally.
-
-Note that some IDE plugins implement their own blame and ignore this setting (GitToolBox's inline blame is one). If a reformatting commit still shows up on a line, compare against the CLI to see whether it is git or the IDE:
-
-```bash
-git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dto/CreateUrlRequest.java
-```
+Repeating the load test, database migrations and `git blame` setup: [`docs/development.md`](docs/development.md).
 
 ## API overview
 
