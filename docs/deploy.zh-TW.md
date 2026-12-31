@@ -131,7 +131,7 @@ VM 上的 `.env`：
 
 compose 執行任何指令之前都會先讀完整個檔案，所以 `.env` 少了一個 `${VAR:?}` 用到的變數，連 `docker compose ps` 都會停下來：**先**把新變數加進 `.env`，**再**複製用到它的 compose 檔。
 
-註冊開關不在 `.env` 裡：`docker-compose.prod.yaml` 寫死了 `APP_REGISTRATION_ENABLED: "false"`，所以不管 VM 的 `.env` 寫什麼，註冊都是關的（app 自己的預設也是關）。要暫時重新開放，就改那一行、`scp` 上去，再跑 `docker compose up -d --wait`。改之前先看 B-17：能註冊的人就能在這個網域上建立轉址。
+註冊開關不在 `.env` 裡：`docker-compose.prod.yaml` 寫死了 `APP_REGISTRATION_ENABLED: "true"`（B-46 起打開），不管 VM 的 `.env` 寫什麼。app 自己的預設是關，所以那一行不見時，結果是註冊關閉，而不是打開。要關閉，見[關閉註冊](#關閉註冊)。
 
 匿名建立也用同樣的方式寫死：`docker-compose.prod.yaml` 設定了 `APP_ANONYMOUS_LINKS_ENABLED: "true"`（P5-07 起打開），不管 VM 的 `.env` 寫什麼（app 自己的預設是關）。要緊急關掉，見[關閉匿名建立](#關閉匿名建立)；要重新打開，就開一個改那一行的 pull request。
 
@@ -188,18 +188,25 @@ docker compose ps --format '{{.Service}}  {{.Image}}  {{.Status}}' | grep -E '^(
 curl -sS https://url.sanzero.me/readyz                                    # {"status":"UP"}；拿到 HTML 網頁代表 nginx 沒有最後重建（第 4 步）
 curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/hello     # 302
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth/register \
-  -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
+  -H 'Content-Type: application/json' -d '{}'                                                         # 400
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
   -H 'Content-Type: application/json' -d '{}'                                                         # 400
 curl -s -o /dev/null -w '%{http_code}\n' https://url-app.sanzero.me/login                               # 200
 curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'content-security-policy|strict-transport|nosniff'   # 3
 ```
 
-要用 GET，不要用 `curl -I`：安全規則對短碼只放行 GET，HEAD 請求會拿到 `401`（B-18）。最後兩行經過 Cloudflare 檢查前端：頁面本身，和它的三個安全 header——少了一個 header 畫面上看不出來，只有檢查抓得到。部署前端之後，還要用 Chrome 打開 <https://url-app.sanzero.me>，DevTools → Console 篩選 `Refused`，登入、打開到期時間選單、建立一條連結：CSP 擋到東西只會出現在那裡。如果註冊那條回 `201`，代表註冊是開著的，而且剛剛建立了一個帳號——先查出原因，再到 psql 刪掉它（怎麼連線見[下架一條連結](#下架一條連結)）：`DELETE FROM users WHERE email = 'deploy-check@example.com';`。
+```bash
+# VM，~/url-shortener
+docker compose exec app printenv APP_REGISTRATION_ENABLED     # true
+```
 
-最後一條是同樣的檢查，對象換成匿名連結：正式站的匿名建立是開的（P5-07），這條檢查不建立連結就能確認。沒帶 `Authorization` header、body 是空的請求會通過安全規則、停在驗證，所以回 `400`（`/problems/validation-error`）代表匿名建立開著、沒有寫入任何資料。回 `401` 代表它是關的：除非是刻意關掉的（[關閉匿名建立](#關閉匿名建立)，那時 `main` 也寫著關），否則就是 VM 上的檔案和 `main` 寫的不一樣了——查出原因。這裡絕不要送有效的 body：回 `201` 會讓每次部署都留下一條連結。每跑一次會用掉你這個位址的 1 個匿名額度（5 個，每小時補 1 個）。
+要用 GET，不要用 `curl -I`：安全規則對短碼只放行 GET，HEAD 請求會拿到 `401`（B-18）。最後兩行經過 Cloudflare 檢查前端：頁面本身，和它的三個安全 header——少了一個 header 畫面上看不出來，只有檢查抓得到。部署前端之後，還要用 Chrome 打開 <https://url-app.sanzero.me>，DevTools → Console 篩選 `Refused`，登入、打開到期時間選單、建立一條連結：CSP 擋到東西只會出現在那裡。
 
-這幾條只檢查 CI 看不到的部分：Cloudflare、origin 憑證、正式環境的 override 和 VM。完整的主要流程已經在 CI 對這個 commit 跑過（`image` 會等 `smoke`），而且不能在這裡跑：正式環境關閉了註冊，`scripts/smoke.sh` 會停在第 1 步、回 `403`；就算註冊開著，每跑一次也會在正式資料庫留下一個帳號和一條連結。
+註冊那條送的 body 是空的，所以不會建立帳號。它回 `400` 只代表端點有回應：驗證排在註冊開關之前，註冊關著時也是同樣的回應。開關要看 `printenv` 那一行，它讀的是正在跑的容器。印出 `false` 代表註冊是關的：除非是刻意關掉的（[關閉註冊](#關閉註冊)，那時 `main` 也寫著關），否則就要查出原因。
+
+`POST /api/urls` 那條就看得出開關。正式站的匿名建立是開的（P5-07），這條檢查不建立連結就能確認。沒帶 `Authorization` header、body 是空的請求會通過安全規則、停在驗證，所以回 `400`（`/problems/validation-error`）代表匿名建立開著、沒有寫入任何資料。回 `401` 代表它是關的：除非是刻意關掉的（[關閉匿名建立](#關閉匿名建立)，那時 `main` 也寫著關），否則就是 VM 上的檔案和 `main` 寫的不一樣了——查出原因。這裡絕不要送有效的 body：回 `201` 會讓每次部署都留下一條連結。每跑一次會用掉你這個位址的 1 個匿名額度（5 個，每小時補 1 個）。
+
+這幾條只檢查 CI 看不到的部分：Cloudflare、origin 憑證、正式環境的 override 和 VM。完整的主要流程已經在 CI 對這個 commit 跑過（`image` 會等 `smoke`），而且不能在這裡跑：`scripts/smoke.sh` 每跑一次，都會在正式資料庫留下一個帳號和兩條連結。
 
 6. 有任何一項檢查失敗，就[退回上一版](#退回上一版)。
 
@@ -547,7 +554,7 @@ nginx 不會顯示 `(healthy)`：它沒有設 health check，而且要等 app he
 **9. 檢查。**
 
 - **演練：** 在 VM 上跑 `bash scripts/smoke.sh`（預設打 `http://127.0.0.1`，也就是 nginx 的 port 80）：二十二行 `ok`：主流程十二行、前端四行，兩個網域的 `security.txt` 和短網址根目錄的轉址三行，最後三行是錯誤頁、同一個錯誤的 JSON 和 `/favicon.ico`（少了 `static/` 會在最後六行裡失敗）。它來自 `main`，所以和部署中的 image 對得上。再拿下架紀錄裡的一個 code：`curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` 應該回 `410`。下架紀錄是空的話，在演練前至少一小時先下架一條自己的測試連結，讓它被封存。
-- **真的還原：** 絕不跑 `smoke.sh`（註冊是關的；每跑一次都會寫入一個帳號和一條連結）。先把 Elastic IP 轉到新機器上（EC2 → Elastic IPs → Associate）；DNS 不用改。接著跑[部署新版](#部署新版)的第 5 步，再加一個你知道已經停用的 code（`410`），以及 `https://url.sanzero.me/.well-known/security.txt`（`200`）。
+- **真的還原：** 絕不跑 `smoke.sh`（每跑一次都會寫入一個帳號和兩條連結）。先把 Elastic IP 轉到新機器上（EC2 → Elastic IPs → Associate）；DNS 不用改。接著跑[部署新版](#部署新版)的第 5 步，再加一個你知道已經停用的 code（`410`），以及 `https://url.sanzero.me/.well-known/security.txt`（`200`）。
 - 不論哪一種，已經停用的 code 回 `302` 代表漏了一步：`SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` 如果是 `f`，是 Redis 沒清（第 7 步）；如果是 `t`，是下架紀錄沒重放（第 6 步）。
 
 **10. 備份重新運作。** 還沒恢復備份之前，系統就不算恢復。
@@ -759,6 +766,40 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls
 
 已在本機的拋棄式 stack 演練過（2026-12-10），用一個替身檔代替正式站那一行：`sed` 和 `config` 兩行跑在 `docker-compose.prod.yaml` 的副本上；`up` 只重建了 app；匿名 `POST` 從 `201` 變成 `401`，關閉前建立的連結仍然回 `302`。重建之後 app 自己的 log 是空的；B-50 之後，它的 log 會留在 VM 的 journal 裡。
 
+## 關閉註冊
+
+新帳號被濫用的速度快過一個一個停權時，就關閉註冊。每個觸發條件，以及它怎麼送到你手上：
+
+| 觸發條件 | 訊號 |
+|---|---|
+| 短時間內出現大量新帳號，或帳號建立了大量連結 | `abuse-signals` 的 email：`N accounts registered …`，或關於帳號連結的那一行。光看數字證明不了什麼：先列出帳號和它們的連結（[找出同一個人的其他帳號](#找出同一個人的其他帳號)最後一段查詢）再決定 |
+| Safe Browsing 標記了好幾個帳號的連結 | `flagged-links` 的 email：`flagged by Safe Browsing: CODE (…)`。只有一個帳號時，[把它停權](#停用帳號)就好 |
+| Google Safe Browsing 標記了 `url.sanzero.me` 或 `url-app.sanzero.me` | `flagged-links` 的 email，後面是根網址。關閉註冊，同時[關閉匿名建立](#關閉匿名建立) |
+
+**關閉註冊只擋新帳號。** 現有帳號照樣能登入、建立連結，所以濫用的帳號還要另外停權（[停用帳號](#停用帳號)）。匿名建立有自己的開關。
+
+跟退版一樣，先救正式環境，再讓 `main` 跟上：
+
+1. 在 VM 上：
+
+```bash
+# VM
+cd ~/url-shortener
+sed -i 's/APP_REGISTRATION_ENABLED: "true"/APP_REGISTRATION_ENABLED: "false"/' docker-compose.prod.yaml
+docker compose config | grep APP_REGISTRATION_ENABLED        # "false"
+docker compose up -d --wait                                  # 只會重建 app（約 20–30 秒中斷）
+docker compose exec app printenv APP_REGISTRATION_ENABLED    # false
+curl -sS https://url.sanzero.me/readyz                       # {"status":"UP"}
+```
+
+接著打開 <https://url-app.sanzero.me/register>，用一個 email 和 15 個字以上的密碼送出，應該看到 *Registration is temporarily closed.*。如果真的建立了帳號，代表開關沒有生效：回頭檢查 `config` 那一行，並[刪除那個帳號](#刪除帳號)。
+
+2. 當天就讓 `main` 跟上：在 `dev` 做同樣的修改（`fix(config): close registration in production`），合併進 `main`。在那之前，`main` 記錄的是「註冊開著」，下一次從 `main` 複製 compose 檔——或做一次還原——就會把它打開。
+
+要重新開放時，在 `dev` 改回來、合併，再從 `main` 複製檔案。
+
+已在本機的拋棄式 stack 演練過（2026-12-31），用一個替身檔放正式站那一行：`up` 只重建了 app；合法的註冊從 `201` 變成 `403`（`/problems/registration-closed`），沒有寫入任何資料；空的 body 前後都是 `400`；關閉前建立的帳號照樣能登入、建立連結。註冊頁的訊息由前端測試涵蓋，這次演練沒有在瀏覽器看。
+
 ## 下架一條連結
 
 沒有管理員 API：只有連結的擁有者能停用它。要下架別人的連結（例如收到釣魚檢舉），要在資料庫停用它，**而且**刪掉它的快取 key。已經被快取的連結，就算資料列停用了，也會繼續轉址，直到快取過期（最多 12 小時）。
@@ -793,7 +834,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/CODE        # 41
 ### 匿名連結：列出來、找出建立者
 
 ```sql
--- 還有效的匿名連結，新的在前（user_id IS NULL 也可能是「擁有者被刪了」，但目前沒有刪除帳號的功能）
+-- 還有效的匿名連結，新的在前（刪除帳號會保留 users 那一列，所以他的連結不會出現在這裡）
 SELECT short_code, original_url, created_at, expires_at
 FROM urls
 WHERE user_id IS NULL AND is_active AND expires_at > now()
@@ -1104,7 +1145,7 @@ journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep '<rid>'
 - **保留策略很簡單：** 7 份每天的完整備份，加上 14 天的 vault 副本；更舊的都沒有（沒有每週、每月的分層）。
 - **手動部署：** 開一個改 `docker-compose.versions.yaml` 的 pull request，再手動 `scp` 和 `up`（B-15）。
 - **只有一個 instance：** 每次部署、重開機都會短暫中斷；限流額度存在記憶體裡（B-02）。
-- **建立時不檢查目的地：** 有害的連結在下一次 `flagged-links` 執行找到它之前都能用，最多 30 分鐘；Google 還沒列出的話會更久（B-11）。正式站的註冊是關的，但匿名建立是開的（P5-07）：任何人都能建立連結，最多存活 24 小時，受每個位址的上限（一天 29 條）和全站額度（任何 24 小時 120 條）限制。被檢舉的連結靠人工下架（[下架一條連結](#下架一條連結)）。
+- **建立時不檢查目的地：** 有害的連結在下一次 `flagged-links` 執行找到它之前都能用，最多 30 分鐘；Google 還沒列出的話會更久（B-11）。任何人都能建立連結。不用帳號的（P5-07）最多存活 24 小時，受每個位址的上限（一天 29 條）和全站額度（任何 24 小時 120 條）限制。有帳號的（B-46 起開放註冊）可以一直有效，每個帳號一天 10 條，全站一天約 50 個新帳號。被檢舉的連結靠人工下架（[下架一條連結](#下架一條連結)）。
 - **log 只存在 VM 上：** VM 整台不見時，log 也會不見（B-51）。app 和 nginx 的行最多留 30 天（[Log](#log)）；其他容器的 log 會跟著容器消失。
 - **大量請求可以把 log 擠掉：** journal 有大小上限，而 nginx 連被它或 app 拒絕的請求也會記一行。每秒約 500 個請求時，2 GB 大約一小時就會寫滿（計算值，不是實測）：更早的註冊、建立連結的紀錄就追不到了。B-50 決定接受這一點。
 - **沒有管理工具：** 下架別人的連結、把帳號停權，都要手動下 SQL——[下架一條連結](#下架一條連結)、[停用帳號](#停用帳號)。

@@ -131,7 +131,7 @@ Outside that directory: copies of the four unit files in `/etc/systemd/system/`,
 
 Compose reads the whole file before it runs any command, so a `${VAR:?}` missing from `.env` stops even `docker compose ps`: add new variables to `.env` **before** copying a compose file that uses them.
 
-Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION_ENABLED: "false"`, so it stays closed whatever the VM's `.env` says (the app's own default is closed too). To reopen it temporarily, change that line, `scp` the file and run `docker compose up -d --wait` — read B-17 first: anyone who can register can create redirects on this domain.
+Registration is not in `.env`: `docker-compose.prod.yaml` pins `APP_REGISTRATION_ENABLED: "true"` (open since B-46), whatever the VM's `.env` says. The app's own default is closed, so a lost line closes registration instead of opening it. To close it, see [Close registration](#close-registration).
 
 Anonymous link creation is pinned the same way: `docker-compose.prod.yaml` sets `APP_ANONYMOUS_LINKS_ENABLED: "true"` (on since P5-07), whatever the VM's `.env` says (the app's own default is off). Turning it off in a hurry is [Turn off anonymous links](#turn-off-anonymous-links); turning it back on is a pull request that changes that line.
 
@@ -188,18 +188,25 @@ If the merge also changed files under `docker/nginx/` or `ops/`, or another comp
 curl -sS https://url.sanzero.me/readyz                                    # {"status":"UP"}; an HTML page means nginx was not recreated last (step 4)
 curl -s -o /dev/null -w '%{http_code}\n' https://url.sanzero.me/hello     # 302
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/auth/register \
-  -H 'Content-Type: application/json' -d '{"email":"deploy-check@example.com","password":"password123"}'   # 403
+  -H 'Content-Type: application/json' -d '{}'                                                         # 400
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://url.sanzero.me/api/urls \
   -H 'Content-Type: application/json' -d '{}'                                                         # 400
 curl -s -o /dev/null -w '%{http_code}\n' https://url-app.sanzero.me/login                               # 200
 curl -s -D - -o /dev/null https://url-app.sanzero.me/login | grep -ci -E 'content-security-policy|strict-transport|nosniff'   # 3
 ```
 
-Use GET, not `curl -I`: the security rules permit only GET on short codes, so a HEAD request gets `401` (B-18). The last two lines check the frontend through Cloudflare: its page, and its three security headers — a missing header breaks nothing visible, so only a check finds it. After a frontend deploy, also open <https://url-app.sanzero.me> in Chrome with DevTools → Console filtered on `Refused`, log in, open the expiry list and create a link: a CSP that blocks something shows up only there. If the register check returns `201`, registration is open and an account was just created — find out why, then delete it in psql (see [Take down a link](#take-down-a-link) for how to connect): `DELETE FROM users WHERE email = 'deploy-check@example.com';`.
+```bash
+# VM, ~/url-shortener
+docker compose exec app printenv APP_REGISTRATION_ENABLED     # true
+```
 
-The last check is the same idea for anonymous links, which are on in production (P5-07), without creating one: a request with no `Authorization` header and an empty body passes the security rule and stops at validation, so `400` (`/problems/validation-error`) means anonymous creation is on and nothing was written. A `401` means it is off: unless it was turned off on purpose ([Turn off anonymous links](#turn-off-anonymous-links), and then `main` says so too), the VM's files no longer say what `main` says — find out why. Never send a valid body here: a `201` would leave a link on every deploy. Each run spends one of your address's anonymous tokens (five, one back per hour).
+Use GET, not `curl -I`: the security rules permit only GET on short codes, so a HEAD request gets `401` (B-18). The last two lines check the frontend through Cloudflare: its page, and its three security headers — a missing header breaks nothing visible, so only a check finds it. After a frontend deploy, also open <https://url-app.sanzero.me> in Chrome with DevTools → Console filtered on `Refused`, log in, open the expiry list and create a link: a CSP that blocks something shows up only there.
 
-These checks cover only what CI cannot see: Cloudflare, the origin certificate, the production override and the VM. The full main flow already ran against this commit in CI (`image` waits for `smoke`), and it must not run here: registration is closed in production, so `scripts/smoke.sh` would stop at step 1 with `403` — and even with registration open, every run would leave an account and a link in the production database.
+The register check sends an empty body, so it never creates an account. Its `400` only shows that the endpoint answers: validation runs before the registration switch, so the answer is the same when registration is closed. The switch is what the `printenv` line shows, read from the running container. `false` means registration is closed: unless that was on purpose ([Close registration](#close-registration), and then `main` says so too), find out why.
+
+The `POST /api/urls` check does show its switch. Anonymous links are on in production (P5-07): a request with no `Authorization` header and an empty body passes the security rule and stops at validation, so `400` (`/problems/validation-error`) means anonymous creation is on and nothing was written. A `401` means it is off: unless it was turned off on purpose ([Turn off anonymous links](#turn-off-anonymous-links), and then `main` says so too), the VM's files no longer say what `main` says — find out why. Never send a valid body here: a `201` would leave a link on every deploy. Each run spends one of your address's anonymous tokens (five, one back per hour).
+
+These checks cover only what CI cannot see: Cloudflare, the origin certificate, the production override and the VM. The full main flow already ran against this commit in CI (`image` waits for `smoke`), and it must not run here: every run of `scripts/smoke.sh` would leave an account and two links in the production database.
 
 6. If a check fails, [roll back](#roll-back).
 
@@ -547,7 +554,7 @@ nginx shows no `(healthy)`: it has no health check, and it starts last, once the
 **9. Check.**
 
 - **Rehearsal:** on the VM, `bash scripts/smoke.sh` (it defaults to `http://127.0.0.1`, nginx's port 80): twenty-two `ok` lines: twelve for the main flow, four for the frontend, three for `security.txt` on both hosts and the short-link root's redirect, then three for the error page, the JSON behind it and `/favicon.ico` (a missing `static/` fails in the last six). It comes from `main`, so it matches the deployed image. Then a code from the takedown log: `curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/CODE` gives `410`. If the log is empty, take down a test link of your own at least an hour before the rehearsal, so the takedown is archived.
-- **Real restore:** never `smoke.sh` (registration is closed; every run writes an account and a link). First move the Elastic IP to the new instance (EC2 → Elastic IPs → Associate); DNS does not change. Then run step 5 of [Deploy a new version](#deploy-a-new-version), and add a code you know is deactivated (`410`) and `https://url.sanzero.me/.well-known/security.txt` (`200`).
+- **Real restore:** never `smoke.sh` (every run writes an account and two links). First move the Elastic IP to the new instance (EC2 → Elastic IPs → Associate); DNS does not change. Then run step 5 of [Deploy a new version](#deploy-a-new-version), and add a code you know is deactivated (`410`) and `https://url.sanzero.me/.well-known/security.txt` (`200`).
 - Either way, a `302` for a deactivated code means a missed step: if `SELECT is_active FROM urls WHERE short_code = 'CODE' OR custom_alias = 'CODE';` says `f`, Redis was not emptied (step 7); if `t`, the takedown log was not replayed (step 6).
 
 **10. Backups running again.** The system has not recovered until it is backed up again.
@@ -759,6 +766,40 @@ Links created before the switch keep redirecting until they expire (at most 24 h
 
 Rehearsed on a throwaway local stack (2026-12-10), with a stand-in for the production line: the `sed` and `config` lines on a copy of `docker-compose.prod.yaml`; `up` recreated only the app; the anonymous `POST` went from `201` to `401`, and a link created before the switch still returned `302`. The app's own log was empty after the recreate; since B-50 its lines stay in the VM's journal.
 
+## Close registration
+
+Close registration when new accounts are abused faster than they can be suspended one by one. Each trigger, and how it reaches you:
+
+| Trigger | Signal |
+|---|---|
+| A burst of new accounts, or of links made by accounts | `abuse-signals` email: `N accounts registered …` or the line about account links. The number alone proves nothing: list the accounts and their links ([Find the other accounts of the same person](#find-the-other-accounts-of-the-same-person), last query) before deciding |
+| Safe Browsing flags links of several accounts | `flagged-links` email: `flagged by Safe Browsing: CODE (…)`. For a single account, [suspend it](#disable-an-account) instead |
+| Google Safe Browsing flags `url.sanzero.me` or `url-app.sanzero.me` | `flagged-links` email with the root URL. Close registration and [turn off anonymous links](#turn-off-anonymous-links) together |
+
+**Closing stops new accounts only.** Existing accounts still log in and create links, so suspend the abusive ones too ([Disable an account](#disable-an-account)). Anonymous creation has its own switch.
+
+Production first, then `main`, as in a rollback:
+
+1. On the VM:
+
+```bash
+# VM
+cd ~/url-shortener
+sed -i 's/APP_REGISTRATION_ENABLED: "true"/APP_REGISTRATION_ENABLED: "false"/' docker-compose.prod.yaml
+docker compose config | grep APP_REGISTRATION_ENABLED        # "false"
+docker compose up -d --wait                                  # recreates the app only (~20-30 s of downtime)
+docker compose exec app printenv APP_REGISTRATION_ENABLED    # false
+curl -sS https://url.sanzero.me/readyz                       # {"status":"UP"}
+```
+
+Then open <https://url-app.sanzero.me/register> and submit an email with a password of 15 characters or more: *Registration is temporarily closed.* If it creates an account instead, the switch did not take effect: go back to the `config` line, and [delete that account](#delete-an-account).
+
+2. The same day, make `main` agree: the same change on `dev` (`fix(config): close registration in production`), merged into `main`. Until then `main` says registration is open, and the next copy of the compose files from `main` — or a restore — opens it again.
+
+To reopen, make the opposite change on `dev`, merge it, and copy the file from `main`.
+
+Rehearsed on a throwaway local stack (2026-12-31), with the production line in a stand-in file: `up` recreated only the app; a valid registration went from `201` to `403` (`/problems/registration-closed`) and wrote nothing; an empty body got `400` both times; an account made before the switch still logged in and created a link. The register page's message is covered by a frontend test, not by this rehearsal.
+
 ## Take down a link
 
 There is no admin API: only a link's owner can deactivate it. To take down someone else's link (a phishing report, for example), deactivate it in the database **and** delete its cache keys. A link that is already cached keeps redirecting until its cache entry expires (up to 12 hours) even after the row is deactivated.
@@ -793,7 +834,7 @@ The row stays and the code is never reused (soft delete, P4-04). Rehearsed on th
 ### Anonymous links: list them, find who created one
 
 ```sql
--- live anonymous links, newest first (user_id IS NULL also means "owner deleted", but there is no account deletion yet)
+-- live anonymous links, newest first (a deleted account keeps its row, so its links are not in this list)
 SELECT short_code, original_url, created_at, expires_at
 FROM urls
 WHERE user_id IS NULL AND is_active AND expires_at > now()
@@ -1104,7 +1145,7 @@ journalctl CONTAINER_NAME=url_shortener_app -o cat --no-pager | grep '<rid>'
 - **Simple retention:** 7 daily full backups and 14 days of vault copies; nothing older (no weekly or monthly tiers).
 - **Manual deploys:** a pull request for `docker-compose.versions.yaml`, then `scp` and `up` by hand (B-15).
 - **Single instance:** every deploy and reboot is a short outage; rate limits are in memory (B-02).
-- **No screening at creation:** a harmful link works until the next `flagged-links` run finds it, up to 30 minutes, or longer if Google does not list it yet (B-11). Registration is closed in production, but anonymous creation is on (P5-07): anyone can create a link, which lives at most 24 hours, within the per-address limit (29 a day) and the site-wide quota (120 in any 24 hours). A reported link is taken down by hand ([Take down a link](#take-down-a-link)).
+- **No screening at creation:** a harmful link works until the next `flagged-links` run finds it, up to 30 minutes, or longer if Google does not list it yet (B-11). Anyone can create a link. Without an account (P5-07) it lives at most 24 hours, within the per-address limit (29 a day) and the site-wide quota (120 in any 24 hours). With an account (open since B-46) it can live forever, at 10 a day per account and about 50 new accounts a day site-wide. A reported link is taken down by hand ([Take down a link](#take-down-a-link)).
 - **Logs live on the VM only:** losing the VM loses them (B-51). The app's and nginx's lines are kept for up to 30 days ([Logs](#logs)); the other containers' go with the container.
 - **A flood can push the log out:** the journal is limited by size, and nginx also logs the requests it or the app refuses. At about 500 requests a second, 2 GB fills in about an hour (calculated, not measured): the lines that trace an earlier registration or link are then gone. Accepted in B-50.
 - **No admin tools:** taking down someone else's link or suspending an account is SQL by hand — [Take down a link](#take-down-a-link), [Disable an account](#disable-an-account).

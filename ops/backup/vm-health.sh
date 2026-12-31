@@ -44,7 +44,7 @@ fi
 
 # ④ 匿名連結：過去 24 小時建立的數量，從資料庫算——app 的 WARN 只寫第 1 次和每 1000 次，重建容器就沒了。
 #    停用、過期的也算：量的是建立的速度；只數還活著的，下架越多數字越小，看起來像攻擊停了。
-#    user_id IS NULL 目前等於匿名（還沒有刪帳號的功能）。created_at 沒有 index：表大到查詢變慢時再加
+#    user_id IS NULL 等於匿名：刪除帳號時保留 users 那一列（docs/deploy.md 的 Delete an account）。created_at 沒有 index：表大到查詢變慢時再加
 if ! anon=$(echo "select count(*) from urls where user_id is null and created_at > now() - interval '24 hours';" \
       | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'); then
   abuse+=("cannot query PostgreSQL")

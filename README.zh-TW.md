@@ -2,7 +2,7 @@
 
 [English](README.md) | **繁體中文**
 
-**線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。線上版暫時關閉註冊，但任何人都可以在 <https://url-app.sanzero.me> 不用帳號建立短網址（24 小時內過期）；想試完整的 API，請照[快速開始](#快速開始docker-compose)在本機跑。要檢舉被拿來釣魚或散布惡意軟體的短網址，見[檢舉濫用與回報漏洞](#檢舉濫用與回報漏洞)。
+**線上版：** <https://url.sanzero.me>——試試 `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`。到 <https://url-app.sanzero.me> 就能建立短網址：不用帳號的 24 小時內過期；註冊之後可以保留更久、自訂 alias、看點擊數。想試 API 又不影響線上版，請照[快速開始](#快速開始docker-compose)在本機跑。要檢舉被拿來釣魚或散布惡意軟體的短網址，見[檢舉濫用與回報漏洞](#檢舉濫用與回報漏洞)。
 
 一個用 **Java 21 / Spring Boot 4.1** 寫的短網址後端，目的是完整練習後端工程：由測試守住的六角架構、以 PostgreSQL 為資料正本並在轉址前加一層 Redis 快取、JWT 認證、依 IP 限流、非同步點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試與格式檢查，再對完整的 Compose stack 跑一遍主要流程。
 
@@ -155,7 +155,7 @@ scripts/smoke.sh                        # 預設打 http://127.0.0.1；第一個
 
 第 2、3、9、10 步也會送 `X-CSRF-Protection` header（[原因](#refresh-token)）。
 
-每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用），匿名連結也會留著，24 小時內過期。同一個位址可以跑五次；之後第 1 步會回 `429`，每 4 小時才能再跑一次。這個限制存在記憶體裡，`docker compose restart app` 會把它清空。全站 24 小時 50 個新帳號的上限是從資料庫數的，重啟不會重置。不要拿它打線上版：那裡關閉了註冊，第 1 步會回 `403`。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
+每次執行都會註冊一個新的 `smoke-<時間戳>-<隨機數>` 帳號和 alias，所以可以重複執行；兩者都會留在資料庫裡（刪除連結只是停用），匿名連結也會留著，24 小時內過期。同一個位址可以跑五次；之後第 1 步會回 `429`，每 4 小時才能再跑一次。這個限制存在記憶體裡，`docker compose restart app` 會把它清空。全站 24 小時 50 個新帳號的上限是從資料庫數的，重啟不會重置。不要拿它打線上版：每跑一次都會在那裡留下一個帳號和兩條連結。CI 在每個 pull request 都會對一套全新的 Compose stack 跑同一個腳本（`smoke` job），所以以腳本為準，不是這張表。
 
 ## 本機開發
 
@@ -240,7 +240,7 @@ git blame -L 23,27 backend/src/main/java/com/urlshortener/backend/application/dt
 
 | Method | Path | 認證 | 成功 | 用途 |
 |---|---|---|---|---|
-| `POST` | `/api/auth/register` | — | `201` | 建立帳號（有限流，也有全站上限）；註冊關閉時回 `403`，線上版目前暫時是這樣 |
+| `POST` | `/api/auth/register` | — | `201` | 建立帳號（有限流，也有全站上限）；註冊關閉時回 `403` |
 | `POST` | `/api/auth/login` | — | `200` | 取得 15 分鐘有效的 access token；refresh token 以 `HttpOnly` cookie 送回（有限流） |
 | `POST` | `/api/auth/refresh` | — | `200` | 用 refresh token cookie 換新的 access token 和新的 cookie；舊 token 從此失效，再拿出來用會結束該次登入（有限流） |
 | `POST` | `/api/auth/logout` | — | `204` | 結束 cookie 所屬的那次登入並清掉 cookie；沒帶 cookie、不存在或已作廢的 token 也回 `204`（有限流） |
@@ -369,7 +369,7 @@ user ──► Cloudflare ──► nginx ────────────�
 
 ## 範圍與已知限制
 
-- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`）；線上版關閉註冊、開啟匿名建立。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。檢舉寄到 `abuse@sanzero.me`（[見下方](#檢舉濫用與回報漏洞)）；短時間內出現大量連結或帳號時會告警；任一網域，或 7 天內建立的連結的目的地，被 Google Safe Browsing 標記時也會告警（每 30 分鐘查一次）。可能的下一步是在建立連結之前就先檢查目的地。
+- **Open redirect**：能註冊的人就能建立連結；匿名建立開啟時，任何人都能。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`）；線上版兩者都開啟。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單、沒有警告頁）。對匿名的濫用是設上限，而不是防止：連結最多活 24 小時，一個 IP（IPv6 以 /64 計）一天最多建立 29 條、全站 120 條，被檢舉的連結以人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。檢舉寄到 `abuse@sanzero.me`（[見下方](#檢舉濫用與回報漏洞)）；短時間內出現大量連結或帳號時會告警；任一網域，或 7 天內建立的連結的目的地，被 Google Safe Browsing 標記時也會告警（每 30 分鐘查一次）。可能的下一步是在建立連結之前就先檢查目的地。
 - **共用網域**：短網址放在個人網域的子網域上。如果有人拿匿名連結釣魚、網域被黑名單標記，同一個網域上的其他服務也可能一起被標記。只給短網址用的專用網域可以把影響關在裡面；但搬過去之後，舊的連結還得在舊網域上繼續能用，所以等網域第一次被標記時再搬。
 - **只支援單一 instance**：限流的 bucket 和全站的匿名額度都存在記憶體裡，所以限制是以 instance 為單位——多一台 instance，限制就變成兩倍。
 - **維運**：只有一台 VM、手動部署；有備份（持續的 WAL 歸檔加上每日完整備份）和告警，但沒有 metrics 和儀表板（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#目前的缺口)）。
