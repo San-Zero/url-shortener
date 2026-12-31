@@ -2,9 +2,11 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-**Live:** <https://url.sanzero.me> — try `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://url.sanzero.me/hello`. Create a short link at <https://url-app.sanzero.me>: without an account it expires within 24 hours; register to keep links longer, choose an alias and see click counts. To try the API without touching the live site, run it locally with the [Quick start](#quick-start-docker-compose). To report a short link used for phishing or malware, see [Reporting abuse and security issues](#reporting-abuse-and-security-issues).
-
 A URL-shortener backend in **Java 21 / Spring Boot 4.1**, built to practise backend engineering end to end: a hexagonal architecture enforced by tests, PostgreSQL as the source of truth with a Redis cache in front of redirects, JWT authentication, per-IP rate limiting, asynchronous click analytics, and a stable RFC 9457 error contract. CI runs unit, slice and Testcontainers integration tests plus a format check on every pull request, then runs the main flow against the full Compose stack.
+
+**Live site:** <https://url-app.sanzero.me>. Without an account, a link expires within 24 hours; register to keep links longer, choose an alias and see click counts.
+
+To try the API, run it locally with the [Quick start](#quick-start-docker-compose) rather than against the live site. To report a short link used for phishing or malware, see [Reporting abuse and security issues](#reporting-abuse-and-security-issues).
 
 **Stack:** Java 21 · Spring Boot 4.1 (Web, Security, Data JPA, Data Redis, Validation, Actuator) · PostgreSQL 16 + Flyway · Redis 7 · jjwt · Bucket4j · springdoc-openapi · JUnit 5, Mockito, Testcontainers, ArchUnit · Gradle (Kotlin DSL), Spotless · Docker Compose · Nginx · GitHub Actions · AWS EC2 · Cloudflare
 
