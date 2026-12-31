@@ -2,7 +2,7 @@
 
 [English](README.md) | **繁體中文**
 
-用 **Java 21 / Spring Boot 4.1** 寫的短網址後端，目的是把後端工程從頭到尾練習一遍：以測試把關的六角架構、以 PostgreSQL 為準並用 Redis 快取加速轉址、JWT 認證、依 IP 限流、非同步的點擊統計，以及穩定的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試和格式檢查，再用完整的 Compose 環境跑一遍主要流程。
+用 **Java 21 / Spring Boot 4.1** 寫的短網址後端，目的是完整練習後端開發的各個環節：六角架構（以 ArchUnit 測試確保依賴方向）、用 PostgreSQL 儲存資料、Redis 快取加速轉址、JWT 認證、依 IP 限流、非同步的點擊統計，以及統一的 RFC 9457 錯誤格式。每個 pull request 都會在 CI 跑單元測試、slice 測試、Testcontainers 整合測試和格式檢查，再用完整的 Compose 環境跑一遍主要流程。
 
 **線上版：** <https://url-app.sanzero.me>。不註冊也能建立短網址，但最多 24 小時就會過期；註冊後可以保留更久、自訂 alias，也能查看點擊數。
 
@@ -56,21 +56,21 @@ flowchart TB
 
 實線是請求經過的路徑；虛線表示 `infrastructure` 依賴 domain，而不是反過來。交易邊界在 `application`，這一層只透過 port 使用 adapter。
 
-依賴方向不只是慣例，而是由測試強制執行：只要 domain 依賴 Spring 或任何外層，或是 `application` 依賴 `infrastructure`，`ArchitectureTest`（ArchUnit）就會讓建置失敗。
+依賴方向不只靠約定，也有測試檢查：只要 domain 依賴 Spring 或任何外層，或是 `application` 依賴 `infrastructure`，`ArchitectureTest`（ArchUnit）就會讓建置失敗。
 
 ## 關鍵設計決策
 
-| 決策 | 理由 | 接受的代價 |
+| 決策 | 理由 | 代價 |
 |---|---|---|
 | Short code 是用 `nextval` 預先取得的 ID 做 Base62 編碼 | code 最短；跨 instance 也不會碰撞或產生競態；只需要一次 INSERT | 連續的 code 可以被列舉（[細節](#short-code-產生方式)） |
 | 轉址用 `302`，不用 `301` | 瀏覽器不會快取 302，所以每次點擊都會到伺服器，才能計數 | 每次點擊都是一個請求，靠 Redis 快取壓低成本 |
 | Redis cache-aside；停用連結時，在 DB commit **之後**才清快取 | 轉址以讀取為主；資料仍以 DB 為準 | 極少數情況下，競態會讓已停用的連結在快取裡最多多留 12 小時；再 `DELETE` 一次即可修復 |
-| 軟刪除（`is_active = false`） | 點擊紀錄得以保留，停用的 code 也不會再分配給別人 | 每條讀取路徑都必須檢查 `is_active`；資料列永遠不會刪除 |
-| 用 `@Async` 記錄點擊，盡力而為，不保證不漏 | 轉址不必等 INSERT | 佇列滿了會丟棄點擊，重啟時佇列裡的點擊也會遺失 |
+| 軟刪除（`is_active = false`） | 點擊紀錄得以保留，停用的 code 也不會再分配給別人 | 每個讀取連結的地方都必須檢查 `is_active`；資料列永遠不會刪除 |
+| 用 `@Async` 記錄點擊，允許少量漏記 | 轉址不必等 INSERT | 佇列滿了會丟棄點擊，重啟時佇列裡的點擊也會遺失 |
 | 統計查詢有兩道限制：每個帳號的次數，以及全站同時最多 2 個 | 這是最慢的查詢，而且和轉址共用連線池。第一道避免單一帳號排擠其他人，第二道替轉址保留連線 | 忙碌時使用者可能收到 `503`，需要再試一次 |
 | 前面放 Nginx；app 只在連線來自私有網段時才相信 `X-Forwarded-For` | 入口只有一個；在 proxy 後面仍能依 client 限流，其他人偽造的 header 會被忽略 | 經過 Cloudflare 時，Nginx 裡的 Cloudflare IP 範圍清單要手動維護（[細節](#proxy-後面的-client-ip)） |
 | Refresh token 是亂數，PostgreSQL 只存 SHA-256 hash，每次使用都會輪替 | 不必多架一個資料庫就能撤銷登入；用過的 token 再次出現代表遭竊，該次登入會整個作廢（[細節](#refresh-token)） | 過期的資料列要靠排程清理；同時換新兩次的 client 會被登出 |
-| 錯誤採 RFC 9457 `application/problem+json`，並有穩定的 `type` | client 依 `type` 判斷錯誤，不必解析訊息文字 | 更改 `type` 的名稱就是 breaking change |
+| 錯誤採 RFC 9457 `application/problem+json`，並有固定的 `type` | client 依 `type` 判斷錯誤，不必解析訊息文字 | 更改 `type` 的名稱就是 breaking change |
 | image 由 CI 在 ARM 機器上 build，部署時以 commit tag 加 digest 指定（`sha-…@sha256:…`） | VM 上跑的一定是 CI 從測試過的 commit build 出來的 image，就算 tag 被重新推送也不會變；退版只要改 `docker-compose.versions.yaml` 的一行，它的 git 歷史就是部署紀錄 | 每次部署都會重啟唯一的 instance（短暫中斷） |
 
 ## 部署
@@ -125,7 +125,7 @@ flowchart TB
 - **找到的問題**：Nginx 原本會為每個請求對 app 開一條新連線。連線關閉後，本機 port 還會被占用 60 秒，所以每秒 500 個請求不到一分鐘就用完 28,232 個 port，75 秒的測試有 7% 回 `502`。改用 `upstream` 區塊保持連線、重複使用之後，失敗率降到 0。
 - **超過目標的流量**：在 12 秒的測試裡，三種請求到每秒 4,000 個都還能通過。以已快取的連結來說，此時 app、Nginx、Redis 合計約用掉 2 個 CPU 核心。
 - **重啟之後**：前 5 秒因為 JVM 還在暖機，速度較慢（p99 約 500 ms）；接下來的 5 秒就回到約 2 ms。
-- **數字的限制**：這是 2026 年 12 月在一台 20 核心的開發機上量的，k6 也跑在同一台，而且資料庫狀態正常。線上版的機器比較小，沒有做過壓力測試。每秒 500 個請求是假設的流量，不是實際量到的。
+- **測試條件**：這是 2026 年 12 月在一台 20 核心的開發機上量的，k6 也跑在同一台，而且資料庫狀態正常。線上版的機器比較小，沒有做過壓力測試。每秒 500 個請求是假設的流量，不是實際量到的。
 
 重跑測試的步驟見 [`docs/development.zh-TW.md`](docs/development.zh-TW.md#重跑壓力測試)。
 
@@ -141,7 +141,7 @@ docker compose up -d --build --wait
 curl -fsS http://127.0.0.1/readyz
 ```
 
-`DB_*` 或 `JWT_SECRET` 沒設定時，Compose 會拒絕啟動（空的 `JWT_SECRET=` 也算沒設定）。請求一律經過 `127.0.0.1:80` 的 Nginx；app 自己的 port 和 Actuator 的 `8081` 都不對外發布。所有發布的 port 都只綁定 `127.0.0.1`。
+`DB_*` 或 `JWT_SECRET` 沒設定時，Compose 會拒絕啟動（空的 `JWT_SECRET=` 也算沒設定）。請求一律經過 `127.0.0.1:80` 的 Nginx；app 自己的 port 和 Actuator 的 `8081` 都不對外開放。有對應到主機的 port 都只綁定 `127.0.0.1`。
 
 接著用 smoke 腳本走一遍主要流程（需要 `curl` 和 `jq`）。它會註冊帳號、建立連結、打開連結、查看統計，再停用連結，並檢查每個狀態碼，一遇到不符的就停止。請只對本機環境執行，因為每跑一次都會留下一個帳號和兩條連結。
 
@@ -164,7 +164,7 @@ set -a; source ../.env; set +a          # Spring 不會自己讀 .env
 ./gradlew bootRun --args='--spring.profiles.active=dev'    # 純文字 log、SQL log、Swagger UI
 ```
 
-`bootRun` 監聽 `localhost:8080`，可以和 Compose 環境同時執行：Compose 裡的 `app` 不對外發布 port，只能經由 port 80 的 Nginx 連到。
+`bootRun` 監聽 `localhost:8080`，可以和 Compose 環境同時執行：Compose 裡的 `app` 不對外開放 port，只能經由 port 80 的 Nginx 連到。
 
 ### 測試與檢查
 
@@ -253,7 +253,7 @@ Short code 是把**資料庫配發的 ID 做 Base62 編碼**得來的。
 | UUID（128-bit） | ~22 | 無 | 保證 | 否 |
 | Hash + 重試 | ~2 倍（生日悖論） | 1–N | 機率性 | 否 |
 
-在這個規模下，sequence 勝在 **code 短**和**簡單**：建立 URL 的量不大，而每秒 10k 次轉址的目標是讀取流量，完全不會用到 ID 產生。只有在沒有共享資料庫，或寫入量大到 sequence 成為瓶頸時，才值得採用分散式產生器（Snowflake／UUID）。連續的 code 可以被列舉；如果需要避免，可以在 Base62 之前用可逆的一對一映射（例如 Feistel permutation）打亂 ID，code 一樣短，也一樣不會碰撞。
+以這個專案的規模，sequence 的優點是 **code 短**和**簡單**：建立 URL 的量不大，而每秒 10k 次轉址的目標是讀取流量，完全不會用到 ID 產生。只有在沒有共享資料庫，或寫入量大到 sequence 成為瓶頸時，才值得採用分散式產生器（Snowflake／UUID）。連續的 code 可以被列舉；如果需要避免，可以在 Base62 之前用可逆的一對一映射（例如 Feistel permutation）打亂 ID，code 一樣短，也一樣不會碰撞。
 
 ### 自訂 alias
 
@@ -313,7 +313,7 @@ user ──► Cloudflare ──► nginx ────────────�
 ```
 
 - **Nginx**：只有連線來自 Cloudflare 的 IP 範圍時，才從 `CF-Connecting-IP` 取得 client IP，然後用這個值**覆寫** `X-Forwarded-For`。如果改成附加，私有網段上的 client 就能偽造自己的 IP，因為 Tomcat 由右往左讀這個 header 時會跳過私有位址。
-- **app**：設定 `server.forward-headers-strategy: native`，只有直接連進來的對象是私有位址時，Tomcat 的 `RemoteIpValve` 才會用 `X-Forwarded-For` 的值取代 `getRemoteAddr()`。app 的 port 不對外發布，所以這個對象只可能是 Nginx。`ForwardedHeadersIntegrationTest` 用真正的 Tomcat 驗證這個行為（MockMvc 不會執行 Tomcat 的 valve）。
+- **app**：設定 `server.forward-headers-strategy: native`，只有直接連進來的對象是私有位址時，Tomcat 的 `RemoteIpValve` 才會用 `X-Forwarded-For` 的值取代 `getRemoteAddr()`。app 的 port 不對外開放，所以這個對象只可能是 Nginx。`ForwardedHeadersIntegrationTest` 用真正的 Tomcat 驗證這個行為（MockMvc 不會執行 Tomcat 的 valve）。
 - **Request ID 只往外傳**：app 為每個請求產生一個 ID，放在回應的 `X-Request-ID`；Nginx 把它和 Cloudflare 的 `CF-Ray` 一起寫進 access log。從那一行就能找到 app 對應的 log，而且不必信任任何傳進來的 header。
 
 ### 跨來源請求（CORS）
@@ -359,7 +359,7 @@ user ──► Cloudflare ──► nginx ────────────�
 ## 範圍與已知限制
 
 - **Open redirect**：能註冊的人就能建立連結；開放匿名建立時，任何人都可以。兩者預設都關閉（`app.registration.enabled`、`app.anonymous-links.enabled`），線上版則都已開啟。目的地只允許 `http`/`https`，但不會檢查是不是惡意網站（沒有黑名單，也沒有警告頁）。可能的下一步是在建立連結之前先檢查目的地。目前的做法是限制匿名濫用的規模，而不是完全防止：
-  - 匿名連結最多存活 24 小時；一個 IP（IPv6 以 /64 計）一天最多建立 29 條，全站 120 條。
+  - 匿名連結的有效期最長 24 小時；一個 IP（IPv6 以 /64 計）一天最多建立 29 條，全站 120 條。
   - 檢舉請寄到 `abuse@sanzero.me`（[見下方](#檢舉濫用與回報漏洞)），被檢舉的連結由人工下架（[`docs/deploy.zh-TW.md`](docs/deploy.zh-TW.md#下架一條連結)）。
   - 短時間內出現大量新連結或新帳號時會告警；任一網域，或 7 天內建立的連結的目的地，被 Google Safe Browsing 標記時也會告警（每 30 分鐘查一次）。
 - **共用網域**：短網址放在個人網域的子網域上。如果有人用匿名連結釣魚，導致網域被列入黑名單，同一個網域上的其他服務也可能受到牽連。改用短網址專用的網域可以把影響隔離開來，但搬過去之後，舊連結仍必須在舊網域上繼續運作，所以等網域第一次被標記時再搬。
