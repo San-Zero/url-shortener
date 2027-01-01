@@ -109,7 +109,7 @@ services:
 
   nginx:
     # 1.30 是目前的 stable 版（雙數＝stable，單數＝開發版）。tag 寫到 patch：只有 digest 變的更新 Dependabot 可能不開 PR
-    image: nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     container_name: url_shortener_nginx
     restart: unless-stopped
     volumes:
