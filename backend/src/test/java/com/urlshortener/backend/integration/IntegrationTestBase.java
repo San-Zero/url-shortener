@@ -1,7 +1,13 @@
 package com.urlshortener.backend.integration;
 
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -9,6 +15,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @SpringBootTest
 @Testcontainers
+@Import(IntegrationTestBase.FastPasswordEncoderConfig.class)
 // rate-limit：整合測試刻意把八組 capacity 調大（refill 維持正式值）。
 //   所有子類別共用一個 Spring context → 共用「一個」RateLimitFilter（bucket 存在它的 in-memory map），
 //   而 MockMvc 的 IP 固定是 127.0.0.1 → 整個測試套件的請求都落在同一組 bucket。
@@ -49,5 +56,16 @@ abstract class IntegrationTestBase {
     static {
         postgreSQLContainer.start();
         redisContainer.start();
+    }
+
+    // 整合測試大量註冊、登入，正式強度 12 會讓整套測試多花約 25 秒 → 測試改用 BCrypt 的最低強度 4。
+    // 正式的 bean 還在（名稱 passwordEncoder），強度由 PasswordEncoderStrengthIntegrationTest 檢查。
+    @TestConfiguration(proxyBeanMethods = false)
+    static class FastPasswordEncoderConfig {
+        @Bean
+        @Primary
+        PasswordEncoder fastPasswordEncoder() {
+            return new BCryptPasswordEncoder(4);
+        }
     }
 }
