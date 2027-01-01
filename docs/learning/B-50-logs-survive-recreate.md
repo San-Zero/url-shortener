@@ -69,9 +69,9 @@ journald ：container ──► Docker ──► 主機的 journal ──► 重
 
 ---
 
-## 4. 上線清單（還沒做）
+## 4. 上線清單（2026-12-31 隨 B-46 完成，只剩重開機後的確認）
 
-1. VM 上先存舊 log（只有這一次）：`docker compose logs app --no-log-prefix > ~/app-before-b50.jsonl`，nginx 同樣存一份；`chmod 600`，30 天後刪掉。
+1. VM 上先存舊 log（只有這一次）：`docker compose logs app --no-log-prefix > ~/app-before-b50.jsonl`，nginx 同樣存一份；`chmod 600`。刪除期限從檔案裡最舊的一行算 30 天，不是從存檔那天：這次是 2027-01-21 前。
 2. VM 上 `mkdir -p ~/url-shortener/ops/journald`，否則 `scp` 會失敗。
 3. **先**安裝 journald 設定檔，**再** `up`（runbook〈改了 nginx、compose 或 ops 檔〉）。
 4. 部署後確認 `journalctl CONTAINER_NAME=url_shortener_app` 有輸出；下次 VM 重開機後，再確認重開前的行還在。

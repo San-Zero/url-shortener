@@ -99,7 +99,8 @@ flowchart TB
 │       ├── cloudflare-realip.conf
 │       ├── tls.conf
 │       ├── static/
-│       │   └── .well-known/security.txt
+│       │   ├── .well-known/security.txt
+│       │   └── _err/            # 404.html, 410.html, 429.html: the pages a browser sees
 │       └── certs/           # VM only, drwx------: origin.pem, origin.key
 └── ops/
     ├── backup/
@@ -217,7 +218,7 @@ There is a short outage on every deploy: one app instance, recreated in place. T
 Production first, then `main`:
 
 1. On the laptop, `git log -p -- docker-compose.versions.yaml` shows every deploy; take the `app:` or `frontend:` line from the change before the one you are rolling back. The frontend calls the API of the app it was built with: never roll the app back past `sha-2cef2e2` (the first deployed release with the refresh-token cookie and CORS for `url-app`) while the frontend runs — login on `url-app` would stop working. When in doubt, roll both back to a pair that was deployed together.
-2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead. Never roll the app back past the release that added `users.suspended_at` (V7) while any account is suspended: an older app ignores the column, and the account works again.
+2. On the VM, put that line into `docker-compose.versions.yaml`, then run the `pull` line and both `up` lines of step 4 (nginx last) and the checks of step 5. The pull goes by digest, so you get exactly the image that ran before, even if its tag was pushed again. It is still on GHCR (and usually still on the VM: `docker image ls --digests ghcr.io/san-zero/url-shortener`); if it was deleted from GHCR, the pull fails instead of fetching something else. A rollback cannot undo a Flyway migration that already ran — migrations are append-only, so a release with a schema change needs a forward fix instead. Never roll the app back past the release that added `users.suspended_at` (V7) while any account is suspended: an older app ignores the column, and the account works again. Nor past `sha-5be7420` while registration is open: an older app knows the registration switch but has none of the account limits and no 15-character password rule, and nothing reports an error. If you have to, [close registration](#close-registration) first.
 3. The same day, make `main` agree: commit the same line on `dev` (`chore(deploy): roll back app to sha-OLDSHA`) and merge it as in step 3 of the deploy. Until then `main` is wrong about production, and a restore would bring back the release you just removed.
 
 ## Change nginx, compose or ops files
@@ -449,10 +450,10 @@ Points that differ from a normal setup:
 
 - `DB_NAME` and `DB_USER` are `urlshortener`, the restored database's; `DB_PASSWORD` is new (step 5 sets it).
 - `JWT_SECRET` is new. That ends every access token; refresh tokens are checked against the database, not the secret, so step 6 revokes them.
-- **Rehearsal:** also `BACKUP_BUCKET` and `VAULT_BUCKET` set to the temporary buckets, the temporary token in both `BACKUP_R2_*` and `VAULT_R2_*`, and an override that opens registration and anonymous links for `scripts/smoke.sh`. It exists only on this VM: never copy it to production. Write it with `printf`: a pasted heredoc can lose its leading spaces, and YAML then reads `app:` as a sibling of `services:`.
+- **Rehearsal:** also `BACKUP_BUCKET` and `VAULT_BUCKET` set to the temporary buckets, and the temporary token in both `BACKUP_R2_*` and `VAULT_R2_*`. `scripts/smoke.sh` needs registration and anonymous links open. Normally `docker-compose.prod.yaml` on `main` already sets both `APP_REGISTRATION_ENABLED` and `APP_ANONYMOUS_LINKS_ENABLED` to `"true"`, and nothing more is needed. Only if one of them is `"false"` there (after an emergency closure), add the override below. It exists only on this VM: never copy it to production. Write it with `printf`: a pasted heredoc can lose its leading spaces, and YAML then reads `app:` as a sibling of `services:`.
 
 ```bash
-# VM, rehearsal only
+# VM, rehearsal only, and only if one of the two switches is "false" on main
 printf '%s\n' \
   '# Rehearsal VM only: opens registration and anonymous links for scripts/smoke.sh. Never copy to production.' \
   'services: {app: {environment: {APP_REGISTRATION_ENABLED: "true", APP_ANONYMOUS_LINKS_ENABLED: "true"}}}' \
@@ -468,7 +469,7 @@ Check before going on:
 cut -d= -f1 .env | sort                        # names only: compare with the .env table
 docker compose config --quiet && echo ok
 docker compose config --images | grep ghcr     # the app, frontend and postgres lines of docker-compose.versions.yaml
-docker compose config | grep APP_REGISTRATION  # rehearsal: "true"
+docker compose config | grep -E 'APP_(REGISTRATION|ANONYMOUS_LINKS)_ENABLED'  # rehearsal: both "true"
 ```
 
 **4. Restore into the compose volume, then recover with archiving held.** Write `/dev/shm/restore.env` as in [Restore into a side container](#restore-into-a-side-container), with the **read-only restore token** (not the one in `.env`) and one change: `PGBACKREST_PG1_PATH=/var/lib/postgresql/data/pgdata` (compose's `PGDATA`).
@@ -674,7 +675,7 @@ If the base image moves to a new Debian release, glibc changes and with it the c
 
 - **Archiving is checked directly, not through the disk:** with queue-max at 4 GiB and about 15 GB free, a broken archive never fills the disk — WAL is silently dropped instead.
 - **Why 30 anonymous links:** one address can create at most 29 in a day (`rate-limit.anonymous-create`, 5 + 1 an hour), so 30 means at least two sources. Every row with `user_id IS NULL` created in the window counts, deactivated and expired ones too: it measures how fast links are being created, so taking links down does not turn the check green while the burst goes on. One address staying under 29 a day never trips it; that reaches you through `flagged-links` or as reports.
-- **Why 12 accounts and 40 account links:** one address can register at most 11 accounts in a day (`rate-limit.register`, 5 + 1 every 4 hours; a deploy resets it), so 12 means at least two sources. One account can create 10 links in a day (`app.account-limits.links-per-day`), so 40 means at least four accounts. The two cover each other: 11 accounts from one address stay under the first limit, but their 110 links pass the second. Three accounts or fewer trip neither. Once registration is open and normal use reaches these numbers, raise them; when one of those limits changes, work them out again.
+- **Why 12 accounts and 40 account links:** one address can register at most 11 accounts in a day (`rate-limit.register`, 5 + 1 every 4 hours; a deploy resets it), so 12 means at least two sources. One account can create 10 links in a day (`app.account-limits.links-per-day`), so 40 means at least four accounts. The two cover each other: 11 accounts from one address stay under the first limit, but their 110 links pass the second. Three accounts or fewer trip neither. When normal use reaches these numbers, raise them; when one of those limits changes, work them out again.
 - **Three checks from one script:** Healthchecks.io emails only when a check turns Down. A burst keeps `abuse-signals` red for up to 24 hours (the window moves on); sharing one check, a WAL archiving failure or a flagged link in that time would send no email. The same goes inside `flagged-links`: until a flagged link is taken down the check stays red, and a second one sends no email. Take it down soon, then read the next report on Healthchecks.io.
 - **What Safe Browsing is asked:** the two roots, which match only an entry for the whole host, and the destinations of recent links, up to 500 per request. A flag often appears days after a link is created, so each link is asked about again on every run for 7 days. A link flagged later than that, or a short link of ours that is itself flagged, reaches you only as a report ([Take down a link](#take-down-a-link)). The full destination URLs are sent to Google. The project's daily quota is shown only in Google Cloud (APIs & Services → Safe Browsing API → Quotas): check it before relying on this; a run every 30 minutes makes at least 48 requests a day. A failed lookup is a problem too (`cannot query Safe Browsing`): skipping it would let a revoked key or a disabled API silence the check for good. The key is restricted to the Safe Browsing API in Google Cloud and lives in `/etc/url-shortener/safe-browsing.env` (root, `-rw-------`, `SAFE_BROWSING_API_KEY=…`), which only `url-shortener-health.service` reads. The Lookup API is for non-commercial use; a commercial site would move to Web Risk. Search Console (Domain property `sanzero.me`) shows the same flags with details and is where to request a review, but Google does not promise an email for them: open it when this check reports a flag.
 - The free UptimeRobot plan sends `HEAD`. `/readyz` and the frontend's `/` answer it with `200`; a short code answers `401` (B-18).
@@ -721,7 +722,7 @@ A missing range does not open a hole: requests through it are either refused by 
 |---|---|---|
 | GHCR pull token (classic PAT, `read:packages` only) | 2027-02-28 | `docker compose pull` fails; running containers keep running. Create a new token, `docker login ghcr.io` on the VM, replace it in the password manager, then delete the old one on GitHub |
 | Cloudflare Origin CA certificate (`url.sanzero.me`, `url-app.sanzero.me`) | 2041-12-16 | Cloudflare returns 526. Revoke and reissue in SSL/TLS → Origin Server if the key leaks; list both names, never the form's default `*.sanzero.me`. Replace it on the VM before revoking the old one: check `openssl s_client -connect 127.0.0.1:443 -servername url.sanzero.me </dev/null 2>/dev/null \| openssl x509 -noout -ext subjectAltName` on the VM after recreating nginx |
-| AWS Free plan | about 6 months after sign-up, or when the credits run out | The account closes unless upgraded to the Paid plan |
+| AWS Free plan | 2027-05-07, or when the credits run out | The account closes unless upgraded to the Paid plan |
 | R2 tokens: backup, vault, restore (read-only) | Never, on purpose | An expired backup token stops WAL archiving (`vm-health` alerts). Rotate the backup and vault tokens by hand: new token → `.env` → `docker compose up -d --wait postgres`. The restore token is never on disk: create a new one, replace it in the password manager, then delete the old one |
 | nginx 1.30 (stable branch) | When nginx 1.32 is released, usually in April 2027 | 1.30 gets no more fixes, and Dependabot ignores minor versions. In a pull request, change the tag to `1.32.x-alpine` with its digest (`docker buildx imagetools inspect nginx:1.32.x-alpine`, the first `Digest:` line), and `frontend/Dockerfile`'s `FROM nginx:1.30-alpine` to `1.32-alpine` (tag only); let `smoke` run them, then deploy as in [Update nginx, Redis or rclone](#update-nginx-redis-or-rclone) and a frontend deploy |
 | Spring Boot 4.1 (OSS support) | 2027-07-31 | No more free security fixes for the app. Dependabot ignores Boot and springdoc minor versions (`.github/dependabot.yml`) so it never proposes 4.2: remove both `semver-minor` lines and upgrade Boot and springdoc together in one pull request |

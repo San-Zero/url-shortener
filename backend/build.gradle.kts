@@ -80,6 +80,15 @@ tasks.withType<Test> {
     useJUnitPlatform()
 }
 
+// 開發中快速檢查用：不跑 integration package，不需要 Docker。完整驗證仍是 check
+tasks.register<Test>("unitTest") {
+    description = "Runs all tests except the integration tests (no Docker needed)."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter { excludeTestsMatching("com.urlshortener.backend.integration.*") }
+}
+
 // 每次跑完 test 自動產生覆蓋率報告：build/reports/jacoco/test/html/index.html
 tasks.test {
     finalizedBy(tasks.jacocoTestReport)

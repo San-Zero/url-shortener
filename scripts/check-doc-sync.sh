@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 中英兩份 README、兩份 runbook 的結構要一致（P5.5-03）。用法：scripts/check-doc-sync.sh
+# 中英兩份 README、開發指南、runbook 的結構要一致（P5.5-03）。用法：scripts/check-doc-sync.sh
 # 只比數量：抓得到漏翻一整節、smoke 表少一列；抓不到同一列或同一段沒翻、翻錯。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,9 +26,10 @@ check() {
 }
 
 steps=$(grep -c '^expect ' scripts/smoke.sh || true)   # 0 筆時 grep 以 1 結束，set -e 會不印訊息就停
-for readme in README.md README.zh-TW.md; do
-  check "$readme smoke table rows" "$(smoke_rows "$readme")" "$steps"
+for guide in docs/development.md docs/development.zh-TW.md; do
+  check "$guide smoke table rows" "$(smoke_rows "$guide")" "$steps"
 done
 check "README.zh-TW.md headings" "$(headings README.zh-TW.md)" "$(headings README.md)"
+check "docs/development.zh-TW.md headings" "$(headings docs/development.zh-TW.md)" "$(headings docs/development.md)"
 check "docs/deploy.zh-TW.md headings" "$(headings docs/deploy.zh-TW.md)" "$(headings docs/deploy.md)"
 exit "$failed"

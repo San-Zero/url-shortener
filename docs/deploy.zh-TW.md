@@ -99,7 +99,8 @@ flowchart TB
 │       ├── cloudflare-realip.conf
 │       ├── tls.conf
 │       ├── static/
-│       │   └── .well-known/security.txt
+│       │   ├── .well-known/security.txt
+│       │   └── _err/            # 404.html、410.html、429.html：瀏覽器看到的錯誤頁
 │       └── certs/           # 只存在 VM 上，drwx------：origin.pem、origin.key
 └── ops/
     ├── backup/
@@ -217,7 +218,7 @@ docker compose exec app printenv APP_REGISTRATION_ENABLED     # true
 先救正式環境，再讓 `main` 跟上：
 
 1. 在筆電上跑 `git log -p -- docker-compose.versions.yaml`，每次部署都在裡面；拿要退掉的那一版之前那次改動的 `app:` 或 `frontend:` 那一行。前端呼叫的是和它一起 build 的那版 app 的 API：前端在跑的時候，app 絕不要退到 `sha-2cef2e2` 之前（它是第一個上線、帶 refresh token cookie 和 `url-app` CORS 的版本）——否則 `url-app` 上無法登入。不確定時，兩行一起退到曾經一起部署過的那一組。
-2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。只要還有帳號被停權，app 絕不要退到加入 `users.suspended_at`（V7）之前的版本：舊版不認得這個欄位，被停權的帳號會恢復可用。
+2. 在 VM 上把那一行寫進 `docker-compose.versions.yaml`，跑第 4 步的 `pull` 和兩行 `up`（nginx 最後），再跑第 5 步的檢查。因為是照 digest 拉，拿到的一定是之前跑過的那個 image，就算它的 tag 被重新推送過也一樣。舊的 image 還在 GHCR 上（通常 VM 上也還留著：`docker image ls --digests ghcr.io/san-zero/url-shortener`）；如果它已經從 GHCR 刪掉，pull 會失敗，而不是拉到別的東西。退版**無法還原已經跑過的 Flyway migration**：migration 只能往後加，所以帶有 schema 變更的版本出問題時，要用新的修正版往前修，不能靠退版。只要還有帳號被停權，app 絕不要退到加入 `users.suspended_at`（V7）之前的版本：舊版不認得這個欄位，被停權的帳號會恢復可用。註冊開著時，app 也不要退到 `sha-5be7420` 之前：舊版認得註冊開關，卻沒有帳號的各種上限和 15 字密碼規則，不會報錯。非退不可時，先[關閉註冊](#關閉註冊)。
 3. 當天就讓 `main` 跟上：在 `dev` commit 同一行（`chore(deploy): roll back app to sha-OLDSHA`），照部署第 3 步合併。在那之前，`main` 記錄的版本是錯的，這時候還原，會把剛退掉的那一版又裝回來。
 
 ## 改了 nginx、compose 或 ops 檔
@@ -449,10 +450,10 @@ install -m 600 /dev/null .env && nano .env
 
 - `DB_NAME` 和 `DB_USER` 是 `urlshortener`，也就是還原出來的資料庫用的；`DB_PASSWORD` 是新的（第 5 步設定）。
 - `JWT_SECRET` 是新的。所有 access token 因此失效；refresh token 是拿資料庫比對、不經過這個 secret，所以第 6 步要撤銷它們。
-- **演練：** 另外把 `BACKUP_BUCKET` 和 `VAULT_BUCKET` 設成臨時 bucket，臨時 token 同時填進 `BACKUP_R2_*` 和 `VAULT_R2_*`，再加一個打開註冊和匿名建立的 override，給 `scripts/smoke.sh` 用。它只存在這台 VM 上：絕不複製到正式環境。用 `printf` 寫：貼上的 heredoc 可能被吃掉行首的空白，YAML 就會把 `app:` 讀成和 `services:` 同一層。
+- **演練：** 另外把 `BACKUP_BUCKET` 和 `VAULT_BUCKET` 設成臨時 bucket，臨時 token 同時填進 `BACKUP_R2_*` 和 `VAULT_R2_*`。`scripts/smoke.sh` 需要註冊和匿名建立都打開。平常 `main` 的 `docker-compose.prod.yaml` 已經把 `APP_REGISTRATION_ENABLED` 和 `APP_ANONYMOUS_LINKS_ENABLED` 都設成 `"true"`，不必多做什麼。只有其中一個是 `"false"` 時（緊急關閉之後），才加下面的 override。它只存在這台 VM 上：絕不複製到正式環境。用 `printf` 寫：貼上的 heredoc 可能被吃掉行首的空白，YAML 就會把 `app:` 讀成和 `services:` 同一層。
 
 ```bash
-# VM，只有演練需要
+# VM，只有演練需要，而且只在 main 上有一個開關是 "false" 時
 printf '%s\n' \
   '# Rehearsal VM only: opens registration and anonymous links for scripts/smoke.sh. Never copy to production.' \
   'services: {app: {environment: {APP_REGISTRATION_ENABLED: "true", APP_ANONYMOUS_LINKS_ENABLED: "true"}}}' \
@@ -468,7 +469,7 @@ printf '%s\n' \
 cut -d= -f1 .env | sort                        # 只印名稱：對照 .env 表
 docker compose config --quiet && echo ok
 docker compose config --images | grep ghcr     # docker-compose.versions.yaml 裡 app、frontend 和 postgres 那三行
-docker compose config | grep APP_REGISTRATION  # 演練："true"
+docker compose config | grep -E 'APP_(REGISTRATION|ANONYMOUS_LINKS)_ENABLED'  # 演練：兩個都是 "true"
 ```
 
 **4. 還原到 compose 的 volume，在封存暫停的狀態下 recovery。** 照[還原到旁邊的臨時容器](#還原到旁邊的臨時容器)寫 `/dev/shm/restore.env`，填**唯讀的 restore token**（不是 `.env` 裡那把），只改一行：`PGBACKREST_PG1_PATH=/var/lib/postgresql/data/pgdata`（compose 的 `PGDATA`）。
@@ -674,7 +675,7 @@ docker compose exec -u postgres postgres pgbackrest check
 
 - **封存要直接檢查，不能靠磁碟用量間接發現：** queue-max 是 4 GiB，磁碟還有大約 15 GB，封存壞掉時磁碟永遠不會滿，WAL 只會被悄悄丟掉。
 - **為什麼是 30 條匿名連結：** 一個位址一天最多建立 29 條（`rate-limit.anonymous-create`，5 條加每小時 1 條），所以 30 條代表至少有兩個來源。時間窗內建立的 `user_id IS NULL` 都算，停用的、過期的也算：它量的是建立的速度，所以攻擊還在繼續時，下架連結不會讓這個 check 變綠。單一位址一天不超過 29 條就不會觸發，那要靠 `flagged-links` 或檢舉得知。
-- **為什麼是 12 個帳號、40 條帳號連結：** 一個位址一天最多註冊 11 個帳號（`rate-limit.register`，5 個加每 4 小時 1 個；部署會歸零），所以 12 個代表至少有兩個來源。一個帳號一天最多建立 10 條（`app.account-limits.links-per-day`），所以 40 條代表至少有 4 個帳號。兩個互補：一個位址開 11 個帳號到不了第一個門檻，但它們的 110 條連結會超過第二個。3 個以下的帳號兩個都不會觸發。開放註冊後，正常使用也到得了這些數字時就調高；上面任何一個上限改了，門檻要重算。
+- **為什麼是 12 個帳號、40 條帳號連結：** 一個位址一天最多註冊 11 個帳號（`rate-limit.register`，5 個加每 4 小時 1 個；部署會歸零），所以 12 個代表至少有兩個來源。一個帳號一天最多建立 10 條（`app.account-limits.links-per-day`），所以 40 條代表至少有 4 個帳號。兩個互補：一個位址開 11 個帳號到不了第一個門檻，但它們的 110 條連結會超過第二個。3 個以下的帳號兩個都不會觸發。正常使用也到得了這些數字時就調高；上面任何一個上限改了，門檻要重算。
 - **為什麼一個腳本回報三個 check：** Healthchecks.io 只在 check 變成 Down 的那一刻寄 email。一波濫用會讓 `abuse-signals` 紅上將近 24 小時（時間窗會往前移）；如果共用一個 check，這段時間內 WAL 封存壞掉、有連結被標記，都不會寄信。`flagged-links` 自己也一樣：被標記的連結下架之前，check 會一直紅著，第二條被標記時不會再寄信。所以要盡快下架，再到 Healthchecks.io 看下一次的回報。
 - **拿什麼去問 Safe Browsing：** 兩個根網址（只會比對到針對整個主機的紀錄），以及最近建立的連結的目的地，一個請求最多 500 個。標記常常在連結建立幾天後才出現，所以每條連結在 7 天內每次執行都會再問一次。更晚才被標記的，或是我們的某條短網址本身被標記，只能靠檢舉得知（[下架一條連結](#下架一條連結)）。完整的目的地網址會送給 Google。每天的配額只有 Google Cloud 看得到（APIs & Services → Safe Browsing API → Quotas）：依靠這項檢查之前先確認；每 30 分鐘執行一次，一天至少 48 個請求。查詢失敗也算問題（`cannot query Safe Browsing`）：略過的話，key 被撤銷或 API 被停用時，這個檢查就永遠不會再響。key 在 Google Cloud 限制成只能用 Safe Browsing API，放在 `/etc/url-shortener/safe-browsing.env`（root，`-rw-------`，`SAFE_BROWSING_API_KEY=…`），只有 `url-shortener-health.service` 讀它。Lookup API 限非商業用途；商業網站要改用 Web Risk。Search Console（Domain property `sanzero.me`）看得到同樣的標記和細節，申請複查也在那裡，但 Google 沒有保證會為標記寄 email：這個 check 回報標記時再去看。
 - UptimeRobot 免費方案送的是 `HEAD`。`/readyz` 和前端的 `/` 對 HEAD 回 `200`；短碼對 HEAD 回 `401`（B-18）。
@@ -719,9 +720,9 @@ aws ec2 get-managed-prefix-list-entries --prefix-list-id <prefix-list-id> --quer
 
 | 項目 | 到期 | 過期會怎樣 |
 |---|---|---|
-| GHCR 拉 image 用的 token（classic PAT，只有 `read:packages`） | 2027-02-28 | `docker compose pull` 失敗；已經在跑的容器不受影響。建一把新的 token，重新 `docker login ghcr.io` |
+| GHCR 拉 image 用的 token（classic PAT，只有 `read:packages`） | 2027-02-28 | `docker compose pull` 失敗；已經在跑的容器不受影響。建一把新的 token，在 VM 上重新 `docker login ghcr.io`，換掉密碼管理器裡的舊值，再到 GitHub 刪掉舊 token |
 | Cloudflare Origin CA 憑證（`url.sanzero.me`、`url-app.sanzero.me`） | 2041-12-16 | Cloudflare 回 526。私鑰外洩時到 SSL/TLS → Origin Server 撤銷並重發；兩個名字都要列，絕不用表單預設的 `*.sanzero.me`。先在 VM 換上新的，再撤銷舊的：重建 nginx 後在 VM 上用 `openssl s_client -connect 127.0.0.1:443 -servername url.sanzero.me </dev/null 2>/dev/null \| openssl x509 -noout -ext subjectAltName` 確認 |
-| AWS Free plan | 註冊後約 6 個月，或額度用完時 | 沒有升級成 Paid plan 的話，帳號會被關閉 |
+| AWS Free plan | 2027-05-07，或額度用完時 | 沒有升級成 Paid plan 的話，帳號會被關閉 |
 | R2 token：backup、vault、restore（唯讀） | 不會到期，刻意這樣設 | backup token 過期會讓 WAL 封存停擺（`vm-health` 會告警）。backup、vault token 手動輪替：新 token → `.env` → `docker compose up -d --wait postgres`。restore token 不寫進任何硬碟：建一把新的，換掉密碼管理器裡的舊值，再刪掉舊 token |
 | nginx 1.30（stable 分支） | nginx 1.32 發布時，通常是 2027 年 4 月 | 1.30 不再有修補，而 Dependabot 忽略 minor。開 pull request 把 tag 改成 `1.32.x-alpine` 加它的 digest（`docker buildx imagetools inspect nginx:1.32.x-alpine` 的第一行 `Digest:`），並把 `frontend/Dockerfile` 的 `FROM nginx:1.30-alpine` 改成 `1.32-alpine`（只寫 tag），讓 `smoke` 跑過，再照〈[更新 nginx、Redis 或 rclone](#更新-nginxredis-或-rclone)〉部署，並部署一次前端 |
 | Spring Boot 4.1（OSS 支援） | 2027-07-31 | app 不再有免費的安全修補。Dependabot 忽略 Boot 和 springdoc 的 minor（`.github/dependabot.yml`），所以永遠不會提議 4.2：拿掉那兩行 `semver-minor`，在同一個 pull request 裡一起升 Boot 和 springdoc |
