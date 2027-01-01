@@ -171,6 +171,7 @@ set -a; source ../.env; set +a          # Spring 不會自己讀 .env
 ```bash
 cd backend
 ./gradlew test             # 單元、slice、整合測試
+./gradlew unitTest         # 不含整合測試；較快，不需要 Docker
 ./gradlew check            # 測試 + Spotless 格式檢查（CI 的 test job 跑的就是這個）
 ./gradlew spotlessApply    # 自動排版
 ```

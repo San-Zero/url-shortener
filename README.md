@@ -171,6 +171,7 @@ set -a; source ../.env; set +a          # Spring does not read .env itself
 ```bash
 cd backend
 ./gradlew test             # unit, slice and integration tests
+./gradlew unitTest         # without the integration tests; faster, no Docker needed
 ./gradlew check            # tests + Spotless format check (CI's test job)
 ./gradlew spotlessApply    # format the code
 ```

@@ -55,6 +55,7 @@ docker compose up -d postgres redis   # from repo root; for bootRun (localhost:5
 docker compose up -d --build --wait   # full stack behind nginx on 127.0.0.1:80; the app's 8080 is not published, so bootRun can run alongside
 scripts/smoke.sh                      # from repo root, against that stack: the main flow, what CI's required smoke job runs (leaves a smoke-* account and link)
 ./gradlew test                        # unit + slice + integration
+./gradlew unitTest                    # everything except integration/, no Docker, ~25 s; for quick feedback, not a replacement for check
 ./gradlew check                       # what CI's test job runs: test + JaCoCo 80% line-coverage gate + spotlessCheck
 ./gradlew test --tests "com.urlshortener.backend.service.UrlServiceTest"   # single class
 set -a; source ../.env; set +a; ./gradlew bootRun   # start on :8080; reads DB_* and JWT_SECRET env vars, no fallback
